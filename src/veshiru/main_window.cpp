@@ -5404,6 +5404,11 @@ void MainWindow::KeepNextendoSessionAlive() {
 }
 
 #ifdef ENABLE_UPDATE_CHECKER
+void MainWindow::OnCheckForUpdates() {
+    update_future = QtConcurrent::run([]() { return UpdateChecker::Check(); });
+    update_watcher.setFuture(update_future);
+}
+
 void MainWindow::OnEmulatorUpdateAvailable() {
     const auto result = update_future.result();
     if (result.failure == UpdateChecker::Failure::RateLimited) {
