@@ -7,14 +7,25 @@
 
 #include "common/artwork_cache.h"
 #include "common/fs/fs.h"
+#include "common/hex_util.h"
+#include "common/logging.h"
 #include "core/file_sys/content_archive.h"
 #include "core/file_sys/control_metadata.h"
+#include "core/file_sys/nca_metadata.h"
 #include "core/file_sys/registered_cache.h"
 #include "core/hle/service/acc/profile_manager.h"
 #include "core/loader/nx.h"
+#include "core/hle/service/am/am_types.h"
 #include "frontend_common/content_manager.h"
 #include "frontend_common/data_manager.h"
 #include "frontend_common/firmware_manager.h"
+
+#include <openssl/evp.h>
+
+#include <algorithm>
+#include <cstring>
+#include <map>
+#include <vector>
 
 #include "compress.h"
 #include "qt_common/abstract/frontend.h"
@@ -32,6 +43,165 @@
 #include <QtConcurrentRun>
 
 namespace QtCommon::Content {
+
+namespace {
+
+// Computes the SHA-256 of a virtual file in a streaming fashion.
+bool HashVirtualFile(const FileSys::VirtualFile& file, std::array<u8, 0x20>& out) {
+    EVP_MD_CTX* ctx = EVP_MD_CTX_new();
+    if (ctx == nullptr) {
+        return false;
+    }
+
+    std::vector<u8> buffer(4 * 1024 * 1024);
+    bool ok = EVP_DigestInit_ex(ctx, EVP_sha256(), nullptr) == 1;
+    const size_t size = file->GetSize();
+    size_t offset = 0;
+    while (ok && offset < size) {
+        const size_t read_size = file->Read(buffer.data(), std::min(buffer.size(), size - offset),
+                                            offset);
+        if (read_size == 0) {
+            break;
+        }
+        ok = EVP_DigestUpdate(ctx, buffer.data(), read_size) == 1;
+        offset += read_size;
+    }
+
+    unsigned int digest_size = 0;
+    if (ok && offset == size) {
+        ok = EVP_DigestFinal_ex(ctx, out.data(), &digest_size) == 1 && digest_size == out.size();
+    } else {
+        ok = false;
+    }
+
+    EVP_MD_CTX_free(ctx);
+    return ok;
+}
+
+// Serializes a synthetic CNMT per title into `registered_dir`/yuzu_meta from the loose,
+// hash-named NCAs that were just copied for a firmware install. A firmware dump without usable
+// meta (.cnmt) NCAs — or whose meta NCAs cannot be opened, e.g. keys older than the firmware —
+// is otherwise catalogued as nothing, and the install would look healthy while staying invisible
+// to the emulator. Only called when a freshly created catalogue listed zero entries; the real
+// meta NCAs always win when they exist. Returns the number of titles registered, 0 on failure.
+size_t RegisterFirmwareMetaFromLooseNcas(const FileSys::VirtualDir& registered_dir,
+                                         const std::vector<std::filesystem::path>& ncas) {
+    if (registered_dir == nullptr) {
+        return 0;
+    }
+
+    std::map<u64, std::vector<FileSys::ContentRecord>> records_by_title;
+    for (const auto& nca_path : ncas) {
+        const std::string name = nca_path.filename().string();
+        if (name.size() != 36 || !name.ends_with(".nca")) {
+            // Hash-named content NCAs only; .cnmt.nca and otherwise named files carry no
+            // records we can trust.
+            continue;
+        }
+
+        const auto nca_id = Common::HexStringToArray<0x10>(name.substr(0, 0x20));
+        auto file = vfs->OpenFile(nca_path.generic_string(), FileSys::OpenMode::Read);
+        if (file == nullptr) {
+            LOG_WARNING(Frontend, "Skipping firmware NCA {}: could not be reopened", name);
+            continue;
+        }
+
+        FileSys::NCA nca(file);
+        if (nca.GetStatus() != Loader::ResultStatus::Success) {
+            LOG_WARNING(Frontend,
+                        "Skipping firmware NCA {}: could not be read ({}); the title is left "
+                        "unregistered",
+                        name, static_cast<u16>(nca.GetStatus()));
+            continue;
+        }
+
+        FileSys::ContentRecord record{};
+        if (!HashVirtualFile(file, record.hash)) {
+            LOG_WARNING(Frontend, "Skipping firmware NCA {}: could not be hashed", name);
+            continue;
+        }
+
+        record.nca_id = nca_id;
+        const u64 file_size = file->GetSize();
+        for (size_t i = 0; i < record.size.size(); ++i) {
+            record.size[i] = static_cast<u8>((file_size >> (8 * i)) & 0xFF);
+        }
+        record.type = FileSys::GetCRTypeFromNCAType(nca.GetType());
+        record.id_offset = 0;
+
+        records_by_title[nca.GetTitleId()].push_back(record);
+    }
+
+    if (records_by_title.empty()) {
+        return 0;
+    }
+
+    auto meta_dir = registered_dir->CreateDirectoryRelative("yuzu_meta");
+    if (meta_dir == nullptr) {
+        LOG_ERROR(Frontend, "Could not create the yuzu_meta directory to register firmware");
+        return 0;
+    }
+
+    size_t registered = 0;
+    for (auto& [title_id, records] : records_by_title) {
+        // Two byte-identical NCAs can appear under different names; keep one record per
+        // NCA id and record type.
+        std::sort(records.begin(), records.end(),
+                  [](const FileSys::ContentRecord& lhs, const FileSys::ContentRecord& rhs) {
+                      if (lhs.nca_id != rhs.nca_id) {
+                          return lhs.nca_id < rhs.nca_id;
+                      }
+                      return static_cast<u8>(lhs.type) < static_cast<u8>(rhs.type);
+                  });
+        records.erase(std::unique(records.begin(), records.end(),
+                                  [](const FileSys::ContentRecord& lhs,
+                                     const FileSys::ContentRecord& rhs) {
+                                      return lhs.nca_id == rhs.nca_id && lhs.type == rhs.type;
+                                  }),
+                      records.end());
+
+        FileSys::CNMTHeader header{};
+        header.title_id = title_id;
+        header.title_version = 0; // Unknown from loose NCAs; the SystemVersion archive carries it.
+        header.type = FileSys::TitleType::SystemUpdate;
+        header.table_offset = 0; // No optional header for SystemUpdate; records follow the header.
+        header.number_content_entries = static_cast<u16>(records.size());
+        header.number_meta_entries = 0;
+        header.attributes = 0;
+        header.is_committed = 0;
+        header.required_download_system_version = 0;
+
+        FileSys::CNMT cnmt(header, FileSys::OptionalHeader{0, 0}, std::move(records), {});
+        const std::string filename = fmt::format("SystemUpdate_{:016x}.cnmt", title_id);
+        if (auto existing = meta_dir->GetFile(filename); existing != nullptr) {
+            // Merge with what a previous install wrote (same rule as the normal install path).
+            FileSys::CNMT old_cnmt(existing);
+            if (old_cnmt.UnionRecords(cnmt)) {
+                const auto merged = old_cnmt.Serialize();
+                existing->Resize(0);
+                existing->Resize(merged.size());
+                existing->WriteBytes(merged);
+            }
+        } else {
+            const auto buffer = cnmt.Serialize();
+            auto created = meta_dir->CreateFile(filename);
+            if (created == nullptr) {
+                LOG_ERROR(Frontend, "Could not create {} in yuzu_meta", filename);
+                continue;
+            }
+            created->Resize(buffer.size());
+            created->WriteBytes(buffer);
+        }
+
+        ++registered;
+    }
+
+    LOG_INFO(Frontend, "Synthesized yuzu_meta for {} firmware titles from the copied NCAs",
+             registered);
+    return registered;
+}
+
+} // namespace
 
 bool CheckGameFirmware(u64 program_id) {
     if (FirmwareManager::GameRequiresFirmware(program_id) &&
@@ -155,8 +325,22 @@ void InstallFirmware(const QString& location, bool recursive) {
         return;
     }
 
-    // Re-scan VFS for the newly placed firmware files.
-    system->GetFileSystemController().CreateFactories(*vfs);
+    // Re-create the content providers so the newly placed firmware files are catalogued.
+    system->GetFileSystemController().CreateFactories(*vfs, true);
+
+    // A dump whose meta (.cnmt) NCAs cannot be opened — keys older than the firmware, or a dump
+    // without meta NCAs at all — leaves the fresh catalogue empty; verification below would then
+    // check nothing and the install would look healthy while staying invisible to the system.
+    // Register the copied NCAs ourselves in that case.
+    if (const auto* bis_contents = system->GetFileSystemController().GetSystemNANDContents();
+        bis_contents != nullptr && bis_contents->ListEntriesFilter().empty()) {
+        LOG_WARNING(Frontend,
+                    "The copied firmware could not be catalogued (no readable meta NCAs); "
+                    "synthesizing registration records from the copied NCAs");
+        if (RegisterFirmwareMetaFromLooseNcas(firmware_vdir, out) > 0) {
+            system->GetFileSystemController().CreateFactories(*vfs, true);
+        }
+    }
 
     auto VerifyFirmwareCallback = [&](size_t total_size, size_t processed_size) {
         QGuiApplication::processEvents();
@@ -183,6 +367,16 @@ void InstallFirmware(const QString& location, bool recursive) {
     const auto pair = FirmwareManager::GetFirmwareVersion(*system);
     const auto firmware_data = pair.first;
     const std::string display_version(firmware_data.display_version.data());
+
+    if (pair.second.IsError() || !FirmwareManager::CheckFirmwarePresence(*system)) {
+        LOG_WARNING(Frontend,
+                    "The firmware was copied, but no readable firmware could be found afterwards; "
+                    "refusing to report the installation as a success");
+        result = FirmwareInstallResult::FailedUnreadable;
+        icon = QtCommon::Frontend::Icon::Critical;
+        ShowMessage();
+        return;
+    }
 
     result = FirmwareInstallResult::Success;
     QtCommon::Frontend::Information(successTitle, GetFirmwareInstallResultString(result).arg(
@@ -650,7 +844,7 @@ void RegisterFileForHomeMenu(const QString& qpath) {
 
     u64 program_id = 0;
     if (loader->ReadProgramId(program_id) != Loader::ResultStatus::Success ||
-        program_id <= 0x0100000000001FFFULL || (program_id & 0xFFFULL) != 0) {
+        Service::AM::IsSystemAppletProgramId(program_id) || (program_id & 0xFFFULL) != 0) {
         return;
     }
 

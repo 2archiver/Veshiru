@@ -59,9 +59,12 @@ Result IGlobalStateController::StartShutdownSequence() {
 
 Result IGlobalStateController::StartRebootSequence() {
     LOG_INFO(Service_AM, "called");
-    if (system.GetApplicationProcessProgramID() == 0x0100000000001000ULL &&
+    // Switch 2 firmware ships the same HOME applet with the platform byte set to 0x04; treat
+    // both as the HOME applet.
+    const u64 program_id = system.GetApplicationProcessProgramID();
+    if ((program_id == 0x0100000000001000ULL || program_id == 0x0400000000001000ULL) &&
         !system.GetCurrentApplicationFilePath().empty() &&
-        system.RequestLaunchApplication(0x0100000000001000ULL,
+        system.RequestLaunchApplication(program_id,
                                         system.GetCurrentApplicationFilePath())) {
         R_SUCCEED();
     }

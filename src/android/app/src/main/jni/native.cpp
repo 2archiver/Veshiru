@@ -312,8 +312,8 @@ Core::SystemResultStatus EmulationSession::InitializeEmulation(const std::string
 
     // Load the ROM.
     const u64 previous_program_id =
-        program_index != 0 && m_next_program_id.load() >
-                                  static_cast<u64>(Service::AM::AppletProgramId::MaxProgramId)
+        program_index != 0 && m_next_program_id.load() != 0 &&
+                !Service::AM::IsSystemAppletProgramId(m_next_program_id.load())
             ? m_next_program_id.load()
             : 0;
 

@@ -6,6 +6,7 @@
 #include "common/common_types.h"
 #include "core/core.h"
 #include "core/file_sys/registered_cache.h"
+#include "core/hle/service/am/am_types.h"
 
 namespace Service::NS {
 
@@ -50,11 +51,11 @@ inline constexpr u64 Switch2HomeMenuAliasPrefix = 0x01F0'0000'0000'0000ULL;
     return application_id;
 }
 
-/// Returns true when the active foreground process is a Switch system/library applet (0x0100000000001xxx:
-/// qlaunch, Starter, Settings, MyPage, ProfileSelect, etc.) rather than a user game.
+/// Returns true when the active foreground process is a Switch system/library applet (0x0100000000001xxx,
+/// or the Switch 2 0x0400000000001xxx variants: qlaunch, Starter, Settings, MyPage,
+/// ProfileSelect, etc.) rather than a user game.
 [[nodiscard]] inline bool IsSystemAppletProcess(const Core::System& system) {
-    const u64 pid = system.GetApplicationProcessProgramID();
-    return pid >= 0x0100'0000'0000'1000ULL && pid <= 0x0100'0000'0000'1FFFULL;
+    return Service::AM::IsSystemAppletProgramId(system.GetApplicationProcessProgramID());
 }
 
 [[nodiscard]] inline u64 ResolveCallerApplicationId(const Core::System& system,

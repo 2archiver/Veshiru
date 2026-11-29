@@ -14,6 +14,7 @@
 #include "common/string_util.h"
 #include "core/core.h"
 #include "core/file_sys/content_archive.h"
+#include "core/file_sys/common_funcs.h"
 #include "core/file_sys/errors.h"
 #include "core/file_sys/nca_metadata.h"
 #include "core/file_sys/registered_cache.h"
@@ -63,7 +64,16 @@ void SyncGlobalRegionFromCode(SystemRegionCode region_code) {
 Result GetFirmwareVersionImpl(FirmwareVersionFormat& out_firmware, Core::System& system,
                               GetFirmwareVersionType type) {
     constexpr u64 FirmwareVersionSystemDataId = 0x0100000000000809;
+    // Switch 2 firmware ships the SystemVersion archive under the same id with the platform
+    // byte set to 0x04.
+    constexpr u64 FirmwareVersionSystemDataIdNx2 = FileSys::ToSwitch2SystemTitleId(FirmwareVersionSystemDataId);
     auto& fsc = system.GetFileSystemController();
+
+    const auto early_exit_failure = [](std::string_view desc, Result code) {
+        LOG_ERROR(Service_SET, "General failure while attempting to resolve firmware version ({}).",
+                  desc);
+        return code;
+    };
 
     // Attempt to load version data from disk
     const FileSys::RegisteredCache* bis_system{};
@@ -71,12 +81,24 @@ Result GetFirmwareVersionImpl(FirmwareVersionFormat& out_firmware, Core::System&
     FileSys::VirtualDir romfs{};
 
     bis_system = fsc.GetSystemNANDContents();
+    bool nx2_version_archive = false;
     if (bis_system) {
         nca = bis_system->GetEntry(FirmwareVersionSystemDataId, FileSys::ContentRecordType::Data);
+        if (!nca) {
+            nca = bis_system->GetEntry(FirmwareVersionSystemDataIdNx2,
+                                       FileSys::ContentRecordType::Data);
+            nx2_version_archive = nca != nullptr;
+        }
     }
     if (nca) {
         if (auto nca_romfs = nca->GetRomFS(); nca_romfs) {
             romfs = FileSys::ExtractRomFS(nca_romfs);
+        }
+        if (nx2_version_archive && !romfs) {
+            // Never report the legacy synthesized Switch 1 version for a Switch 2 installation;
+            // say the archive could not be read (usually keys older than the firmware).
+            return early_exit_failure("could not decrypt the Switch 2 system version archive",
+                                      FileSys::ResultPermissionDenied);
         }
     }
     if (!romfs) {
@@ -84,11 +106,11 @@ Result GetFirmwareVersionImpl(FirmwareVersionFormat& out_firmware, Core::System&
             FileSys::SystemArchive::SynthesizeSystemArchive(FirmwareVersionSystemDataId));
     }
 
-    const auto early_exit_failure = [](std::string_view desc, Result code) {
-        LOG_ERROR(Service_SET, "General failure while attempting to resolve firmware version ({}).",
-                  desc);
-        return code;
-    };
+    if (romfs == nullptr) {
+        // RomFS extraction can also fail on its own; do not dereference a null archive below.
+        return early_exit_failure("no readable system version archive",
+                                  FileSys::ResultPermissionDenied);
+    }
 
     const auto ver_file = romfs->GetFile("file");
     if (ver_file == nullptr) {

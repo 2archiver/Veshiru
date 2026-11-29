@@ -5,12 +5,14 @@
 
 #include "common/common_types.h"
 #include "core/core.h"
+#include "core/file_sys/common_funcs.h"
 #include "core/file_sys/nca_metadata.h"
 #include "core/file_sys/content_archive.h"
 #include "core/file_sys/registered_cache.h"
 #include "core/hle/service/filesystem/filesystem.h"
 #include <algorithm>
 #include <array>
+#include <utility>
 #include <core/hle/service/am/frontend/applet_mii_edit.h>
 #include <string>
 
@@ -66,19 +68,33 @@ enum FirmwareCheckResult {
 inline bool CheckFirmwarePresence(Core::System &system)
 {
     constexpr u64 MiiEditId = static_cast<u64>(Service::AM::AppletProgramId::MiiEdit);
+    constexpr u64 QLaunchId = static_cast<u64>(Service::AM::AppletProgramId::QLaunch);
+    constexpr u64 SystemVersionDataId = 0x0100000000000809;
 
     auto bis_system = system.GetFileSystemController().GetSystemNANDContents();
     if (!bis_system) {
         return false;
     }
 
-    auto mii_applet_nca = bis_system->GetEntry(MiiEditId, FileSys::ContentRecordType::Program);
-
-    if (!mii_applet_nca) {
-        return false;
+    // Switch 1 firmware carries the Switch 1 system title ids; Switch 2 firmware ships the same
+    // inventory with the platform byte set to 0x04. Accept either as proof that a firmware is
+    // installed: the Mii Edit applet (the historical marker), the HOME applet, or the
+    // SystemVersion archive.
+    const std::array<std::pair<u64, FileSys::ContentRecordType>, 6> markers{{
+        {MiiEditId, FileSys::ContentRecordType::Program},
+        {FileSys::ToSwitch2SystemTitleId(MiiEditId), FileSys::ContentRecordType::Program},
+        {QLaunchId, FileSys::ContentRecordType::Program},
+        {FileSys::ToSwitch2SystemTitleId(QLaunchId), FileSys::ContentRecordType::Program},
+        {SystemVersionDataId, FileSys::ContentRecordType::Data},
+        {FileSys::ToSwitch2SystemTitleId(SystemVersionDataId), FileSys::ContentRecordType::Data},
+    }};
+    for (const auto& [title_id, record_type] : markers) {
+        if (bis_system->GetEntry(title_id, record_type)) {
+            return true;
+        }
     }
 
-    return true;
+    return false;
 }
 
 /**

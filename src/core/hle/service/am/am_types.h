@@ -120,6 +120,18 @@ enum class AppletProgramId : u64 {
     MaxProgramId = 0x0100000000001FFFull,
 };
 
+/// True when `program_id` names a Switch system/library applet. Switch 2 firmware ships the
+/// same applets with the platform byte set to 0x04 (HOME Menu 0x0400000000001000, and so on);
+/// those are applets too.
+[[nodiscard]] constexpr bool IsSystemAppletProgramId(u64 program_id) noexcept {
+    const u64 platform = program_id >> 56;
+    if (platform != 0x01 && platform != 0x04) {
+        return false;
+    }
+    const u64 rest = program_id & 0x00FFFFFFFFFFFFFFFFull;
+    return rest >= 0x1000 && rest <= 0x1FFF;
+}
+
 // This is nn::am::AppletMessage
 enum class AppletMessage : u32 {
     None = 0,

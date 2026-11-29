@@ -601,7 +601,7 @@ Result IApplicationManagerInterface::ListApplicationRecord(
     std::map<u64, s64> merged_timestamps;
     for (const auto& [slot, game] : installed_games) {
         (void)slot;
-        if (game.title_id <= 0x0100000000001FFFULL) {
+        if (Service::AM::IsSystemAppletProgramId(game.title_id)) {
             continue;
         }
         if ((game.title_id & 0xFFFULL) != 0) {
@@ -697,7 +697,8 @@ Result IApplicationManagerInterface::IsAnyApplicationEntityInstalled(
     bool any = false;
     for (const auto& [slot, game] : installed_games) {
         (void)slot;
-        if (game.title_id > 0x0100000000001FFFULL && (game.title_id & 0xFFFULL) == 0) {
+        if (!Service::AM::IsSystemAppletProgramId(game.title_id) &&
+            (game.title_id & 0xFFFULL) == 0) {
             any = true;
             break;
         }

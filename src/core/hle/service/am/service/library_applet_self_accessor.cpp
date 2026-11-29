@@ -32,9 +32,12 @@ AppletIdentityInfo GetCallerIdentity(Applet& applet) {
             .application_id = caller_applet->program_id,
         };
     } else {
+        // The caller is the current applet itself (the HOME applet, for example). Report its
+        // own id rather than a fixed Switch 1 one; the Switch 2 firmware ships the same applets
+        // with the platform byte set to 0x04.
         return {
-            .applet_id = AppletId::QLaunch,
-            .application_id = 0x0100000000001000ull,
+            .applet_id = applet.applet_id,
+            .application_id = applet.program_id,
         };
     }
 }
@@ -140,8 +143,8 @@ Result ILibraryAppletSelfAccessor::GetMainAppletIdentityInfo(
     Out<AppletIdentityInfo> out_identity_info) {
     LOG_WARNING(Service_AM, "(STUBBED) called");
     *out_identity_info = {
-        .applet_id = AppletId::QLaunch,
-        .application_id = 0x0100000000001000ull,
+        .applet_id = m_applet->applet_id,
+        .application_id = m_applet->program_id,
     };
     R_SUCCEED();
 }
