@@ -20,6 +20,7 @@ enum class FirmwareInstallResult {
     FailedDelete,
     FailedCopy,
     FailedCorrupted,
+    FailedUnreadable,
 };
 
 inline const QString GetFirmwareInstallResultString(FirmwareInstallResult result) {

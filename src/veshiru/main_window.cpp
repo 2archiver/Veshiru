@@ -2250,7 +2250,7 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
     game_list->SetReportableProgramId(0);
 
     if (params.program_id == 0 ||
-        params.program_id > static_cast<u64>(Service::AM::AppletProgramId::MaxProgramId)) {
+        !Service::AM::IsSystemAppletProgramId(params.program_id)) {
         StoreRecentFile(filename); // Put the filename on top of the list
     }
 
@@ -2462,7 +2462,9 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
                         }
                     }
                     if (launched_program_id ==
-                        static_cast<u64>(Service::AM::AppletProgramId::QLaunch)) {
+                            static_cast<u64>(Service::AM::AppletProgramId::QLaunch) ||
+                        launched_program_id == FileSys::ToSwitch2SystemTitleId(
+                                                  static_cast<u64>(Service::AM::AppletProgramId::QLaunch))) {
                         LaunchFirmwareApplet(launched_program_id, std::nullopt);
                         return;
                     }
@@ -3797,7 +3799,7 @@ void MainWindow::OnExecuteProgram(std::size_t program_index) {
     params.program_index = static_cast<s32>(program_index);
     params.launch_type = Service::AM::LaunchType::ApplicationInitiated;
 
-    if (previous_program_id > static_cast<u64>(Service::AM::AppletProgramId::MaxProgramId)) {
+    if (previous_program_id != 0 && !Service::AM::IsSystemAppletProgramId(previous_program_id)) {
         params.previous_program_index =
             static_cast<s32>(previous_program_id - FileSys::GetBaseTitleID(previous_program_id));
         params.program_id = previous_program_id;
@@ -5280,13 +5282,29 @@ void MainWindow::LaunchFirmwareApplet(u64 raw_program_id,
         break;
     }
     auto bis_system = QtCommon::system->GetFileSystemController().GetSystemNANDContents();
-    if (auto applet_nca =
-            bis_system->GetEntry(u64(program_id), FileSys::ContentRecordType::Program);
-        applet_nca) {
+    u64 effective_program_id = u64(program_id);
+    auto applet_nca = bis_system ? bis_system->GetEntry(effective_program_id, FileSys::ContentRecordType::Program)
+                                 : nullptr;
+    if (!applet_nca && bis_system != nullptr) {
+        // Switch 2 firmware ships the same system applets under the same id with the platform
+        // byte set to 0x04 (HOME Menu 0400000000001000, Mii Edit 0400000000001009 and so on).
+        effective_program_id = FileSys::ToSwitch2SystemTitleId(effective_program_id);
+        applet_nca = bis_system->GetEntry(effective_program_id, FileSys::ContentRecordType::Program);
+        if (applet_nca) {
+            LOG_INFO(Frontend, "Using the Switch 2 (0x04) system applet {:016X}",
+                     effective_program_id);
+        }
+    }
+    if (applet_nca) {
         if (auto const applet_id =
-                [program_id] {
+                [effective_program_id] {
                     using namespace Service::AM;
-                    switch (program_id) {
+                    // The applet table is Switch 1 shaped; normalize the platform byte so a
+                    // Switch 2 (0x04) applet id maps to the same AppletId.
+                    const u64 base_program_id =
+                        (static_cast<u64>(effective_program_id) & 0x00FFFFFFFFFFFFFFFFULL) |
+                        0x0100000000000000ULL;
+                    switch (static_cast<Service::AM::AppletProgramId>(base_program_id)) {
                     case AppletProgramId::OverlayDisplay:
                         return AppletId::OverlayDisplay;
                     case AppletProgramId::QLaunch:
@@ -5343,7 +5361,7 @@ void MainWindow::LaunchFirmwareApplet(u64 raw_program_id,
             // ?
             auto const filename = QString::fromStdString((applet_nca->GetFullPath()));
             UISettings::values.roms_path = QFileInfo(filename).path().toStdString();
-            BootGame(filename, LibraryAppletParameters(u64(program_id), applet_id));
+            BootGame(filename, LibraryAppletParameters(effective_program_id, applet_id));
         } else {
             QMessageBox::warning(this, tr("Unknown applet"),
                                  tr("Applet doesn't map to a known value."));

@@ -8,6 +8,7 @@
 #include <boost/algorithm/string.hpp>
 #include "common/common_types.h"
 #include "common/literals.h"
+#include "common/logging.h"
 #include "core/core.h"
 #include "core/file_sys/common_funcs.h"
 #include "core/file_sys/content_archive.h"
@@ -277,6 +278,14 @@ inline std::vector<std::string> VerifyInstalledContents(
 
     // Declare a list of file names which failed to verify.
     std::vector<std::string> failed;
+    if (nca_files.empty()) {
+        LOG_WARNING(Frontend,
+                    "Integrity verification found no catalogued NCAs to check; a freshly "
+                    "installed set of NCAs that lists as nothing means none of them can be "
+                    "read (check the decryption keys)");
+    } else {
+        LOG_INFO(Frontend, "Verifying integrity of {} installed NCAs", nca_files.size());
+    }
 
     size_t processed_size = 0;
     bool cancelled = false;

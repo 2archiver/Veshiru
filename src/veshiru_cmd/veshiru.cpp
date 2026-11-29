@@ -716,7 +716,8 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
             .user_channel = system->GetUserChannel(),
         };
         const u64 previous_program_id = system->GetApplicationProcessProgramID();
-        if (previous_program_id > static_cast<u64>(Service::AM::AppletProgramId::MaxProgramId)) {
+        if (previous_program_id != 0 &&
+            !Service::AM::IsSystemAppletProgramId(previous_program_id)) {
             handoff.previous_program_index =
                 static_cast<s32>(previous_program_id - FileSys::GetBaseTitleID(previous_program_id));
             handoff.program_id = previous_program_id;

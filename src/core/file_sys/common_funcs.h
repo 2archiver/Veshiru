@@ -74,6 +74,19 @@ constexpr u64 BASE_TITLE_ID_MASK = 0xFFFFFFFFFFFFE000;
     return inferred != 0 ? inferred : GetAOCBaseTitleID(program_id);
 }
 
+/**
+ * Returns the Switch 2 (0x04) inventory variant of a Switch 1 (0x01) system title id.
+ *
+ * Switch 2 firmware ships the Switch 1 system inventory under the same ids with the platform
+ * byte replaced by 0x04 (the SystemVersion archive 0400000000000809, Mii Edit
+ * 0400000000001009, the HOME applet 0400000000001000, the fonts 0400000000000810-0814 and so
+ * on). Callers that know a Switch 1 system title id can use this to find the title in a Switch 2
+ * firmware installation.
+ */
+[[nodiscard]] constexpr u64 ToSwitch2SystemTitleId(u64 title_id) {
+    return (title_id & 0x00FFFFFFFFFFFFFFFFULL) | 0x0400000000000000ULL;
+}
+
 /// Whether `addon_index` (what aoc:u's ListAddOnContent hands the guest: an add-on's title id
 /// masked with AOC_TITLE_ID_MASK) names one of `add_on_title_ids` that belongs to `program_id`.
 /// Add-ons of other programs are ignored, as ListAddOnContent ignores them. A negative index

@@ -8,6 +8,77 @@ go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them into a version
 
 ## [Unreleased]
 
+## [3.5.0] - 2026-11-29
+
+### Added
+
+- **Switch 2 firmware (Ounce 23.0.1) is accepted and the Switch 2 HOME applet boots.** Veshiru
+  knew only the Switch 1 system title ids: `CheckFirmwarePresence` looked for the Switch 1 Mii Edit
+  applet and gave up, `GetFirmwareVersionImpl` knew only the Switch 1 SystemVersion archive
+  (`0100000000000809`), and the frontend would not hand the Switch 2 HOME applet to the
+  emulator at all. Installing Ounce 23.0.1 "succeeded", then the frontend reported "No firmware
+  available" and the synthesized 23.0.0-4.0 archive was served for everything. The inventory is
+  the same on Switch 2 with the platform byte set to 0x04, so the ids are derived now:
+  - `FileSys::ToSwitch2SystemTitleId` (`src/core/file_sys/common_funcs.h`) derives the 0x04 id of a
+    Switch 1 system title, and `IsSystemAppletProgramId` (`src/core/hle/service/am/am_types.h`)
+    names an applet in either platform byte.
+  - Firmware presence is proven by the Mii Edit applet, the HOME applet or the SystemVersion
+    archive, in either platform byte (`src/frontend_common/firmware_manager.h`).
+  - The firmware version is read from the installed SystemVersion archive in either platform byte;
+    an installed but unreadable Switch 2 archive returns an error instead of reporting the
+    hardcoded Switch 1 23.0.0-4.0 (`src/core/hle/service/set/system_settings_server.cpp`). A null
+    archive no longer reaches `ExtractRomFS`/`romfs->GetFile`.
+  - The HOME applet and every system applet resolve to their Switch 2 NCA: the bis lookup, the
+    applet table (platform byte normalized), the process creation fallback
+    (`src/core/hle/service/am/process_creation.cpp`) and the Switch 2 program detection
+    (`FindSwitch2Program` reads a whole NCA, `src/core/core.cpp`) all understand the 0x04 ids.
+  - Switch 1 synthesized archives answer for their Switch 2 ids (fonts, time zones), and Switch 2
+    ids with no synthesized counterpart still serve an empty archive
+    (`src/core/file_sys/system_archive/system_archive.cpp`).
+  - The HOME menu's Switch 2 games keep working: a Switch 2 applet process counts as a system
+    applet process for the `0x01F0...` aliasing, and system applets are excluded from the game
+    list, the manual registration and the desktop applets the way Switch 1 applets always were
+    (`src/core/hle/service/ns/home_menu_alias.h`, `application_manager_interface.cpp`,
+    `src/qt_common/util/content.cpp`, `src/veshiru/main_window.cpp`, `src/veshiru_cmd/veshiru.cpp`,
+    `src/android/app/src/main/jni/native.cpp`).
+
+### Fixed
+
+- **A firmware install that leaves nothing readable behind is no longer reported as a success.**
+  After the reset and copy, the install verifies what it placed; when a dump's NCAs cannot be
+  catalogued (keys older than the firmware) or are recorded as nothing, the install used to
+  report success anyway. The catalogue is checked now, the verification step logs how many NCAs
+  it actually checked, and the install ends with an explicit "firmware copied but unreadable"
+  message instead (`src/qt_common/util/content.cpp`, `src/qt_common/util/content.h`,
+  `src/qt_common/qt_string_lookup.h`, `src/frontend_common/content_manager.h`).
+- **An installed meta-less firmware is registered from its loose NCAs.** When a dump carries no
+  usable meta (`.cnmt`) NCAs (or they cannot be opened), the fresh catalogue lists zero entries
+  and the firmware would be invisible; the install writes synthetic `yuzu_meta/SystemUpdate_*.cnmt`
+  records from the copied hash-named NCAs (the real meta NCAs still win whenever they exist) and
+  re-creates the content providers (`src/qt_common/util/content.cpp`).
+- **Switch 2 system applets no longer trip the event fail-safe or the applet identity stubs.**
+  `SignalEvent`'s best-effort handling covers the Switch 2 applet range as it does the Switch 1
+  one; the applet identity stubs report the running applet's own id instead of a hardcoded
+  Switch 1 HOME id (`src/core/hle/kernel/svc/svc_event.cpp`,
+  `src/core/hle/service/am/service/library_applet_self_accessor.cpp`).
+- **Rebooting from the Switch 2 HOME applet recognizes the HOME applet.** `StartRebootSequence`
+  and the frontend relaunch callback treat the 0x04 HOME id the same as the Switch 1 one, and on
+  a reboot the applet the caller asked to relaunch is the one relaunched
+  (`src/core/hle/service/am/service/global_state_controller.cpp`, `src/veshiru/main_window.cpp`).
+
+### Good to know
+
+- Ounce 23.0.1 needs decryption keys that can read Switch 2 NCAs; keys dumped from a Switch 1 /
+  firmware 19 dump cannot. With keys older than the firmware the install now fails with a
+  message that says so instead of "successfully installing" something invisible, and launching
+  reports the firmware as present but unreadable instead of missing.
+- The hardcoded synthesized fallback still reports "23.0.0" for the SystemVersion archive; the
+  archive installed from the firmware dump is read whenever it exists and is the version the
+  emulator reports then.
+- Build verification for this release happens in Windows CI. The end-to-end check that matters —
+  installing Ounce 23.0.1 and launching the HOME menu — needs a Switch 2-capable key set on your
+  machine; please report what happens when you launch the HOME menu after installing 23.0.1.
+
 ## [3.4.0] - 2026-11-28
 
 ### Added

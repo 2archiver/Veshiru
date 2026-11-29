@@ -18,9 +18,10 @@ Result SignalEvent(Core::System& system, Handle event_handle) {
     // Get the current handle table.
     const KHandleTable& handle_table = GetCurrentProcess(system.Kernel()).GetHandleTable();
 
-    // Fail-safe for system applets
+    // Fail-safe for system applets (Switch 1 0x0100000000001xxx and Switch 2 0x0400000000001xxx)
     const auto program_id = GetCurrentProcess(system.Kernel()).GetProgramId();
-    if ((program_id & 0xFFFFFFFFFFFFFF00ull) == 0x0100000000001000ull) {
+    if (((program_id & 0xFFFFFFFFFFFFFF00ull) == 0x0100000000001000ull) ||
+        ((program_id & 0xFFFFFFFFFFFFFF00ull) == 0x0400000000001000ull)) {
         KScopedAutoObject event = handle_table.GetObject<KEvent>(system.Kernel(), event_handle);
         if (event.IsNotNull()) {
             event->Signal(system.Kernel());

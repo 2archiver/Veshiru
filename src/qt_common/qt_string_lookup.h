@@ -43,6 +43,7 @@ enum StringKey {
     FwInstallFailedDelete,
     FwInstallFailedCopy,
     FwInstallFailedCorrupted,
+    FwInstallFailedUnreadable,
 
     // Firmware Check results
     FwCheckErrorFirmwareMissing,
@@ -59,7 +60,7 @@ enum StringKey {
 
 // NB: the constexpr check always succeeds (in clangd at least) if size arg < size
 // always triple-check the size arg
-static const constexpr frozen::map<StringKey, frozen::string, 23> strings = {
+static const constexpr frozen::map<StringKey, frozen::string, 24> strings = {
     // 0-4
     {DataManagerSavesTooltip,
      QT_TR_NOOP("Contains game save data. DO NOT REMOVE UNLESS YOU KNOW WHAT YOU'RE DOING!")},
@@ -82,7 +83,7 @@ static const constexpr frozen::map<StringKey, frozen::string, 23> strings = {
          "re-dump keys.")},
 
     // fw install
-    // 10-14
+    // 10-15
     {FwInstallSuccess, QT_TR_NOOP("Successfully installed firmware version %1")},
     {FwInstallNoNCAs, QT_TR_NOOP("Unable to locate potential firmware NCA files")},
     {FwInstallFailedDelete, QT_TR_NOOP("Failed to delete one or more firmware files.")},
@@ -91,17 +92,24 @@ static const constexpr frozen::map<StringKey, frozen::string, 23> strings = {
      QT_TR_NOOP(
          "Firmware installation cancelled, firmware may be in a bad state or corrupted. Restart "
          "Eglantine or re-install firmware.")},
+    {FwInstallFailedUnreadable,
+     QT_TR_NOOP(
+         "The firmware was copied but the emulator could not read it back afterwards. Your "
+         "decryption keys are probably older than this firmware — install keys dumped from a "
+         "console running this firmware version and try again.")},
 
     {FwCheckErrorFirmwareMissing,
      QT_TR_NOOP(
          "Firmware missing. Firmware is required to run certain games and use the Home Menu.")},
+    // checks
+    // 16-17
     {FwCheckErrorFirmwareCorrupted,
      QT_TR_NOOP(
          "Firmware reported as present, but was unable to be read. Check for decryption keys and "
          "redump firmware if necessary.")},
 
     // migrator
-    // 17-22
+    // 18-23
     {MigrationPromptPrefix,
      QT_TR_NOOP("Veshiru has detected user data for the following emulators:")},
     {MigrationPrompt,

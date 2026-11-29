@@ -32,6 +32,7 @@
 #include "core/debugger/nx2_debug_tools.h"
 #include "core/device_memory.h"
 #include "core/file_sys/card_image.h"
+#include "core/file_sys/common_funcs.h"
 #include "core/file_sys/content_archive.h"
 #include "core/file_sys/fs_filesystem.h"
 #include "core/file_sys/nup_container.h"
@@ -197,6 +198,16 @@ std::optional<u64> FindSwitch2Program(const FileSys::VirtualFile& file, u64 prog
                 nsp.GetNCA(nsp.GetProgramTitleID(), FileSys::ContentRecordType::Program);
             exefs = program != nullptr ? program->GetExeFS() : nullptr;
         }
+        const auto npdm = exefs != nullptr ? exefs->GetFile("main.npdm") : nullptr;
+        return Switch2ProgramId(metadata, npdm);
+    }
+    if (type == Loader::FileType::NCA) {
+        // A whole NCA (e.g. the installed HOME applet): read its ExeFS directly.
+        const FileSys::NCA nca{file};
+        if (nca.GetStatus() != Loader::ResultStatus::Success) {
+            return std::nullopt;
+        }
+        const auto exefs = nca.GetExeFS();
         const auto npdm = exefs != nullptr ? exefs->GetFile("main.npdm") : nullptr;
         return Switch2ProgramId(metadata, npdm);
     }
@@ -534,7 +545,9 @@ struct System::Impl {
         std::string name = "Unknown program";
         if (app_loader->ReadTitle(name) != Loader::ResultStatus::Success) {
             const auto applet_title = [](u64 program_id) noexcept -> std::string_view {
-                switch (program_id) {
+                // Switch 2 firmware ships the Switch 1 system applets with the platform byte set
+                // to 0x04; name them the same for logging.
+                switch ((program_id & 0x00FFFFFFFFFFFFFFFFULL) | 0x0100000000000000ULL) {
                 case 0x0100000000001000ULL:
                     return "HOME Menu";
                 case 0x0100000000001001ULL:

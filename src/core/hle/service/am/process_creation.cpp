@@ -5,6 +5,7 @@
 
 #include <optional>
 #include "core/core.h"
+#include "core/file_sys/common_funcs.h"
 #include "core/file_sys/content_archive.h"
 #include "core/file_sys/nca_metadata.h"
 #include "core/file_sys/patch_manager.h"
@@ -59,9 +60,18 @@ std::unique_ptr<Process> CreateProcess(Core::System& system, u64 program_id, u8 
     // Attempt to load program NCA.
     FileSys::VirtualFile nca_raw{};
 
-    // Get the program NCA from storage.
+    // Get the program NCA from storage. Switch 2 firmware ships the same applets with the
+    // platform byte set to 0x04; a Switch 1 applet id that is not there maps onto that one.
     auto& storage = system.GetContentProviderUnion();
     nca_raw = storage.GetEntryRaw(program_id, FileSys::ContentRecordType::Program);
+    if (!nca_raw && program_id >> 56 == 0x01) {
+        nca_raw = storage.GetEntryRaw(FileSys::ToSwitch2SystemTitleId(program_id),
+                                      FileSys::ContentRecordType::Program);
+        if (nca_raw) {
+            LOG_INFO(Service_LDR, "Using the Switch 2 (0x04) system program {:016X}",
+                     FileSys::ToSwitch2SystemTitleId(program_id));
+        }
+    }
 
     // Ensure we retrieved a program NCA.
     if (!nca_raw) {
