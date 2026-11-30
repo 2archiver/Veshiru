@@ -300,7 +300,8 @@ DataWidget::DataWidget(FrontendCommon::DataManager::DataDir data_dir,
     m_item_list->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
     m_item_list->header()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
     m_item_list->header()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
-    ui->verticalLayout_2->insertWidget(1, m_item_list, 1);
+    ui->gridLayout->addWidget(m_item_list, 2, 0);
+    ui->gridLayout->setRowStretch(2, 1);
 
     auto* item_actions = new QHBoxLayout();
     m_open_selected_button = new QPushButton(tr("Open Selected"), this);
@@ -329,7 +330,7 @@ DataWidget::DataWidget(FrontendCommon::DataManager::DataDir data_dir,
     }
 
     item_actions->addStretch(1);
-    ui->verticalLayout_2->insertLayout(2, item_actions);
+    ui->gridLayout->addLayout(item_actions, 3, 0);
 
     connect(&m_scan_watcher, &QFutureWatcher<ScanResult>::finished, this,
             &DataWidget::OnScanFinished);
