@@ -79,6 +79,9 @@ public:
     // garbage points at another header key or a corrupt file, a readable magic at a format this
     // reader does not know. Zero when nothing decrypted it: no file, or no header key.
     u32 GetDecryptedHeaderMagic() const;
+    // The whole header (0xC00 bytes) as the installed header key decrypts it, for a rejected
+    // NCA. False when nothing decrypted it: no file, or no header key.
+    bool GetDecryptedHeader(std::vector<u8>& out) const;
 
     std::vector<VirtualFile> GetFiles() const override;
     std::vector<VirtualDir> GetSubdirectories() const override;

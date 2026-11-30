@@ -27,6 +27,7 @@
 #include <algorithm>
 #include <cstring>
 #include <map>
+#include <string_view>
 #include <vector>
 
 #include "compress.h"
@@ -145,6 +146,11 @@ size_t RegisterFirmwareMetaFromLooseNcas(const FileSys::VirtualDir& registered_d
     std::map<Loader::ResultStatus, size_t> unreadable;
     size_t header_ok_unreadable = 0;
     size_t seen = 0;
+    // Rejected headers the installed key decrypted, and how many of them still hold a system
+    // title id or the NCA magic somewhere: the difference between a new layout and another key.
+    size_t probed = 0;
+    size_t probed_title_ids = 0;
+    size_t probed_nca_magic = 0;
     const bool header_key_present =
         Core::Crypto::KeyManager::Instance().HasKey(Core::Crypto::S256KeyType::Header);
     for (const auto& nca_path : ncas) {
@@ -167,6 +173,26 @@ size_t RegisterFirmwareMetaFromLooseNcas(const FileSys::VirtualDir& registered_d
         if (nca.GetStatus() != Loader::ResultStatus::Success) {
             if (nca.HasValidHeader()) {
                 ++header_ok_unreadable;
+            } else if (header_key_present) {
+                std::vector<u8> header;
+                if (nca.GetDecryptedHeader(header)) {
+                    ++probed;
+                    const auto title_id =
+                        FirmwareManager::FindSystemTitleIdInHeader(header.data(), header.size());
+                    if (title_id) {
+                        if (++probed_title_ids == 1) {
+                            LOG_WARNING(Frontend,
+                                        "Firmware NCA {}: the header the installed key decrypts "
+                                        "holds system title id {:#018x} at offset {:#x}",
+                                        name, title_id->second, title_id->first);
+                        }
+                    }
+                    const std::string_view bytes(reinterpret_cast<const char*>(header.data()),
+                                                 header.size());
+                    if (bytes.find("NCA") != std::string_view::npos) {
+                        ++probed_nca_magic;
+                    }
+                }
             }
             if (++unreadable[nca.GetStatus()] <= 8) {
                 // What the installed header key makes of the first bytes: NCA3 when the key is
@@ -220,6 +246,18 @@ size_t RegisterFirmwareMetaFromLooseNcas(const FileSys::VirtualDir& registered_d
                     "With a header: the emulator could not open one of its sections (keys older "
                     "than the firmware, or a section format it does not support)",
                     unreadable_count, seen, fmt::join(by_status, ", "), header_ok_unreadable);
+        if (probed > 0) {
+            LOG_WARNING(Frontend,
+                        "Decrypted headers of {} of them: {} hold a system title id, {} the NCA "
+                        "magic. {}",
+                        probed, probed_title_ids, probed_nca_magic,
+                        probed_title_ids + probed_nca_magic > 0
+                            ? "The installed header key is the right one and the header layout "
+                              "is new: the reader can be taught it."
+                            : "Nothing of an NCA is in place, so the dump is encrypted with "
+                              "another console's header key (Switch 2 firmware is, with Switch 2 "
+                              "keys), and nothing reads it without those keys.");
+        }
     }
 
     if (records_by_title.empty()) {

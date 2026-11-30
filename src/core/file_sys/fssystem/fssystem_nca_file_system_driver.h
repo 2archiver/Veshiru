@@ -110,6 +110,9 @@ public:
     u32 GetDecryptedMagic() const {
         return m_decrypted_magic;
     }
+    // The header as the configured keys decrypted it, for one whose magic was not recognised:
+    // says whether anything in it is still in place. False when nothing decrypted it.
+    bool ReadDecryptedHeader(void* dst, size_t size) const;
     NcaHeader::DistributionType GetDistributionType() const;
     NcaHeader::ContentType GetContentType() const;
     u8 GetHeaderSign1KeyGeneration() const;

@@ -157,6 +157,11 @@ u32 NCA::GetDecryptedHeaderMagic() const {
     return reader != nullptr ? reader->GetDecryptedMagic() : 0;
 }
 
+bool NCA::GetDecryptedHeader(std::vector<u8>& out) const {
+    out.resize(sizeof(NcaHeader));
+    return reader != nullptr && reader->ReadDecryptedHeader(out.data(), out.size());
+}
+
 std::vector<VirtualFile> NCA::GetFiles() const {
     if (status != Loader::ResultStatus::Success) {
         return {};
