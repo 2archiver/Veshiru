@@ -7,6 +7,7 @@
 
 #include "common/common_funcs.h"
 #include "common/common_types.h"
+#include "core/file_sys/common_funcs.h"
 
 namespace Service::AM {
 
@@ -128,7 +129,7 @@ enum class AppletProgramId : u64 {
     if (platform != 0x01 && platform != 0x04) {
         return false;
     }
-    const u64 rest = program_id & 0x00FFFFFFFFFFFFFFFFull;
+    const u64 rest = program_id & FileSys::TitleIdWithoutPlatformMask;
     return rest >= 0x1000 && rest <= 0x1FFF;
 }
 

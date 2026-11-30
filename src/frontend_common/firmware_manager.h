@@ -15,6 +15,7 @@
 #include <utility>
 #include <core/hle/service/am/frontend/applet_mii_edit.h>
 #include <string>
+#include <string_view>
 
 #include "core/hle/result.h"
 #include "core/hle/service/set/settings_types.h"
@@ -60,36 +61,89 @@ enum FirmwareCheckResult {
     ErrorFirmwareCorrupted,
 };
 
-/**
- * \brief Checks for installed firmware within the system.
- * \param system The system to check for firmware.
- * \return Whether or not the system has installed firmware.
- */
+namespace Detail {
+
+constexpr u64 MiiEditAppletId = static_cast<u64>(Service::AM::AppletProgramId::MiiEdit);
+constexpr u64 QLaunchAppletId = static_cast<u64>(Service::AM::AppletProgramId::QLaunch);
+constexpr u64 SystemVersionDataId = 0x0100000000000809;
+
+// Switch 1 firmware carries the Switch 1 system title ids; Switch 2 firmware ships the same
+// inventory with the platform byte set to 0x04. The Mii Edit applet (the historical marker),
+// the HOME applet and the SystemVersion archive are looked up under both ids.
+constexpr std::array<std::pair<u64, FileSys::ContentRecordType>, 3> FirmwareMarkers{{
+    {MiiEditAppletId, FileSys::ContentRecordType::Program},
+    {QLaunchAppletId, FileSys::ContentRecordType::Program},
+    {SystemVersionDataId, FileSys::ContentRecordType::Data},
+}};
+
+} // namespace Detail
+
+/// Which consoles' system inventory the installed firmware carries.
+enum class FirmwarePlatform : u8 {
+    None,
+    Switch1,
+    Switch2,
+    Both,
+};
+
+/// @brief Names the platform for display: "Switch 1", "Switch 2", "Switch 1 and Switch 2", or
+/// empty when no firmware title is catalogued.
+inline std::string_view GetFirmwarePlatformName(FirmwarePlatform platform) {
+    switch (platform) {
+    case FirmwarePlatform::Switch1:
+        return "Switch 1";
+    case FirmwarePlatform::Switch2:
+        return "Switch 2";
+    case FirmwarePlatform::Both:
+        return "Switch 1 and Switch 2";
+    case FirmwarePlatform::None:
+        break;
+    }
+    return {};
+}
+
+/// @brief Tells a Switch 1 firmware from a Switch 2 one by the platform byte of the system
+/// titles that are catalogued.
+/// @param system The system whose system NAND contents to inspect.
+/// @return The platform(s) whose presence markers are registered.
+inline FirmwarePlatform GetFirmwarePlatform(Core::System &system) {
+    auto bis_system = system.GetFileSystemController().GetSystemNANDContents();
+    if (!bis_system) {
+        return FirmwarePlatform::None;
+    }
+
+    bool switch1 = false;
+    bool switch2 = false;
+    for (const auto& [title_id, record_type] : Detail::FirmwareMarkers) {
+        switch1 |= bis_system->HasEntry(title_id, record_type);
+        switch2 |= bis_system->HasEntry(FileSys::ToSwitch2SystemTitleId(title_id), record_type);
+    }
+
+    if (switch1 && switch2) {
+        return FirmwarePlatform::Both;
+    }
+    if (switch1) {
+        return FirmwarePlatform::Switch1;
+    }
+    if (switch2) {
+        return FirmwarePlatform::Switch2;
+    }
+    return FirmwarePlatform::None;
+}
+
+/// @brief Checks for installed firmware within the system.
+/// @param system The system to check for firmware.
+/// @return Whether or not the system has installed firmware.
 inline bool CheckFirmwarePresence(Core::System &system)
 {
-    constexpr u64 MiiEditId = static_cast<u64>(Service::AM::AppletProgramId::MiiEdit);
-    constexpr u64 QLaunchId = static_cast<u64>(Service::AM::AppletProgramId::QLaunch);
-    constexpr u64 SystemVersionDataId = 0x0100000000000809;
-
     auto bis_system = system.GetFileSystemController().GetSystemNANDContents();
     if (!bis_system) {
         return false;
     }
 
-    // Switch 1 firmware carries the Switch 1 system title ids; Switch 2 firmware ships the same
-    // inventory with the platform byte set to 0x04. Accept either as proof that a firmware is
-    // installed: the Mii Edit applet (the historical marker), the HOME applet, or the
-    // SystemVersion archive.
-    const std::array<std::pair<u64, FileSys::ContentRecordType>, 6> markers{{
-        {MiiEditId, FileSys::ContentRecordType::Program},
-        {FileSys::ToSwitch2SystemTitleId(MiiEditId), FileSys::ContentRecordType::Program},
-        {QLaunchId, FileSys::ContentRecordType::Program},
-        {FileSys::ToSwitch2SystemTitleId(QLaunchId), FileSys::ContentRecordType::Program},
-        {SystemVersionDataId, FileSys::ContentRecordType::Data},
-        {FileSys::ToSwitch2SystemTitleId(SystemVersionDataId), FileSys::ContentRecordType::Data},
-    }};
-    for (const auto& [title_id, record_type] : markers) {
-        if (bis_system->GetEntry(title_id, record_type)) {
+    for (const auto& [title_id, record_type] : Detail::FirmwareMarkers) {
+        if (bis_system->HasEntry(title_id, record_type) ||
+            bis_system->HasEntry(FileSys::ToSwitch2SystemTitleId(title_id), record_type)) {
             return true;
         }
     }

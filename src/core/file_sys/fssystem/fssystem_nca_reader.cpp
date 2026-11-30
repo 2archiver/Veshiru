@@ -83,6 +83,7 @@ Result NcaReader::Initialize(VirtualFile base_storage, const NcaCryptoConfigurat
 
     // Read the header.
     work_header_storage->ReadObject(std::addressof(m_header), 0);
+    m_decrypted_magic = m_header.magic;
 
     // Validate the magic.
     if (const Result magic_result = CheckNcaMagic(m_header.magic); R_FAILED(magic_result)) {

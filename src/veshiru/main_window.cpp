@@ -19,6 +19,7 @@
 #include "common/shutdown_progress.h"
 #include "frontend_common/settings_generator.h"
 #include "frontend_common/data_manager.h"
+#include "frontend_common/firmware_manager.h"
 #include "render/performance_overlay.h"
 #ifdef HAS_RESHADE
 #include "configuration/configure_post_processing.h"
@@ -206,6 +207,7 @@ static FileSys::VirtualFile VfsDirectoryCreateFileWrapper(const FileSys::Virtual
 
 #include <SDL3/SDL.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
@@ -5302,7 +5304,8 @@ void MainWindow::LaunchFirmwareApplet(u64 raw_program_id,
                     // The applet table is Switch 1 shaped; normalize the platform byte so a
                     // Switch 2 (0x04) applet id maps to the same AppletId.
                     const u64 base_program_id =
-                        (static_cast<u64>(effective_program_id) & 0x00FFFFFFFFFFFFFFFFULL) |
+                        (static_cast<u64>(effective_program_id) &
+                         FileSys::TitleIdWithoutPlatformMask) |
                         0x0100000000000000ULL;
                     switch (static_cast<Service::AM::AppletProgramId>(base_program_id)) {
                     case AppletProgramId::OverlayDisplay:
@@ -6030,14 +6033,42 @@ bool MainWindow::CheckFirmwarePresence() {
 }
 
 void MainWindow::SetFirmwareVersion() {
+    // Firmware NCAs can sit in NAND unread: installed without keys, or with keys older than the
+    // dump. Keys installed since may read them now: catalogue them rather than send the user to
+    // reinstall.
+    if (!CheckFirmwarePresence()) {
+        QtCommon::Content::RecoverUnregisteredFirmware();
+    }
+
     const auto pair = FirmwareManager::GetFirmwareVersion(*QtCommon::system.get());
     const auto firmware_data = pair.first;
     const auto result = pair.second;
 
     if (result.IsError() || !CheckFirmwarePresence()) {
-        LOG_WARNING(Frontend,
-                    "No firmware installed. If a game or applet needs it, use Tools > Install "
-                    "Firmware with firmware from your own console.");
+        bool has_firmware_files = false;
+        if (const auto content_dir =
+                QtCommon::system->GetFileSystemController().GetSystemNANDContentDirectory();
+            content_dir != nullptr) {
+            if (const auto registered = content_dir->GetDirectoryRelative("registered");
+                registered != nullptr) {
+                has_firmware_files = std::any_of(
+                    registered->GetFiles().begin(), registered->GetFiles().end(),
+                    [](const FileSys::VirtualFile& file) {
+                        return file != nullptr && file->GetExtension() == "nca";
+                    });
+            }
+        }
+        if (has_firmware_files) {
+            LOG_WARNING(Frontend,
+                        "Firmware NCAs are present in NAND but cannot be read: the decryption "
+                        "keys are missing or older than the firmware. Install keys dumped from a "
+                        "console running this firmware or newer (Tools > Install Decryption Keys); "
+                        "the firmware need not be reinstalled.");
+        } else {
+            LOG_WARNING(Frontend,
+                        "No firmware installed. If a game or applet needs it, use Tools > Install "
+                        "Firmware with firmware from your own console.");
+        }
         ui->menu_Applets->setEnabled(false);
         ui->menu_Create_Shortcuts->setEnabled(false);
         firmware_label->setVisible(false);
@@ -6050,10 +6081,18 @@ void MainWindow::SetFirmwareVersion() {
 
     const std::string display_version(firmware_data.display_version.data());
     const std::string display_title(firmware_data.display_title.data());
+    // Switch 1 and Switch 2 firmware share version numbers; the system titles' platform byte
+    // tells them apart, so the label says which console's firmware this is.
+    const auto platform = FirmwareManager::GetFirmwarePlatform(*QtCommon::system.get());
+    const std::string platform_name(FirmwareManager::GetFirmwarePlatformName(platform));
+    const std::string labeled_version =
+        platform_name.empty()
+            ? display_version
+            : fmt::format("{} ({})", display_version, platform_name);
 
-    LOG_INFO(Frontend, "Installed firmware: {}", display_version);
+    LOG_INFO(Frontend, "Installed firmware: {}", labeled_version);
 
-    firmware_label->setText(QString::fromStdString(display_version));
+    firmware_label->setText(QString::fromStdString(labeled_version));
     firmware_label->setToolTip(QString::fromStdString(display_title));
 }
 

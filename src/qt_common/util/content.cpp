@@ -7,8 +7,10 @@
 
 #include "common/artwork_cache.h"
 #include "common/fs/fs.h"
+#include "common/fs/path_util.h"
 #include "common/hex_util.h"
 #include "common/logging.h"
+#include "core/crypto/key_manager.h"
 #include "core/file_sys/content_archive.h"
 #include "core/file_sys/control_metadata.h"
 #include "core/file_sys/nca_metadata.h"
@@ -78,6 +80,30 @@ bool HashVirtualFile(const FileSys::VirtualFile& file, std::array<u8, 0x20>& out
     return ok;
 }
 
+// Four bytes as hex and, when printable, text: tells a plaintext NCA header (4e 43 41 33, NCA3)
+// from an encrypted one or from something that is not an NCA at all.
+std::string DescribeBytes(const u8* bytes) {
+    const std::string hex = fmt::format("{:02x} {:02x} {:02x} {:02x}", bytes[0], bytes[1],
+                                        bytes[2], bytes[3]);
+    const bool printable =
+        std::all_of(bytes, bytes + 4, [](u8 c) { return c >= 0x20 && c < 0x7f; });
+    return printable ? fmt::format("{} ({})", hex, std::string(bytes, bytes + 4)) : hex;
+}
+
+std::string DescribeLeadingBytes(const FileSys::VirtualFile& file) {
+    std::array<u8, 4> lead{};
+    if (file->Read(lead.data(), lead.size(), 0) != lead.size()) {
+        return "too short for an NCA header";
+    }
+    return DescribeBytes(lead.data());
+}
+
+std::string DescribeMagic(u32 magic) {
+    u8 bytes[4];
+    std::memcpy(bytes, &magic, sizeof(bytes));
+    return DescribeBytes(bytes);
+}
+
 // Serializes a synthetic CNMT per title into `registered_dir`/yuzu_meta from the loose,
 // hash-named NCAs that were just copied for a firmware install. A firmware dump without usable
 // meta (.cnmt) NCAs — or whose meta NCAs cannot be opened, e.g. keys older than the firmware —
@@ -91,6 +117,13 @@ size_t RegisterFirmwareMetaFromLooseNcas(const FileSys::VirtualDir& registered_d
     }
 
     std::map<u64, std::vector<FileSys::ContentRecord>> records_by_title;
+    // Status -> count, split by whether the header itself decrypted: a bad header points at the
+    // keys or the dump, a good one that still fails points at the emulator.
+    std::map<Loader::ResultStatus, size_t> unreadable;
+    size_t header_ok_unreadable = 0;
+    size_t seen = 0;
+    const bool header_key_present =
+        Core::Crypto::KeyManager::Instance().HasKey(Core::Crypto::S256KeyType::Header);
     for (const auto& nca_path : ncas) {
         const std::string name = nca_path.filename().string();
         if (name.size() != 36 || !name.ends_with(".nca")) {
@@ -98,6 +131,7 @@ size_t RegisterFirmwareMetaFromLooseNcas(const FileSys::VirtualDir& registered_d
             // records we can trust.
             continue;
         }
+        ++seen;
 
         const auto nca_id = Common::HexStringToArray<0x10>(name.substr(0, 0x20));
         auto file = vfs->OpenFile(nca_path.generic_string(), FileSys::OpenMode::Read);
@@ -108,10 +142,24 @@ size_t RegisterFirmwareMetaFromLooseNcas(const FileSys::VirtualDir& registered_d
 
         FileSys::NCA nca(file);
         if (nca.GetStatus() != Loader::ResultStatus::Success) {
-            LOG_WARNING(Frontend,
-                        "Skipping firmware NCA {}: could not be read ({}); the title is left "
-                        "unregistered",
-                        name, static_cast<u16>(nca.GetStatus()));
+            if (nca.HasValidHeader()) {
+                ++header_ok_unreadable;
+            }
+            if (++unreadable[nca.GetStatus()] <= 8) {
+                // What the installed header key makes of the first bytes: NCA3 when the key is
+                // right, garbage when the dump is encrypted with another console's keys.
+                const std::string decrypted =
+                    header_key_present
+                        ? fmt::format(", decrypts with the installed header key to {}",
+                                      DescribeMagic(nca.GetDecryptedHeaderMagic()))
+                        : std::string{};
+                LOG_WARNING(Frontend,
+                            "Skipping firmware NCA {}: could not be read ({}{}); {} bytes, "
+                            "starts with {}{}",
+                            name, static_cast<u16>(nca.GetStatus()),
+                            nca.HasValidHeader() ? ", header decrypted" : "", file->GetSize(),
+                            DescribeLeadingBytes(file), decrypted);
+            }
             continue;
         }
 
@@ -130,6 +178,25 @@ size_t RegisterFirmwareMetaFromLooseNcas(const FileSys::VirtualDir& registered_d
         record.id_offset = 0;
 
         records_by_title[nca.GetTitleId()].push_back(record);
+    }
+
+    if (!unreadable.empty()) {
+        std::vector<std::string> by_status;
+        size_t unreadable_count = 0;
+        for (const auto& [status, count] : unreadable) {
+            by_status.push_back(fmt::format("{}: {}", static_cast<u16>(status), count));
+            unreadable_count += count;
+        }
+        LOG_WARNING(Frontend,
+                    "{} of the {} loose firmware NCAs could not be read (status: count: {}), {} "
+                    "of them with a header that decrypted fine; their titles are left "
+                    "unregistered. Without a header: status 12 means it did not decrypt to "
+                    "NCA3 with the installed header key, 14 that no header key is installed; a "
+                    "decrypted magic that is not NCA3 means the dump is encrypted with another "
+                    "console's keys (Switch 2 firmware under Switch 1 keys) or is not an NCA. "
+                    "With a header: the emulator could not open one of its sections (keys older "
+                    "than the firmware, or a section format it does not support)",
+                    unreadable_count, seen, fmt::join(by_status, ", "), header_ok_unreadable);
     }
 
     if (records_by_title.empty()) {
@@ -203,6 +270,44 @@ size_t RegisterFirmwareMetaFromLooseNcas(const FileSys::VirtualDir& registered_d
 
 } // namespace
 
+size_t RecoverUnregisteredFirmware() {
+    if (!QtCommon::system || !QtCommon::vfs) {
+        return 0;
+    }
+    auto& fsc = QtCommon::system->GetFileSystemController();
+    if (fsc.GetSystemNANDContents() == nullptr || fsc.GetSystemNANDContentDirectory() == nullptr) {
+        return 0;
+    }
+
+    // The host folder behind nand/system/Contents/registered, as the NAND root is opened in
+    // filesystem.cpp.
+    const std::filesystem::path registered_dir =
+        std::filesystem::path{Common::FS::GetEdenPathString(Common::FS::EdenPath::NANDDir)} /
+        "system" / "Contents" / "registered";
+    std::vector<std::filesystem::path> ncas;
+    std::error_code ec;
+    for (std::filesystem::directory_iterator it{registered_dir, ec}, end; !ec && it != end;
+         it.increment(ec)) {
+        if (it->is_regular_file(ec) && it->path().extension() == ".nca") {
+            ncas.push_back(it->path());
+        }
+    }
+    if (ncas.empty()) {
+        return 0;
+    }
+
+    const size_t registered = RegisterFirmwareMetaFromLooseNcas(
+        fsc.GetSystemNANDContentDirectory()->GetDirectoryRelative("registered"), ncas);
+    if (registered > 0) {
+        fsc.CreateFactories(*QtCommon::vfs, true);
+        LOG_INFO(Frontend,
+                 "Registered {} firmware titles from NCAs in NAND that were unreadable when they "
+                 "were installed",
+                 registered);
+    }
+    return registered;
+}
+
 bool CheckGameFirmware(u64 program_id) {
     if (FirmwareManager::GameRequiresFirmware(program_id) &&
         !FirmwareManager::CheckFirmwarePresence(*system)) {
@@ -235,14 +340,26 @@ void InstallFirmware(const QString& location, bool recursive) {
 
     QString failedTitle = tr("Firmware Install Failed");
     QString successTitle = tr("Firmware Install Succeeded");
+    QString copiedTitle = tr("Firmware Files Installed");
     QtCommon::Frontend::Icon icon;
     FirmwareInstallResult result;
 
     const auto ShowMessage = [&]() {
-        QtCommon::Frontend::ShowMessage(icon, failedTitle, GetFirmwareInstallResultString(result));
+        const QString& title =
+            result == FirmwareInstallResult::CopiedUnreadable ? copiedTitle : failedTitle;
+        QtCommon::Frontend::ShowMessage(icon, title, GetFirmwareInstallResultString(result));
     };
 
-    LOG_INFO(Frontend, "Installing firmware from {}", location.toStdString());
+    // Keys decide what the install can read back, never whether the files are copied: the NCAs
+    // land in NAND either way, and the catalogue is rebuilt from them once keys are installed.
+    const bool keys_present = ContentManager::AreKeysPresent();
+    LOG_INFO(Frontend, "Installing firmware from {} (decryption keys {})", location.toStdString(),
+             keys_present ? "installed" : "not installed");
+    if (!keys_present) {
+        LOG_WARNING(Frontend,
+                    "No decryption keys installed: the firmware NCAs will be copied without being "
+                    "catalogued; install keys and the firmware will be picked up");
+    }
 
     // Check for a reasonable number of .nca files (don't hardcode them, just see if there's some in
     // there.)
@@ -367,20 +484,37 @@ void InstallFirmware(const QString& location, bool recursive) {
     const auto pair = FirmwareManager::GetFirmwareVersion(*system);
     const auto firmware_data = pair.first;
     const std::string display_version(firmware_data.display_version.data());
+    // Every system title id carries the platform byte, so the catalogue built from the dump says
+    // whether this is the Switch 1 or the Switch 2 inventory; the user should not have to guess.
+    const auto platform = FirmwareManager::GetFirmwarePlatform(*system);
+    const std::string platform_name(FirmwareManager::GetFirmwarePlatformName(platform));
 
     if (pair.second.IsError() || !FirmwareManager::CheckFirmwarePresence(*system)) {
         LOG_WARNING(Frontend,
-                    "The firmware was copied, but no readable firmware could be found afterwards; "
-                    "refusing to report the installation as a success");
-        result = FirmwareInstallResult::FailedUnreadable;
-        icon = QtCommon::Frontend::Icon::Critical;
+                    "The firmware files were copied, but no readable firmware could be found "
+                    "afterwards (decryption keys {}); the catalogue is rebuilt from the copied "
+                    "NCAs once keys that can read them are installed. A dump none of whose "
+                    "NCAs decrypt with the installed header key is encrypted with another "
+                    "console's keys: Switch 2 firmware needs keys dumped from a Switch 2, which "
+                    "a Switch 1 prod.keys does not contain",
+                    keys_present ? "installed" : "not installed");
+        result = FirmwareInstallResult::CopiedUnreadable;
+        icon = QtCommon::Frontend::Icon::Warning;
         ShowMessage();
         return;
     }
 
+    LOG_INFO(Frontend, "Installed firmware version {} ({})", display_version,
+             platform_name.empty() ? "platform unknown" : platform_name);
+
     result = FirmwareInstallResult::Success;
-    QtCommon::Frontend::Information(successTitle, GetFirmwareInstallResultString(result).arg(
-                                                      QString::fromStdString(display_version)));
+    QtCommon::Frontend::Information(
+        successTitle,
+        GetFirmwareInstallResultString(result).arg(platform_name.empty()
+                                                       ? QString::fromStdString(display_version)
+                                                       : QString::fromStdString(fmt::format(
+                                                             "{} ({})", display_version,
+                                                             platform_name))));
 }
 
 QString UnzipFirmwareToTmp(const QString& location) {
@@ -698,21 +832,7 @@ void ImportDataDir(FrontendCommon::DataManager::DataDir data_dir, const std::str
     });
 }
 
-bool CheckKeys() {
-    if (!ContentManager::AreKeysPresent()) {
-        QtCommon::Frontend::Information(
-            tr("Keys not installed"),
-            tr("Install decryption keys and restart Eden before attempting to install firmware."));
-        return false;
-    }
-
-    return true;
-}
-
 void InstallFirmware() {
-    if (!CheckKeys())
-        return;
-
     const QString firmware_source_location =
         QtCommon::Frontend::GetExistingDirectory(tr("Select Dumped Firmware Source Location"), {});
 
@@ -721,9 +841,6 @@ void InstallFirmware() {
 }
 
 void InstallFirmwareZip() {
-    if (!CheckKeys())
-        return;
-
     const QString firmware_zip_location = QtCommon::Frontend::GetOpenFileName(
         tr("Select Dumped Firmware ZIP"), {}, tr("Zipped Archives (*.zip)"));
 

@@ -104,6 +104,12 @@ public:
 
     VirtualFile GetSharedBodyStorage();
     u32 GetMagic() const;
+    // The magic the header decrypts to with the configured header keys, kept even when it fails
+    // the check: says whether a rejected NCA uses another header key or a format this reader
+    // does not know. Valid once Initialize has run.
+    u32 GetDecryptedMagic() const {
+        return m_decrypted_magic;
+    }
     NcaHeader::DistributionType GetDistributionType() const;
     NcaHeader::ContentType GetContentType() const;
     u8 GetHeaderSign1KeyGeneration() const;
@@ -144,6 +150,7 @@ public:
 
 private:
     NcaHeader m_header;
+    u32 m_decrypted_magic{};
     std::array<std::array<u8, NcaCryptoConfiguration::Aes128KeySize>,
                NcaHeader::DecryptionKey_Count>
         m_decryption_keys;
