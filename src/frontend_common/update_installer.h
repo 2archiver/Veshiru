@@ -63,6 +63,17 @@ inline constexpr std::string_view BackupName = ".update-backup";
 bool Install(const std::filesystem::path& staging, const std::filesystem::path& install_dir,
              std::error_code& ec);
 
+// Whether a previous version backup exists for `target` (PreviousPath(target) for a single-file
+// install such as an AppImage, or `target`/BackupName for an install folder).
+bool HasPreviousVersion(const std::filesystem::path& target);
+
+// Total size in bytes of the previous version backup for `target`, or 0 when none exists.
+std::uint64_t PreviousVersionSize(const std::filesystem::path& target);
+
+// Delete the previous version backup for `target` (PreviousPath(target) or `target`/BackupName).
+// Returns false with `ec` set when no backup exists or when it could not be removed.
+bool RemovePreviousVersion(const std::filesystem::path& target, std::error_code& ec);
+
 // Remove the entries of a ':' separated list that are `dir` or lie below it.
 std::string StripPathListEntries(std::string_view list, std::string_view dir);
 

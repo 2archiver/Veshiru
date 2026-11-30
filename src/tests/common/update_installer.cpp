@@ -324,3 +324,65 @@ TEST_CASE("Path list entries inside a folder are removed", "[updater]") {
     CHECK(StripPathListEntries("/a::/b", "/tmp/.mount_x") == "/a:/b");
     CHECK(StripPathListEntries("/a:/b", "") == "/a:/b");
 }
+
+TEST_CASE("Previous version backup can be measured and deleted for single-file and folder installs",
+          "[updater]") {
+    SECTION("AppImage single-file backup") {
+        TempDir dir;
+        const auto target = dir.path / "veshiru.AppImage";
+        const auto staged = UpdateInstaller::StagedPath(target);
+        const auto previous = UpdateInstaller::PreviousPath(target);
+        Write(target, "old appimage payload");
+        Write(staged, "new appimage payload");
+
+        CHECK_FALSE(UpdateInstaller::HasPreviousVersion(target));
+        CHECK(UpdateInstaller::PreviousVersionSize(target) == 0);
+
+        std::error_code ec;
+        REQUIRE(UpdateInstaller::Swap(staged, target, ec));
+        CHECK(UpdateInstaller::HasPreviousVersion(target));
+        CHECK(UpdateInstaller::PreviousVersionSize(target) ==
+              std::string{"old appimage payload"}.size());
+
+        REQUIRE(UpdateInstaller::RemovePreviousVersion(target, ec));
+        CHECK_FALSE(ec);
+        CHECK_FALSE(UpdateInstaller::HasPreviousVersion(target));
+        CHECK(UpdateInstaller::PreviousVersionSize(target) == 0);
+        CHECK_FALSE(fs::exists(previous));
+        CHECK(Read(target) == "new appimage payload");
+
+        CHECK_FALSE(UpdateInstaller::RemovePreviousVersion(target, ec));
+        CHECK(ec);
+        CHECK_FALSE(UpdateInstaller::Rollback(target, ec));
+    }
+
+    SECTION("Windows folder install backup") {
+        TempDir dir;
+        const auto install = dir.path / "app";
+        const auto staging = install / ".update-staging";
+        Put(install, "veshiru.exe", "old exe payload");
+        Put(install, "Qt6Core.dll", "old qt payload");
+        Put(install, "user/config/qt-config.ini", "keep settings");
+        Put(staging, "veshiru.exe", "new exe payload");
+        Put(staging, "Qt6Core.dll", "new qt payload");
+
+        CHECK_FALSE(UpdateInstaller::HasPreviousVersion(install));
+        CHECK(UpdateInstaller::PreviousVersionSize(install) == 0);
+
+        std::error_code ec;
+        REQUIRE(UpdateInstaller::Install(staging, install, ec));
+        CHECK(UpdateInstaller::HasPreviousVersion(install));
+        CHECK(UpdateInstaller::HasPreviousVersion(install / UpdateInstaller::BackupName));
+        CHECK(UpdateInstaller::PreviousVersionSize(install) > 0);
+        CHECK(UpdateInstaller::PreviousVersionSize(install / UpdateInstaller::BackupName) ==
+              UpdateInstaller::PreviousVersionSize(install));
+
+        REQUIRE(UpdateInstaller::RemovePreviousVersion(install, ec));
+        CHECK_FALSE(ec);
+        CHECK_FALSE(UpdateInstaller::HasPreviousVersion(install));
+        CHECK(UpdateInstaller::PreviousVersionSize(install) == 0);
+        CHECK_FALSE(fs::exists(install / UpdateInstaller::BackupName));
+        CHECK(Read(install / "veshiru.exe") == "new exe payload");
+        CHECK(Read(install / "user/config/qt-config.ini") == "keep settings");
+    }
+}
