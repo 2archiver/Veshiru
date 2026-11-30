@@ -104,6 +104,29 @@ std::string DescribeMagic(u32 magic) {
     return DescribeBytes(bytes);
 }
 
+// What an install that could read nothing can still say about the package, from the platform byte
+// of the title ids in its plaintext meta (.cnmt) files.
+QString DescribePackagePlatform(FirmwareManager::FirmwarePlatform platform) {
+    using FirmwareManager::FirmwarePlatform;
+    switch (platform) {
+    case FirmwarePlatform::Switch2:
+        return tr("This is Switch 2 firmware: its official NCAs are encrypted with Switch 2 "
+                  "console keys that a Switch 1 prod.keys does not contain, so it needs keys "
+                  "dumped from your own Switch 2.");
+    case FirmwarePlatform::Switch1:
+        return tr("Its meta files identify it as Switch 1 firmware, which keys dumped from a "
+                  "console running this firmware or newer can read.");
+    case FirmwarePlatform::Both:
+        return tr("Its meta files list both Switch 1 and Switch 2 system titles, so it needs keys "
+                  "for both consoles.");
+    case FirmwarePlatform::None:
+        return tr("If this is Switch 2 firmware: its official NCAs are encrypted with Switch 2 "
+                  "console keys that a Switch 1 prod.keys does not contain, so it needs keys "
+                  "dumped from your own Switch 2.");
+    }
+    return {};
+}
+
 // Serializes a synthetic CNMT per title into `registered_dir`/yuzu_meta from the loose,
 // hash-named NCAs that were just copied for a firmware install. A firmware dump without usable
 // meta (.cnmt) NCAs — or whose meta NCAs cannot be opened, e.g. keys older than the firmware —
@@ -343,11 +366,16 @@ void InstallFirmware(const QString& location, bool recursive) {
     QString copiedTitle = tr("Firmware Files Installed");
     QtCommon::Frontend::Icon icon;
     FirmwareInstallResult result;
+    FirmwareManager::FirmwarePlatform package_platform = FirmwareManager::FirmwarePlatform::None;
 
     const auto ShowMessage = [&]() {
         const QString& title =
             result == FirmwareInstallResult::CopiedUnreadable ? copiedTitle : failedTitle;
-        QtCommon::Frontend::ShowMessage(icon, title, GetFirmwareInstallResultString(result));
+        QString text = GetFirmwareInstallResultString(result);
+        if (result == FirmwareInstallResult::CopiedUnreadable) {
+            text = text.arg(DescribePackagePlatform(package_platform));
+        }
+        QtCommon::Frontend::ShowMessage(icon, title, text);
     };
 
     // Keys decide what the install can read back, never whether the files are copied: the NCAs
@@ -369,10 +397,16 @@ void InstallFirmware(const QString& location, bool recursive) {
     }
 
     std::vector<std::filesystem::path> out;
+    // The plaintext meta (.cnmt) files beside the .cnmt.nca ones, as the Ryujinx package layout
+    // has them: their title ids need no keys.
+    std::vector<std::filesystem::path> metas;
     const Common::FS::DirEntryCallable dir_callback =
-        [&out](const std::filesystem::directory_entry& entry) {
-            if (entry.path().has_extension() && entry.path().extension() == ".nca") {
+        [&out, &metas](const std::filesystem::directory_entry& entry) {
+            const auto extension = entry.path().extension();
+            if (extension == ".nca") {
                 out.emplace_back(entry.path());
+            } else if (extension == ".cnmt") {
+                metas.emplace_back(entry.path());
             }
 
             return true;
@@ -394,6 +428,44 @@ void InstallFirmware(const QString& location, bool recursive) {
         ShowMessage();
         return;
     }
+
+    // The platform byte of the title ids in the plaintext meta files names the console even when
+    // no key can read the NCAs; the catalogue's answer replaces it when the NCAs do read.
+    size_t package_titles = 0;
+    bool package_switch1 = false;
+    bool package_switch2 = false;
+    for (const auto& meta_path : metas) {
+        const auto meta_file = vfs->OpenFile(meta_path.generic_string(), FileSys::OpenMode::Read);
+        if (meta_file == nullptr) {
+            continue;
+        }
+        const FileSys::CNMT cnmt{meta_file};
+        switch (FirmwareManager::GetTitlePlatform(cnmt.GetTitleID())) {
+        case FirmwareManager::FirmwarePlatform::Switch1:
+            package_switch1 = true;
+            ++package_titles;
+            break;
+        case FirmwareManager::FirmwarePlatform::Switch2:
+            package_switch2 = true;
+            ++package_titles;
+            break;
+        default:
+            break;
+        }
+    }
+    if (package_switch1 && package_switch2) {
+        package_platform = FirmwareManager::FirmwarePlatform::Both;
+    } else if (package_switch1) {
+        package_platform = FirmwareManager::FirmwarePlatform::Switch1;
+    } else if (package_switch2) {
+        package_platform = FirmwareManager::FirmwarePlatform::Switch2;
+    }
+    const std::string_view package_platform_name =
+        FirmwareManager::GetFirmwarePlatformName(package_platform);
+    LOG_INFO(Frontend, "Firmware package: {} NCAs, {} meta files, {} system titles ({})",
+             out.size(), metas.size(), package_titles,
+             package_platform_name.empty() ? std::string_view{"platform unknown"}
+                                           : package_platform_name);
 
     // Locate and erase the content of nand/system/Content/registered/*.nca, if any.
     auto sysnand_content_vdir = system->GetFileSystemController().GetSystemNANDContentDirectory();
@@ -486,17 +558,24 @@ void InstallFirmware(const QString& location, bool recursive) {
     const std::string display_version(firmware_data.display_version.data());
     // Every system title id carries the platform byte, so the catalogue built from the dump says
     // whether this is the Switch 1 or the Switch 2 inventory; the user should not have to guess.
-    const auto platform = FirmwareManager::GetFirmwarePlatform(*system);
+    // Nothing readable: the plaintext meta files of the package still name it.
+    auto platform = FirmwareManager::GetFirmwarePlatform(*system);
+    if (platform == FirmwareManager::FirmwarePlatform::None) {
+        platform = package_platform;
+    }
     const std::string platform_name(FirmwareManager::GetFirmwarePlatformName(platform));
 
     if (pair.second.IsError() || !FirmwareManager::CheckFirmwarePresence(*system)) {
         LOG_WARNING(Frontend,
-                    "The firmware files were copied, but no readable firmware could be found "
+                    "The firmware files were copied{}, but no readable firmware could be found "
                     "afterwards (decryption keys {}); the catalogue is rebuilt from the copied "
                     "NCAs once keys that can read them are installed. A dump none of whose "
                     "NCAs decrypt with the installed header key is encrypted with another "
                     "console's keys: Switch 2 firmware needs keys dumped from a Switch 2, which "
                     "a Switch 1 prod.keys does not contain",
+                    package_titles > 0
+                        ? fmt::format(" ({}: {} system titles)", platform_name, package_titles)
+                        : std::string{},
                     keys_present ? "installed" : "not installed");
         result = FirmwareInstallResult::CopiedUnreadable;
         icon = QtCommon::Frontend::Icon::Warning;

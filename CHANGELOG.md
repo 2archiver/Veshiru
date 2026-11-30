@@ -8,6 +8,22 @@ go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them into a version
 
 ## [Unreleased]
 
+## [3.5.2] - 2026-11-30
+
+### Added
+
+- **A firmware package names its console before any key is needed.** Packages in the Ryujinx
+  layout (Ounce 23.0.1 among them) carry each title's meta as a plaintext `.cnmt` beside its
+  `.cnmt.nca`; the installer read only `.nca` files and threw that away. It keeps the meta files
+  now and reads the platform byte of their title ids (`FirmwareManager::GetTitlePlatform`,
+  `src/frontend_common/firmware_manager.h`; unit-tested in `src/tests/core/switch2_system_title_id.cpp`),
+  so an install no key can read still ends with "Switch 2 firmware" in the dialog and the log,
+  with the number of system titles, instead of a generic "could not read" (`DescribePackagePlatform`
+  and the `%1` in the `FwInstallCopiedUnreadable` text, `src/qt_common/util/content.cpp`,
+  `src/qt_common/qt_string_lookup.h`). The catalogue's answer replaces it whenever the NCAs do
+  read. Checked against the Ounce 23.0.1 file list: 149 content NCAs, 150 `.cnmt.nca`, 150
+  plaintext `.cnmt`, every meta NCA with a twin.
+
 ## [3.5.1] - 2026-11-30
 
 ### Fixed

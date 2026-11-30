@@ -97,10 +97,8 @@ static const constexpr frozen::map<StringKey, frozen::string, 24> strings = {
          "The firmware files were copied into NAND, but Veshiru could not read them with the "
          "installed decryption keys. Either no keys are installed or they are older than this "
          "firmware: install keys dumped from a console running this firmware or newer and it will "
-         "be picked up without reinstalling. Or this is Switch 2 firmware: official Switch 2 NCAs "
-         "are encrypted with Switch 2 console keys that a Switch 1 prod.keys does not contain, "
-         "so Switch 2 firmware needs keys dumped from your own Switch 2. The log lists what each "
-         "NCA's header decrypts to.")},
+         "be picked up without reinstalling. %1 The log lists what each NCA's header decrypts "
+         "to.")},
 
     {FwCheckErrorFirmwareMissing,
      QT_TR_NOOP(

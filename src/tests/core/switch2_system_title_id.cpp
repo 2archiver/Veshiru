@@ -5,6 +5,7 @@
 
 #include "core/file_sys/common_funcs.h"
 #include "core/hle/service/am/am_types.h"
+#include "frontend_common/firmware_manager.h"
 
 // Switch 2 firmware ships the Switch 1 system inventory under ids with the platform byte 0x04;
 // the helpers that map between the two must replace that byte, not OR into it.
@@ -14,6 +15,16 @@ TEST_CASE("Switch 2 system title id: the platform byte is replaced", "[core][swi
     CHECK(FileSys::ToSwitch2SystemTitleId(0x0100000000001009) == 0x0400000000001009);
     CHECK(FileSys::ToSwitch2SystemTitleId(0x0100000000000809) == 0x0400000000000809);
     CHECK(FileSys::ToSwitch2SystemTitleId(0x0400000000001000) == 0x0400000000001000);
+}
+
+TEST_CASE("Firmware platform: a title id's platform byte names the console", "[core][switch2]") {
+    using FirmwareManager::FirmwarePlatform;
+    CHECK(FirmwareManager::GetTitlePlatform(0x0100000000001000) == FirmwarePlatform::Switch1);
+    CHECK(FirmwareManager::GetTitlePlatform(0x0400000000001000) == FirmwarePlatform::Switch2);
+    CHECK(FirmwareManager::GetTitlePlatform(0x010074A01BF12000) == FirmwarePlatform::Switch1);
+    CHECK(FirmwareManager::GetTitlePlatform(0x040074A01BF12000) == FirmwarePlatform::Switch2);
+    CHECK(FirmwareManager::GetTitlePlatform(0) == FirmwarePlatform::None);
+    CHECK(FirmwareManager::GetTitlePlatform(0x0800000000000000) == FirmwarePlatform::None);
 }
 
 TEST_CASE("System applet program id: recognized under either platform byte", "[core][switch2]") {

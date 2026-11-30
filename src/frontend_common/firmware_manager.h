@@ -102,6 +102,19 @@ inline std::string_view GetFirmwarePlatformName(FirmwarePlatform platform) {
     return {};
 }
 
+/// @brief The console a title id's platform byte names: 0x01 Switch 1, 0x04 Switch 2. A firmware
+/// package's plaintext meta (.cnmt) files carry title ids, so this needs no keys.
+constexpr FirmwarePlatform GetTitlePlatform(u64 title_id) {
+    switch (title_id >> 56) {
+    case 0x01:
+        return FirmwarePlatform::Switch1;
+    case 0x04:
+        return FirmwarePlatform::Switch2;
+    default:
+        return FirmwarePlatform::None;
+    }
+}
+
 /// @brief Tells a Switch 1 firmware from a Switch 2 one by the platform byte of the system
 /// titles that are catalogued.
 /// @param system The system whose system NAND contents to inspect.
