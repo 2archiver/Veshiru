@@ -260,6 +260,7 @@ add_executable(veshiru
     data_dialog.h data_dialog.cpp data_dialog.ui
     data_widget.ui
     eglantine_dialog.h eglantine_dialog.cpp
+    save_import_dialog.h save_import_dialog.cpp
     main_window.h main_window.cpp main.ui
     notification_center.h notification_center.cpp
 

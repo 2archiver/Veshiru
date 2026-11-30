@@ -29,6 +29,10 @@ enum StringKey {
     DataManagerUserNandTooltip,
     DataManagerSysNandTooltip,
     DataManagerModsTooltip,
+    DataManagerScreenshotsTooltip,
+    DataManagerDumpsTooltip,
+    DataManagerSdmcTooltip,
+    DataManagerLogsTooltip,
 
     // Key install results
     KeyInstallSuccess,
@@ -60,15 +64,24 @@ enum StringKey {
 
 // NB: the constexpr check always succeeds (in clangd at least) if size arg < size
 // always triple-check the size arg
-static const constexpr frozen::map<StringKey, frozen::string, 24> strings = {
-    // 0-4
+static const constexpr frozen::map<StringKey, frozen::string, 28> strings = {
+    // 0-8
     {DataManagerSavesTooltip,
-     QT_TR_NOOP("Contains game save data. DO NOT REMOVE UNLESS YOU KNOW WHAT YOU'RE DOING!")},
+     QT_TR_NOOP("Contains game save data and save backups. DO NOT REMOVE UNLESS YOU KNOW WHAT "
+                "YOU'RE DOING!")},
     {DataManagerShadersTooltip,
      QT_TR_NOOP("Contains Vulkan and OpenGL pipeline caches. Generally safe to remove.")},
     {DataManagerUserNandTooltip, QT_TR_NOOP("Contains updates and DLC for games.")},
     {DataManagerSysNandTooltip, QT_TR_NOOP("Contains firmware and applet data.")},
     {DataManagerModsTooltip, QT_TR_NOOP("Contains game mods, patches, and cheats.")},
+    {DataManagerScreenshotsTooltip, QT_TR_NOOP("Contains captured in-game screenshots.")},
+    {DataManagerDumpsTooltip,
+     QT_TR_NOOP("Contains dumped RomFS and ExeFS game data. Safe to remove when no longer "
+                "needed.")},
+    {DataManagerSdmcTooltip,
+     QT_TR_NOOP("Contains virtual SD card data, homebrew, and Atmosphere files.")},
+    {DataManagerLogsTooltip,
+     QT_TR_NOOP("Contains emulator log files. Safe to remove.")},
 
     // Key install
     // 5-9

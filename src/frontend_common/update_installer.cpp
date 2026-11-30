@@ -341,6 +341,99 @@ bool Install(const fs::path& staging, const fs::path& install_dir, std::error_co
     return true;
 }
 
+namespace {
+
+fs::path ResolvePreviousVersionPath(const fs::path& target) {
+    if (target.empty()) {
+        return {};
+    }
+    std::error_code ec;
+    if (target.filename() == BackupName && fs::is_directory(target, ec) && !ec) {
+        return target;
+    }
+    if (fs::is_directory(target, ec) && !ec) {
+        const auto backup = target / BackupName;
+        if (fs::is_directory(backup, ec) && !ec) {
+            return backup;
+        }
+        return {};
+    }
+    const auto previous = PreviousPath(target);
+    if (fs::is_regular_file(previous, ec) && !ec) {
+        return previous;
+    }
+    if (target.extension() == ".prev" && fs::is_regular_file(target, ec) && !ec) {
+        return target;
+    }
+    return {};
+}
+
+} // namespace
+
+bool HasPreviousVersion(const fs::path& target) {
+    return !ResolvePreviousVersionPath(target).empty();
+}
+
+std::uint64_t PreviousVersionSize(const fs::path& target) {
+    const auto backup = ResolvePreviousVersionPath(target);
+    if (backup.empty()) {
+        return 0;
+    }
+    std::error_code ec;
+    if (fs::is_regular_file(backup, ec) && !ec) {
+        const auto size = fs::file_size(backup, ec);
+        return ec ? 0 : size;
+    }
+    if (!fs::is_directory(backup, ec) || ec) {
+        return 0;
+    }
+    std::uint64_t total = 0;
+    for (fs::recursive_directory_iterator it{backup, fs::directory_options::skip_permission_denied,
+                                             ec},
+         end;
+         !ec && it != end; it.increment(ec)) {
+        std::error_code entry_ec;
+        if (it->is_regular_file(entry_ec) && !entry_ec) {
+            const auto size = it->file_size(entry_ec);
+            if (!entry_ec) {
+                total += size;
+            }
+        }
+    }
+    return total;
+}
+
+bool RemovePreviousVersion(const fs::path& target, std::error_code& ec) {
+    const auto backup = ResolvePreviousVersionPath(target);
+    if (backup.empty()) {
+        ec = std::make_error_code(std::errc::no_such_file_or_directory);
+        return false;
+    }
+    ec.clear();
+    if (fs::is_regular_file(backup, ec) && !ec) {
+        fs::remove(backup, ec);
+        if (ec) {
+            return false;
+        }
+        std::error_code check_ec;
+        return !fs::exists(backup, check_ec);
+    }
+    if (fs::is_directory(backup, ec) && !ec) {
+        fs::remove_all(backup, ec);
+        if (ec) {
+            return false;
+        }
+        std::error_code tmp_ec;
+        fs::remove_all(fs::path{backup}.concat(".tmp"), tmp_ec);
+        std::error_code check_ec;
+        return !fs::exists(backup, check_ec);
+    }
+    if (!ec) {
+        ec = std::make_error_code(std::errc::no_such_file_or_directory);
+    }
+    return false;
+}
+
 std::string StripPathListEntries(std::string_view list, std::string_view dir) {
     if (dir.empty()) {
         return std::string{list};

@@ -8,6 +8,50 @@ go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them into a version
 
 ## [Unreleased]
 
+## [3.5.4] - 2026-11-30
+
+### Added
+
+- **Per-title save data import from other emulators, portable folders, and save backups.** Right-clicking
+  any title in the game list (`Import Save Data...`, hidden while that title is running) or using the
+  Data Manager's `Saves` tab opens `SaveImportDialog`, ported from Satsuma (`FilDev/Satsuma`) and
+  extended for Veshiru (`Common::FS::SaveImport`, `src/common/fs/save_import.h`,
+  `src/common/fs/save_import.cpp`, `src/veshiru/save_import_dialog.h`,
+  `src/veshiru/save_import_dialog.cpp`; unit-tested in `src/tests/common/save_import.cpp`). It scans
+  Veshiru (including other profile folders, the `0000000000000000` no-profile/device folder, and
+  `<title_id>.backup-<YYYYMMDD-HHMMSS>` folders), Eglantine, Satsuma, Eden, Lichii, Nemyu, yuzu,
+  suyu, sudachi, citron, torzu, and Ryujinx (`bis/system/save/8000000000000000/0/imkvdb.arc` and
+  `system/Profiles.json`), or any folder chosen via `Browse Folder...` (`nand`, `user/nand`, or a
+  direct save directory). Before copying into the chosen Veshiru profile, any existing save at the
+  destination is moved aside to `<title_id>.backup-<YYYYMMDD-HHMMSS>` and restored automatically if
+  the copy fails; backup entries can also be restored or deleted directly from the dialog.
+- **Previous auto-updated version cleanup (`Delete Previous Version...`).** In-place updates keep a
+  rollback copy of the replaced build (`.update-backup` on Windows, `<APPIMAGE>.prev` on Linux) that
+  `Help -> Restore Previous Version...` can roll back to, but previously provided no way to reclaim
+  that disk space (`UpdateInstaller::HasPreviousVersion`, `UpdateInstaller::PreviousVersionSize`,
+  `UpdateInstaller::RemovePreviousVersion`, `src/frontend_common/update_installer.h`,
+  `src/frontend_common/update_installer.cpp`; unit-tested in `src/tests/common/update_installer.cpp`).
+  Both `Help -> Delete Previous Version...` (shown whenever a rollback copy is present) and the Data
+  Manager header now display the rollback backup's size and remove `.update-backup` or `<APPIMAGE>.prev`
+  while preserving `install-manifest.txt` and current user data.
+- **Upgraded Data Manager with storage summary, new categories, and per-item management.**
+  `Tools -> Data Manager` (`src/frontend_common/data_manager.h`,
+  `src/frontend_common/data_manager.cpp`, `src/veshiru/data_dialog.h`,
+  `src/veshiru/data_dialog.cpp`) now shows a storage header with total Veshiru data usage, free disk
+  space on the data volume (`DataManager::GetDiskSpace`), and previous-version rollback size; adds
+  `Dumps`, `Screenshots`, `SDMC`, and `Logs` tabs alongside `Saves`, `Shaders`, `User NAND`,
+  `System NAND`, and `Mods`; lists individual per-title/per-folder items with resolved application
+  names, types, modification timestamps, and sizes (`DataManager::ListDataDirEntries`); and supports
+  opening or deleting individual items (`DataManager::RemoveDataEntry`, sandboxed to its category
+  root) as well as restoring or bulk-deleting save backups (`DataManager::ClearSaveBackups`).
+
+### Fixed
+
+- **`DataManager::ReadableBytesSize` out-of-bounds unit index and unguarded directory iteration.**
+  `ReadableBytesSize` clamped `digit_groups` to `units.size()` instead of `units.size() - 1`, and
+  `DataDirSize` iterated without `std::error_code` or `skip_permission_denied`, throwing on
+  inaccessible entries or missing directories (`src/frontend_common/data_manager.cpp`).
+
 ## [3.5.3] - 2026-11-30
 
 ### Changed

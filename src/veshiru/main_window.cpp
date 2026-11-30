@@ -51,6 +51,7 @@
 #include "veshiru/game/game_list.h"
 #include "veshiru/nup_dialogs.h"
 #include "veshiru/recommended_settings_dialog.h"
+#include "veshiru/save_import_dialog.h"
 #include "veshiru/shader_warm_dialog.h"
 #include "veshiru/whats_new_dialog.h"
 #include "video_core/shader_warm/shader_warm_builder.h"
@@ -1616,6 +1617,7 @@ void MainWindow::ConnectWidgetEvents() {
     connect(game_list, &GameList::GameChosen, this, &MainWindow::OnGameListLoadFile);
     connect(game_list, &GameList::OpenDirectory, this, &MainWindow::OnGameListOpenDirectory);
     connect(game_list, &GameList::OpenFolderRequested, this, &MainWindow::OnGameListOpenFolder);
+    connect(game_list, &GameList::ImportSaveRequested, this, &MainWindow::OnGameListImportSave);
     connect(game_list, &GameList::OpenTransferableShaderCacheRequested, this,
             [this](u64 program_id) { QtCommon::Path::OpenShaderCache(program_id, this); });
     connect(game_list, &GameList::RemoveInstalledEntryRequested, this,
@@ -1841,12 +1843,12 @@ void MainWindow::ConnectMenuEvents() {
 #if defined(ENABLE_UPDATE_CHECKER) && (defined(__linux__) || defined(_WIN32))
     auto* restore_action = ui->menu_Help->addAction(tr("Restore Previous Version..."));
     restore_action->setVisible(false);
+    auto* delete_previous_action = ui->menu_Help->addAction(tr("Delete Previous Version..."));
+    delete_previous_action->setVisible(false);
 #ifdef __linux__
     const auto previous_version = [] {
         const std::filesystem::path target{qEnvironmentVariable("APPIMAGE").toStdString()};
-        std::error_code ec;
-        return !target.empty() && std::filesystem::is_regular_file(
-                                      UpdateInstaller::PreviousPath(target), ec)
+        return !target.empty() && UpdateInstaller::HasPreviousVersion(target)
                    ? target
                    : std::filesystem::path{};
     };
@@ -1855,13 +1857,14 @@ void MainWindow::ConnectMenuEvents() {
         const std::filesystem::path backup =
             std::filesystem::path{QCoreApplication::applicationDirPath().toStdWString()} /
             UpdateInstaller::BackupName;
-        std::error_code ec;
-        return std::filesystem::is_directory(backup, ec) ? backup : std::filesystem::path{};
+        return UpdateInstaller::HasPreviousVersion(backup) ? backup : std::filesystem::path{};
     };
 #endif
-    connect(ui->menu_Help, &QMenu::aboutToShow, restore_action,
-            [restore_action, previous_version] {
-                restore_action->setVisible(!previous_version().empty());
+    connect(ui->menu_Help, &QMenu::aboutToShow, this,
+            [restore_action, delete_previous_action, previous_version] {
+                const bool has_previous = !previous_version().empty();
+                restore_action->setVisible(has_previous);
+                delete_previous_action->setVisible(has_previous);
             });
     connect(restore_action, &QAction::triggered, this, [this, previous_version] {
         const auto previous = previous_version();
@@ -1895,6 +1898,8 @@ void MainWindow::ConnectMenuEvents() {
         UpdateDialog::LaunchInstaller(this, QString::fromStdWString(previous.wstring()));
 #endif
     });
+    connect(delete_previous_action, &QAction::triggered, this,
+            [this] { DataDialog::PromptAndDeletePreviousVersion(this); });
 #endif
 }
 
@@ -2917,6 +2922,11 @@ void MainWindow::OnGameListLoadFile(QString game_path, u64 program_id) {
     params.program_id = program_id;
 
     BootGame(game_path, params);
+}
+
+void MainWindow::OnGameListImportSave(u64 program_id) {
+    SaveImportDialog dialog(program_id, this);
+    dialog.exec();
 }
 
 // TODO(crueter): Common profile selector
