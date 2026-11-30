@@ -8,6 +8,8 @@ go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them into a version
 
 ## [Unreleased]
 
+## [3.5.3] - 2026-11-30
+
 ### Changed
 
 - **A decrypted firmware package is recognised as reading without keys.** Orchid's Home Menu
