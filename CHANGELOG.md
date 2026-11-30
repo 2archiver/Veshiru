@@ -8,6 +8,42 @@ go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them into a version
 
 ## [Unreleased]
 
+## [3.5.2] - 2026-11-30
+
+### Added
+
+- **A firmware package names its console before any key is needed.** Packages in the Ryujinx
+  layout (Ounce 23.0.1 among them) carry each title's meta as a plaintext `.cnmt` beside its
+  `.cnmt.nca`; the installer read only `.nca` files and threw that away. It keeps the meta files
+  now and reads the platform byte of their title ids (`FirmwareManager::GetTitlePlatform`,
+  `src/frontend_common/firmware_manager.h`; unit-tested in `src/tests/core/switch2_system_title_id.cpp`),
+  so an install no key can read still ends with "Switch 2 firmware" in the dialog and the log,
+  with the number of system titles, instead of a generic "could not read" (`DescribePackagePlatform`
+  and the `%1` in the `FwInstallCopiedUnreadable` text, `src/qt_common/util/content.cpp`,
+  `src/qt_common/qt_string_lookup.h`). The catalogue's answer replaces it whenever the NCAs do
+  read. Checked against the Ounce 23.0.1 file list: 149 content NCAs, 150 `.cnmt.nca`, 150
+  plaintext `.cnmt`, every meta NCA with a twin.
+- **The log settles "another key" from "a layout we do not know" after a rejected install.** The
+  Ounce 23.0.1 test of 3.5.1 (149 of 149 NCAs status 12, every header decrypting under the
+  installed Switch 1 `header_key` to the same `32 2d 40 c1`) leaves that open. `NcaReader` now
+  keeps the header storage it decrypted even when the magic check rejects it
+  (`ReadDecryptedHeader`, `src/core/file_sys/fssystem/fssystem_nca_reader.cpp`),
+  `NCA::GetDecryptedHeader` hands the 0xC00 bytes out, and `RegisterFirmwareMetaFromLooseNcas`
+  scans them for a system title id anywhere (`FirmwareManager::FindSystemTitleIdInHeader`,
+  unit-tested) and for the `NCA` magic. Either found: the key is right and only the layout is
+  new; neither: another console's key. Orchid (MythosOfs/Orchid, an Eden-derived Switch 2
+  emulator) was read end to end for a keyless firmware path and has none: its key manager
+  knows the Switch 1 key names only, its installer and NCA reader are the stock Eden ones, and
+  its keyless Switch 2 runs are decrypted NUP/loose dumps; its Home Menu needs firmware plus
+  console keys like anyone's.
+
+### Fixed
+
+- **AES-XTS keys whose two halves are equal no longer trip the cipher init.** OpenSSL 3 refuses
+  to *encrypt* with such a key and `AESCipher` asserted on the failed init; nothing in Veshiru
+  encrypts with an XTS key, so that context is now left unkeyed instead (Orchid carries the same
+  fix, hit with a dumped Switch 2 key file). `src/core/crypto/aes_util.cpp`.
+
 ## [3.5.1] - 2026-11-30
 
 ### Fixed

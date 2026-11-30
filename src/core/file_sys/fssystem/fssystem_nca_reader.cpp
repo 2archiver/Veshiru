@@ -84,6 +84,9 @@ Result NcaReader::Initialize(VirtualFile base_storage, const NcaCryptoConfigurat
     // Read the header.
     work_header_storage->ReadObject(std::addressof(m_header), 0);
     m_decrypted_magic = m_header.magic;
+    // Kept from here on, so a header whose magic is not recognised can still be read as the
+    // keys decrypted it.
+    m_header_storage = work_header_storage;
 
     // Validate the magic.
     if (const Result magic_result = CheckNcaMagic(m_header.magic); R_FAILED(magic_result)) {
@@ -358,6 +361,11 @@ GetDecompressorFunction NcaReader::GetDecompressor() const {
 
 NcaHeader::EncryptionType NcaReader::GetEncryptionType() const {
     return m_header_encryption_type;
+}
+
+bool NcaReader::ReadDecryptedHeader(void* dst, size_t size) const {
+    return m_header_storage != nullptr &&
+           m_header_storage->Read(static_cast<u8*>(dst), size, 0) == size;
 }
 
 Result NcaReader::ReadHeader(NcaFsHeader* dst, s32 index) const {
