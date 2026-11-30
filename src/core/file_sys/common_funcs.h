@@ -12,6 +12,10 @@ constexpr u64 AOC_TITLE_ID_MASK = 0x7FF;
 constexpr u64 AOC_TITLE_ID_OFFSET = 0x1000;
 constexpr u64 BASE_TITLE_ID_MASK = 0xFFFFFFFFFFFFE000;
 
+// A title id without its platform byte (the top 8 bits: 0x01 Switch 1 system titles, 0x04 the
+// same inventory in Switch 2 firmware).
+constexpr u64 TitleIdWithoutPlatformMask = 0x00FF'FFFF'FFFF'FFFFULL;
+
 /**
  * Gets the base title ID from a given title ID.
  *
@@ -84,7 +88,7 @@ constexpr u64 BASE_TITLE_ID_MASK = 0xFFFFFFFFFFFFE000;
  * firmware installation.
  */
 [[nodiscard]] constexpr u64 ToSwitch2SystemTitleId(u64 title_id) {
-    return (title_id & 0x00FFFFFFFFFFFFFFFFULL) | 0x0400000000000000ULL;
+    return (title_id & TitleIdWithoutPlatformMask) | 0x0400000000000000ULL;
 }
 
 /// Whether `addon_index` (what aoc:u's ListAddOnContent hands the guest: an add-on's title id

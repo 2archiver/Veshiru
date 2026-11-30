@@ -43,7 +43,7 @@ enum StringKey {
     FwInstallFailedDelete,
     FwInstallFailedCopy,
     FwInstallFailedCorrupted,
-    FwInstallFailedUnreadable,
+    FwInstallCopiedUnreadable,
 
     // Firmware Check results
     FwCheckErrorFirmwareMissing,
@@ -92,11 +92,15 @@ static const constexpr frozen::map<StringKey, frozen::string, 24> strings = {
      QT_TR_NOOP(
          "Firmware installation cancelled, firmware may be in a bad state or corrupted. Restart "
          "Eglantine or re-install firmware.")},
-    {FwInstallFailedUnreadable,
+    {FwInstallCopiedUnreadable,
      QT_TR_NOOP(
-         "The firmware was copied but the emulator could not read it back afterwards. Your "
-         "decryption keys are probably older than this firmware — install keys dumped from a "
-         "console running this firmware version and try again.")},
+         "The firmware files were copied into NAND, but Veshiru could not read them with the "
+         "installed decryption keys. Either no keys are installed or they are older than this "
+         "firmware: install keys dumped from a console running this firmware or newer and it will "
+         "be picked up without reinstalling. Or this is Switch 2 firmware: official Switch 2 NCAs "
+         "are encrypted with Switch 2 console keys that a Switch 1 prod.keys does not contain, "
+         "so Switch 2 firmware needs keys dumped from your own Switch 2. The log lists what each "
+         "NCA's header decrypts to.")},
 
     {FwCheckErrorFirmwareMissing,
      QT_TR_NOOP(

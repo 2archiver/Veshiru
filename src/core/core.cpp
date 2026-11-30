@@ -547,7 +547,8 @@ struct System::Impl {
             const auto applet_title = [](u64 program_id) noexcept -> std::string_view {
                 // Switch 2 firmware ships the Switch 1 system applets with the platform byte set
                 // to 0x04; name them the same for logging.
-                switch ((program_id & 0x00FFFFFFFFFFFFFFFFULL) | 0x0100000000000000ULL) {
+                switch ((program_id & FileSys::TitleIdWithoutPlatformMask) |
+                        0x0100000000000000ULL) {
                 case 0x0100000000001000ULL:
                     return "HOME Menu";
                 case 0x0100000000001001ULL:

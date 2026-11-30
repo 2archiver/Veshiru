@@ -20,7 +20,7 @@ enum class FirmwareInstallResult {
     FailedDelete,
     FailedCopy,
     FailedCorrupted,
-    FailedUnreadable,
+    CopiedUnreadable,
 };
 
 inline const QString GetFirmwareInstallResultString(FirmwareInstallResult result) {
@@ -39,7 +39,13 @@ inline const QString GetKeyInstallResultString(FirmwareManager::KeyInstallResult
 void InstallFirmware(const QString& location, bool recursive);
 QString UnzipFirmwareToTmp(const QString& location);
 
-bool CheckKeys();
+// Firmware NCAs are catalogued when they are installed, as far as the keys installed then could
+// read them. Keys installed since may read more: this registers what nand/system/Contents/
+// registered holds that no catalogue lists yet, and returns how many titles it added.
+size_t RecoverUnregisteredFirmware();
+
+// Keys are not required: the NCAs are copied either way and catalogued as far as the installed
+// keys allow, so a dump newer than the keys (or a user with no keys yet) still lands in NAND.
 void InstallFirmware();
 void InstallFirmwareZip();
 

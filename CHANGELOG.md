@@ -8,6 +8,51 @@ go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them into a version
 
 ## [Unreleased]
 
+## [3.5.1] - 2026-11-30
+
+### Fixed
+
+- **The Switch 2 system title id mapping never matched anything.** `ToSwitch2SystemTitleId` and
+  the three other places that normalize the platform byte (`IsSystemAppletProgramId`, the applet
+  naming in `Core::System::Load`, the applet table lookup in `MainWindow::LaunchFirmwareApplet`)
+  masked with `0x00FFFFFFFFFFFFFFFF`, an all-ones 64-bit mask: the `0x01` platform byte was never
+  cleared and `0x01 | 0x04` produced `0x05...` ids. `IsSystemAppletProgramId` therefore always
+  returned false and the HOME applet, the SystemVersion archive and every other Switch 2 system
+  title was looked up as `0500000000010000` and friends, so the Switch 2 support of 3.5.0 could not
+  resolve a single Switch 2 system title. The mask is one named constant now
+  (`FileSys::TitleIdWithoutPlatformMask`, `src/core/file_sys/common_funcs.h`) and a unit test
+  pins both helpers (`src/tests/core/switch2_system_title_id.cpp`; it fails against the 3.5.0
+  headers).
+
+### Added
+
+- **Firmware is labelled Switch 1 or Switch 2 wherever its version is shown.** Both consoles'
+  firmware share version numbers; the system titles' platform byte tells them apart.
+  `FirmwareManager::GetFirmwarePlatform` reads it from the catalogued presence markers and the
+  install result, the install log and the status bar label read `23.0.1 (Switch 2)` and so on
+  (`src/frontend_common/firmware_manager.h`, `src/qt_common/util/content.cpp`,
+  `src/veshiru/main_window.cpp`).
+- **An NCA the header key cannot read says what the key made of it.** `NcaReader` keeps the magic
+  the header decrypted to even when it fails the check (`GetDecryptedMagic`,
+  `src/core/file_sys/fssystem/`), `NCA` exposes it (`GetDecryptedHeaderMagic`,
+  `src/core/file_sys/content_archive.*`), and the firmware installer logs, per unreadable NCA,
+  the file's leading bytes, the size, the status, whether the header key is installed and what it
+  decrypts the header to, plus a per-status summary. NCA3 garbage under an installed Switch 1
+  header key is the signature of a dump encrypted with another console's keys (Switch 2 firmware
+  under Switch 1 keys); NCA3 under a missing key is keys older than the firmware.
+
+### Changed
+
+- **Installing firmware no longer requires keys, and keys installed later are enough.** The key
+  check in front of the install is gone: the NCAs are copied into NAND whatever the keys can read,
+  catalogued as far as the keys allow, and an install that leaves nothing readable ends with a
+  warning ("Firmware Files Installed") that explains the two causes — no or old keys, or Switch 2
+  firmware, which official Switch 2 NCAs can only be read with keys dumped from a Switch 2 —
+  instead of a failure. Firmware copied unread is registered on the next firmware check (startup,
+  after installing keys) when the keys installed since can read it, so it never needs
+  reinstalling (`QtCommon::Content::RecoverUnregisteredFirmware`,
+  `src/qt_common/util/content.*`, `src/veshiru/main_window.cpp`, `docs/user/QuickStart.md`).
+
 ## [3.5.0] - 2026-11-29
 
 ### Added

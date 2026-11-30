@@ -284,14 +284,17 @@ struct PlaintextNca {
         fs.encryption_type = NcaFsHeader::EncryptionType::None;
     }
 
-    Result Open() const {
+    std::vector<u8> Bytes() const {
         std::vector<u8> bytes(std::max<size_t>(0x4C00, 0xC00 + section.size()));
         std::memcpy(bytes.data(), &header, sizeof(header));
         std::memcpy(bytes.data() + sizeof(header), &fs, sizeof(fs));
         std::copy(section.begin(), section.end(), bytes.begin() + 0xC00);
+        return bytes;
+    }
 
+    Result Open() const {
         auto reader = std::make_shared<NcaReader>();
-        R_TRY(reader->Initialize(MakeFile(std::move(bytes)), GetCryptoConfiguration(),
+        R_TRY(reader->Initialize(MakeFile(Bytes()), GetCryptoConfiguration(),
                                  GetNcaCompressionConfiguration()));
         NcaFileSystemDriver driver{reader};
         VirtualFile storage;
@@ -331,6 +334,27 @@ TEST_CASE("NCA without a header key reports the missing key", "[core][file_sys]"
     }
     const NCA nca{MakeFile(std::vector<u8>(0xC00, 0xA5))};
     CHECK(nca.GetStatus() == Loader::ResultStatus::ErrorMissingHeaderKey);
+}
+
+TEST_CASE("NCA HasValidHeader tells a sound header from sections that cannot open",
+          "[core][file_sys]") {
+    // Nothing in here decrypts to an NCA3 header, whatever keys are installed.
+    const NCA garbage{MakeFile(std::vector<u8>(0xC00, 0xA5))};
+    CHECK(garbage.GetStatus() != Loader::ResultStatus::Success);
+    CHECK_FALSE(garbage.HasValidHeader());
+
+    // A plaintext header that parses, with a section that cannot open: the status is an error
+    // (no key area key without keys, a bad section with them), but the header, and so the title
+    // id and content type, are sound. The firmware installer reports these apart from NCAs whose
+    // header did not decrypt at all.
+    auto nca = MakeSha256Nca();
+    nca.header.program_id = 0x0100000000000809;
+    nca.fs.hash_data.hierarchical_sha256_data.hash_block_size = 8;
+    const NCA parsed{MakeFile(nca.Bytes())};
+    CHECK(parsed.GetStatus() != Loader::ResultStatus::Success);
+    CHECK(parsed.HasValidHeader());
+    CHECK(parsed.GetTitleId() == 0x0100000000000809);
+    CHECK(parsed.GetType() == NCAContentType::Program);
 }
 
 TEST_CASE("NSP that cannot be decrypted reports the missing key", "[core][file_sys]") {

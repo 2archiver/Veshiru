@@ -70,6 +70,16 @@ public:
 
     Loader::ResultStatus GetStatus() const;
 
+    // Whether the header decrypted and passed its checks. The title id and content type of such
+    // an NCA are trustworthy even when GetStatus is not Success, e.g. because its sections need
+    // keys the user does not have.
+    bool HasValidHeader() const;
+
+    // The magic the header decrypts to with the installed header key, kept for a rejected NCA:
+    // garbage points at another header key or a corrupt file, a readable magic at a format this
+    // reader does not know. Zero when nothing decrypted it: no file, or no header key.
+    u32 GetDecryptedHeaderMagic() const;
+
     std::vector<VirtualFile> GetFiles() const override;
     std::vector<VirtualDir> GetSubdirectories() const override;
     std::string GetName() const override;
@@ -102,6 +112,7 @@ private:
 
     bool encrypted = false;
     bool is_update = false;
+    bool header_valid = false;
 
     Core::Crypto::KeyManager& keys;
     std::shared_ptr<NcaReader> reader;

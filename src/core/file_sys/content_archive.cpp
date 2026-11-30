@@ -46,6 +46,7 @@ NCA::NCA(VirtualFile file_, const NCA* base_nca, bool allow_missing_base)
                      : Loader::ResultStatus::ErrorMissingHeaderKey;
         return;
     }
+    header_valid = true;
 
     // A decrypted NCA needs no keys.
     const bool decrypted = reader->GetMagic() == NcaHeader::MagicDecrypted;
@@ -146,6 +147,14 @@ NCA::~NCA() = default;
 
 Loader::ResultStatus NCA::GetStatus() const {
     return status;
+}
+
+bool NCA::HasValidHeader() const {
+    return header_valid;
+}
+
+u32 NCA::GetDecryptedHeaderMagic() const {
+    return reader != nullptr ? reader->GetDecryptedMagic() : 0;
 }
 
 std::vector<VirtualFile> NCA::GetFiles() const {
