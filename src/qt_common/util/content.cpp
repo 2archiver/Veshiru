@@ -421,11 +421,6 @@ void InstallFirmware(const QString& location, bool recursive) {
     const bool keys_present = ContentManager::AreKeysPresent();
     LOG_INFO(Frontend, "Installing firmware from {} (decryption keys {})", location.toStdString(),
              keys_present ? "installed" : "not installed");
-    if (!keys_present) {
-        LOG_WARNING(Frontend,
-                    "No decryption keys installed: the firmware NCAs will be copied without being "
-                    "catalogued; install keys and the firmware will be picked up");
-    }
 
     // Check for a reasonable number of .nca files (don't hardcode them, just see if there's some in
     // there.)
@@ -500,10 +495,33 @@ void InstallFirmware(const QString& location, bool recursive) {
     }
     const std::string_view package_platform_name =
         FirmwareManager::GetFirmwarePlatformName(package_platform);
-    LOG_INFO(Frontend, "Firmware package: {} NCAs, {} meta files, {} system titles ({})",
+    // A decrypted package (plaintext DNCA headers, as converters write them) reads with no keys
+    // at all; only one that does not deserves the "nothing will be catalogued" warning.
+    bool package_readable_keyless = false;
+    if (!keys_present) {
+        for (const auto& nca_path : out) {
+            const auto probe_file =
+                vfs->OpenFile(nca_path.generic_string(), FileSys::OpenMode::Read);
+            if (probe_file == nullptr) {
+                continue;
+            }
+            const FileSys::NCA probe{probe_file};
+            if (probe.GetStatus() == Loader::ResultStatus::Success) {
+                package_readable_keyless = true;
+                break;
+            }
+        }
+    }
+    LOG_INFO(Frontend, "Firmware package: {} NCAs, {} meta files, {} system titles ({}), {}",
              out.size(), metas.size(), package_titles,
              package_platform_name.empty() ? std::string_view{"platform unknown"}
-                                           : package_platform_name);
+                                           : package_platform_name,
+             package_readable_keyless ? "readable without keys" : "needs decryption keys");
+    if (!keys_present && !package_readable_keyless) {
+        LOG_WARNING(Frontend,
+                    "No decryption keys installed: the firmware NCAs will be copied without being "
+                    "catalogued; install keys and the firmware will be picked up");
+    }
 
     // Locate and erase the content of nand/system/Content/registered/*.nca, if any.
     auto sysnand_content_vdir = system->GetFileSystemController().GetSystemNANDContentDirectory();

@@ -8,6 +8,21 @@ go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them into a version
 
 ## [Unreleased]
 
+### Changed
+
+- **A decrypted firmware package is recognised as reading without keys.** Orchid's Home Menu
+  runs on firmware its users hold no keys for, which its reader accepts only in decrypted form
+  (DNCA: plaintext header and sections, "as produced by game converters"); Veshiru's reader has
+  taken that form keylessly all along, but the installer still warned "the firmware NCAs will be
+  copied without being catalogued" whenever no keys were installed. It now opens the package's
+  NCAs first and warns only when none of them reads; the `Firmware package:` log line says which
+  (`readable without keys` or `needs decryption keys`). The encrypted Ounce 23.0.1 package from
+  THZoria is the latter in every emulator: Orchid's key manager, installer and NCA reader are
+  the stock Eden ones, its Home Menu is the NAND qlaunch (`QLaunchNx2`, 0400000000001000, the id
+  `ToSwitch2SystemTitleId` maps the Switch 1 HOME applet to), and its keyless Switch 2 runs are
+  decrypted NUP/loose dumps (`NX2_NOTES.md`: "no keys or firmware installed").
+  `src/qt_common/util/content.cpp`.
+
 ## [3.5.2] - 2026-11-30
 
 ### Added
