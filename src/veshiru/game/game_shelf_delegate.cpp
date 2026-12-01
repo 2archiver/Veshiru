@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2026 Veshiru Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <QFontMetrics>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPixmap>
@@ -113,8 +114,9 @@ void GameShelfDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opt
         f.setBold(true);
         f.setPixelSize(qMax(9, frontRect.width() / 14));
         painter->setFont(f);
+        QFontMetrics fm(f);
         painter->drawText(title_bar.adjusted(8, 0, -8, 0), Qt::AlignLeft | Qt::AlignVCenter,
-                         f.elidedText(title, Qt::ElideRight, title_bar.width() - 16));
+                         fm.elidedText(title, Qt::ElideRight, title_bar.width() - 16));
     }
 
     painter->setClipping(false);
