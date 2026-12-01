@@ -291,7 +291,8 @@ void QtHomeMenuDialog::ReloadEntries() {
                 entry.program_id = item->data(GameListItemPath::ProgramIdRole).toULongLong();
                 entry.title = item->data(GameListItemPath::TitleRole).toString();
                 if (entry.title.isEmpty()) {
-                    entry.title = item->data(Qt::DisplayRole).toString().split('\n').first();
+                    entry.title =
+                        item->data(Qt::DisplayRole).toString().split(QLatin1Char('\n')).first();
                 }
                 entry.file_path = path;
                 entry.file_type = item->data(GameListItemPath::FileTypeRole).toString();
