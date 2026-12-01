@@ -6,6 +6,52 @@ has been verified. Each release's page shows the short, user-facing notes in
 otherwise (release candidates use the section of the version they are a candidate for). New entries
 go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them into a version section.
 
+## [Unreleased]
+
+## [3.7.0] - 2026-12-01
+
+### Added
+
+- **Optional nx2-flow Switch 1-style HOME Menu applet (`home_menu_applet_mode`).** Ported from
+  `Olmectron/nx2-flow` into a dedicated `QtHomeMenuDialog` (`src/veshiru/applets/qt_home_menu.*`)
+  registered under *Configure > System > Applets > HOME Menu* (`Settings::values.home_menu_applet_mode`).
+  Selecting *Custom frontend* enables *Tools > Launch Applet > Home Menu (nx2-flow)* and
+  `-qlaunch` without requiring installed firmware, defaulting to the Switch 1-style horizontal
+  HOME Menu (`Home` style with pulsing blue/cyan focus ring, profile badge, category filters,
+  bottom circular action dock, and `X` Game Sheet) while allowing live switching between `Home`,
+  `Shelf`, `Coverflow`, `Grid`, and `Carousel` styles and `Veshiru Blue`, `Switch Dark`, and
+  `Switch Light` themes (`UISettings::values.nx2_flow_style`, `UISettings::values.nx2_flow_theme`).
+- **Automatic 3.7 icon replacement with Satsuma's icon handling.** On first launch of 3.7
+  (`UISettings::values.icon_migration_version < 370`), Veshiru clears legacy `cache/game_list` and
+  `cache/artwork` caches (`GameListParseCache::Invalidate`) and prioritizes Satsuma's bundled icons
+  and boxart (`ReadBundledGameIcon`, `QtCommon::Boxart::FindCover` / `Prefetch` with `MaxQueued`
+  raised from 32 to 256) even when titles already contain Control NCA icons, using Control NCA
+  icons only as an immediate visual fallback until downloaded covers arrive
+  (`src/qt_common/game_list/worker.cpp`, `src/qt_common/util/boxart.cpp`,
+  `src/veshiru/main_window.cpp`).
+
+### Changed
+
+- **Veshiru Deep Current blue UI/UX overhaul.** Unified remaining legacy-styled surfaces with the
+  Deep Current blue palette (`#060D18` / `#0A1526` / `#0E2140` / `#4FA8FF` / `#5FE1FA` / `#EDF6FF`),
+  updating `LoadingScreen`, `GameListSearchField` (`SearchFilterCloseButton`), `VeshiruNameDelegate`,
+  `GetDefaultIcon`, `GameCard` elevation/selection borders and favorite badges, `OverlayDialog` /
+  `QtSoftwareKeyboardDialog` and connected-controller indicators in `style.qss`, and
+  `WhatsNewDialog` (`Version = 3`). Also restored `Frame Generation` under *Graphics* and the
+  `Performance` (*GPU*, *Shaders*, *RAM*) tabs to `ConfigureDialog::PopulateSelectionList()`.
+- **Auto-update now automatically removes previous-version backups.** Both `veshiru-updater.exe`
+  (`src/updater/main.cpp`) on Windows and `UpdateDialog::InstallInPlace`
+  (`src/veshiru/updater/update_dialog.cpp`) on Linux AppImage now call
+  `UpdateInstaller::RemovePreviousVersion` immediately after a successful install/swap so
+  `.update-backup` and `<APPIMAGE>.prev` backups do not accumulate on disk.
+
+### Removed
+
+- **Removed `Shelf View` from the main game list.** Removed `Settings::GameListMode::ShelfView`,
+  `GameShelf` / `GameShelfDelegate` (`src/veshiru/game/game_shelf*`), and the `action_Shelf_View`
+  menu action, safely falling back persisted `ShelfView` configurations to `TreeView`
+  (`src/veshiru/game/game_list.cpp`, `src/veshiru/main_window.cpp`).
+
 ## [3.6.0] - 2026-11-30
 
 ### Added
@@ -29,8 +75,6 @@ go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them into a version
   descriptor set is well-formed and writes to unused slots land harmlessly (ScarletNX
   `vk_null_storage` approach, `src/video_core/renderer_vulkan/nvn/nvn_draw_resources.*` and
   `nvn_draw_descriptors.cpp`).
-
-## [Unreleased]
 
 ## [3.5.4] - 2026-11-30
 

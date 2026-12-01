@@ -62,14 +62,14 @@ public:
         const QFontMetrics title_metrics = painter->fontMetrics();
         const QString title =
             title_metrics.elidedText(lines.value(0), Qt::ElideRight, rect.width());
-        painter->setPen(selected ? QColor(Qt::white) : QColor(0xec, 0xec, 0xef));
+        painter->setPen(selected ? QColor(Qt::white) : QColor(0xed, 0xf6, 0xff));
 
         if (type != GameListItemType::Game) {
             painter->drawText(rect, Qt::AlignVCenter | Qt::AlignLeft, title);
             const int games = index.model()->rowCount(index);
             const int x = rect.left() + title_metrics.horizontalAdvance(title) + 10;
             painter->setFont(item.font);
-            painter->setPen(QColor(0x6f, 0x71, 0x78));
+            painter->setPen(QColor(0x93, 0xab, 0xc6));
             painter->drawText(QRect(x, rect.top(), std::max(0, rect.right() - x), rect.height()),
                               Qt::AlignVCenter | Qt::AlignLeft,
                               games == 1
@@ -107,7 +107,7 @@ public:
 
         if (two_lines) {
             painter->setFont(id_font);
-            painter->setPen(selected ? QColor(0xc4, 0xc5, 0xca) : QColor(0x6f, 0x71, 0x78));
+            painter->setPen(selected ? QColor(0xdc, 0xee, 0xff) : QColor(0x93, 0xab, 0xc6));
             painter->drawText(
                 QRect(rect.left(), middle + 2, rect.width(), rect.bottom() - middle - 2),
                 flags | Qt::AlignTop,

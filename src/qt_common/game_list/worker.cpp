@@ -318,14 +318,14 @@ GameListParseCache::EntryData MakeEntryData(const std::string& path, const std::
     const QString game_version = QString::fromStdString(
         GameListVersion::Resolve(patch_versions.toStdString(), patch, loader));
 
-    // Bundled Satsuma icons outrank Control NCA, cached artwork and parse-cache data.
+    // Satsuma's icon handling replaces existing Control NCA / pre-3.7 icons automatically:
+    // bundled icon -> post-3.7 user artwork -> Satsuma boxart (built-in or cached pack) ->
+    // background boxart prefetch (showing Control NCA `icon` only as temporary fallback).
     std::vector<u8> picture = ReadBundledGameIcon(program_id);
-    if (picture.empty()) {
-        picture = icon;
-    }
-
-    // Without either: box art, built in or downloaded before; else the row waits for a download.
     std::string cover_slug;
+    if (picture.empty() && program_id != 0) {
+        picture = Common::ArtworkCache::ReadCachedArtwork(program_id);
+    }
     if (picture.empty() && program_id != 0) {
         cover_slug = QtCommon::Boxart::GetSlug(program_id, name);
         picture = QtCommon::Boxart::FindCover(program_id, cover_slug);
@@ -334,6 +334,9 @@ GameListParseCache::EntryData MakeEntryData(const std::string& path, const std::
         } else {
             cover_slug.clear();
         }
+    }
+    if (picture.empty()) {
+        picture = icon;
     }
 
     GameListParseCache::EntryData data;
@@ -397,19 +400,25 @@ GameListWorker::GameListWorker(FileSys::VirtualFilesystem vfs_,
 QList<QStandardItem*> GameListWorker::BuildRow(const GameListParseCache::EntryData& data,
                                                u64 play_time) {
     // A cached row can predate the cover it waits for, and its download already happened this
-    // session, so look in the pack again; only a row still without a cover keeps the slug.
+    // session, so look in the pack again; only a row still without Satsuma cover keeps the slug.
     std::vector<u8> icon = data.icon;
     QString cover_slug = QString::fromStdString(data.cover_slug);
     if (auto bundled_icon = ReadBundledGameIcon(data.program_id); !bundled_icon.empty()) {
         icon = std::move(bundled_icon);
         cover_slug.clear();
-    }
-    if (icon.empty() && !cover_slug.isEmpty()) {
-        icon = QtCommon::Boxart::FindCover(data.program_id, data.cover_slug);
-        if (icon.empty()) {
-            QtCommon::Boxart::Prefetch(data.program_id, data.cover_slug);
-        } else {
+    } else if (data.program_id != 0) {
+        if (auto cached_artwork = Common::ArtworkCache::ReadCachedArtwork(data.program_id);
+            !cached_artwork.empty()) {
+            icon = std::move(cached_artwork);
             cover_slug.clear();
+        } else if (!cover_slug.isEmpty()) {
+            if (auto cover = QtCommon::Boxart::FindCover(data.program_id, data.cover_slug);
+                !cover.empty()) {
+                icon = std::move(cover);
+                cover_slug.clear();
+            } else {
+                QtCommon::Boxart::Prefetch(data.program_id, data.cover_slug);
+            }
         }
     }
     auto* const name_item = new GameListItemPath(

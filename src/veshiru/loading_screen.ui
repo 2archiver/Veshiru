@@ -11,7 +11,7 @@
    </rect>
   </property>
   <property name="styleSheet">
-   <string notr="true">background-color: rgb(0, 0, 0);</string>
+   <string notr="true">background-color: #060D18;</string>
   </property>
   <layout class="QVBoxLayout">
    <property name="spacing">
@@ -77,8 +77,8 @@
            </sizepolicy>
           </property>
           <property name="styleSheet">
-           <string notr="true">background-color: black; color: white;
-font: 75 20pt &quot;Arial&quot;;</string>
+           <string notr="true">background-color: transparent; color: #EDF6FF;
+font: 600 18pt;</string>
           </property>
           <property name="text">
            <string>Loading Shaders 387 / 1628</string>

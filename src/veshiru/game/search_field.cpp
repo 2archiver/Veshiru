@@ -82,9 +82,10 @@ void GameListSearchField::setFocus() {
 }
 
 GameListSearchField::GameListSearchField(GameList* parent) : QWidget{parent} {
+    setObjectName(QStringLiteral("GameListSearchBar"));
     auto* const key_release_eater = new KeyReleaseEater(parent, this);
     layout_filter = new QHBoxLayout;
-    layout_filter->setContentsMargins(8, 8, 8, 8);
+    layout_filter->setContentsMargins(10, 6, 10, 6);
     label_filter = new QLabel;
     edit_filter = new QLineEdit;
     edit_filter->clear();
@@ -93,13 +94,11 @@ GameListSearchField::GameListSearchField(GameList* parent) : QWidget{parent} {
     connect(edit_filter, &QLineEdit::textChanged, parent, &GameList::OnTextChanged);
     label_filter_result = new QLabel;
     button_filter_close = new QToolButton(this);
-    button_filter_close->setText(QStringLiteral("X"));
-    button_filter_close->setCursor(Qt::ArrowCursor);
-    button_filter_close->setStyleSheet(
-        QStringLiteral("QToolButton{ border: none; padding: 0px; color: "
-                       "#000000; font-weight: bold; background: #F0F0F0; }"
-                       "QToolButton:hover{ border: none; padding: 0px; color: "
-                       "#EEEEEE; font-weight: bold; background: #E81123}"));
+    button_filter_close->setObjectName(QStringLiteral("SearchFilterCloseButton"));
+    button_filter_close->setText(QStringLiteral("✕"));
+    button_filter_close->setFixedSize(24, 24);
+    button_filter_close->setCursor(Qt::PointingHandCursor);
+    button_filter_close->setAutoRaise(true);
     connect(button_filter_close, &QToolButton::clicked, parent, &GameList::OnFilterCloseClicked);
     layout_filter->setSpacing(10);
     layout_filter->addWidget(label_filter);

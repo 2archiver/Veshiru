@@ -112,7 +112,6 @@
      <addaction name="action_Tree_View"/>
      <addaction name="action_Grid_View"/>
      <addaction name="action_Carousel_View"/>
-     <addaction name="action_Shelf_View"/>
     </widget>
     <widget class="QMenu" name="menuGame_Icon_Size">
      <property name="title">
@@ -659,14 +658,6 @@
    </property>
    <property name="text">
     <string>&amp;Carousel View</string>
-   </property>
-  </action>
-  <action name="action_Shelf_View">
-   <property name="checkable">
-    <bool>true</bool>
-   </property>
-   <property name="text">
-    <string>&amp;Shelf View (nx2-flow)</string>
    </property>
   </action>
  </widget>

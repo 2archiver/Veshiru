@@ -64,9 +64,11 @@
 #include "applets/qt_amiibo_settings.h"
 #include "applets/qt_controller.h"
 #include "applets/qt_error.h"
+#include "applets/qt_home_menu.h"
 #include "applets/qt_profile_select.h"
 #include "applets/qt_software_keyboard.h"
 #include "applets/qt_web_browser.h"
+#include "qt_common/game_list/parse_cache.h"
 
 #include "configuration/configure_dialog.h"
 #include "configuration/configure_input.h"
@@ -529,6 +531,16 @@ MainWindow::MainWindow(const QStringList& launch_arguments)
     if (Settings::values.use_dev_keys.GetValue()) {
         Core::Crypto::KeyManager::Instance().ReloadKeys();
     }
+    if (UISettings::values.icon_migration_version.GetValue() < 370U) {
+        LOG_INFO(Frontend, "Migrating game list icon cache for Veshiru 3.7 (Satsuma icons)");
+        Common::FS::RemoveDirRecursively(
+            Common::FS::GetEdenPath(Common::FS::EdenPath::CacheDir) / "game_list");
+        Common::FS::RemoveDirRecursively(
+            Common::FS::GetEdenPath(Common::FS::EdenPath::CacheDir) / "artwork");
+        GameListParseCache::Invalidate();
+        UISettings::values.icon_migration_version = 370U;
+        OnSaveConfig();
+    }
     game_list->PopulateAsync(UISettings::values.game_dirs, GameListRefreshReason::Startup);
 
     if (whats_new_pending && !UISettings::values.first_start.GetValue() &&
@@ -631,7 +643,7 @@ MainWindow::MainWindow(const QStringList& launch_arguments)
         } else if (lp.launch_setup) {
             LaunchFirmwareApplet(u64(Service::AM::AppletProgramId::Starter), std::nullopt);
         } else if (lp.launch_qlaunch) {
-            LaunchFirmwareApplet(u64(Service::AM::AppletProgramId::QLaunch), std::nullopt);
+            LaunchHomeMenu();
         } else if (lp.launch_hlaunch) {
             std::filesystem::path const sd_dir =
                 Common::FS::GetEdenPathString(Common::FS::EdenPath::SDMCDir);
@@ -1367,7 +1379,7 @@ void MainWindow::InitializeWidgets() {
     statusBar()->insertPermanentWidget(0, refresh_button);
 
     statusBar()->setVisible(true);
-    setStyleSheet(QStringLiteral("QStatusBar::item{border: none;}"));
+    statusBar()->setStyleSheet(QStringLiteral("QStatusBar::item{border: none;}"));
 }
 
 void MainWindow::InitializeDebugWidgets() {
@@ -1733,7 +1745,6 @@ void MainWindow::ConnectMenuEvents() {
     connect_menu(ui->action_Grid_View, &MainWindow::SetGridView);
     connect_menu(ui->action_Tree_View, &MainWindow::SetTreeView);
     connect_menu(ui->action_Carousel_View, &MainWindow::SetCarouselView);
-    connect_menu(ui->action_Shelf_View, &MainWindow::SetShelfView);
 
     game_size_actions = new QActionGroup(this);
     game_size_actions->setExclusive(true);
@@ -1785,9 +1796,7 @@ void MainWindow::ConnectMenuEvents() {
     connect_menu(ui->action_Launch_Controller, [this] {
         LaunchFirmwareApplet(u64(Service::AM::AppletProgramId::Controller), std::nullopt);
     });
-    connect_menu(ui->action_Launch_QLaunch, [this] {
-        LaunchFirmwareApplet(u64(Service::AM::AppletProgramId::QLaunch), std::nullopt);
-    });
+    connect_menu(ui->action_Launch_QLaunch, &MainWindow::LaunchHomeMenu);
     // Tools (cabinet)
     connect_menu(ui->action_Launch_Cabinet_Nickname_Owner, [this] {
         LaunchFirmwareApplet(u64(Service::AM::AppletProgramId::Cabinet),
@@ -1917,7 +1926,7 @@ void MainWindow::UpdateMenuState() {
         ui->action_Launch_PhotoViewer,       ui->action_Launch_Cabinet_Nickname_Owner,
         ui->action_Launch_Cabinet_Eraser,    ui->action_Launch_Cabinet_Restorer,
         ui->action_Launch_Cabinet_Formatter, ui->action_Launch_MiiEdit,
-        ui->action_Launch_QLaunch,           ui->action_Launch_Controller};
+        ui->action_Launch_Controller};
 
     for (QAction* action : running_actions) {
         action->setEnabled(emulation_running);
@@ -1930,6 +1939,13 @@ void MainWindow::UpdateMenuState() {
     for (QAction* action : applet_actions) {
         action->setEnabled(is_firmware_available && !emulation_running);
     }
+
+    const bool custom_home_menu =
+        Settings::values.home_menu_applet_mode.GetValue() == Settings::AppletMode::HLE;
+    ui->action_Launch_QLaunch->setEnabled(!emulation_running &&
+                                          (is_firmware_available || custom_home_menu));
+    ui->action_Launch_QLaunch->setText(custom_home_menu ? tr("&Home Menu (nx2-flow)")
+                                                        : tr("&Home Menu"));
 
     ui->action_Capture_Screenshot->setEnabled(emulation_running && !is_paused);
 
@@ -2473,7 +2489,7 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
                             static_cast<u64>(Service::AM::AppletProgramId::QLaunch) ||
                         launched_program_id == FileSys::ToSwitch2SystemTitleId(
                                                   static_cast<u64>(Service::AM::AppletProgramId::QLaunch))) {
-                        LaunchFirmwareApplet(launched_program_id, std::nullopt);
+                        LaunchHomeMenu();
                         return;
                     }
                     if (emulation_running) {
@@ -4081,10 +4097,14 @@ void MainWindow::ResetWindowSize1080() {
 }
 
 void MainWindow::SetGameListMode(Settings::GameListMode mode) {
+    if (mode != Settings::GameListMode::TreeView && mode != Settings::GameListMode::GridView &&
+        mode != Settings::GameListMode::CarouselView) {
+        mode = Settings::GameListMode::TreeView;
+    }
+
     ui->action_Grid_View->setChecked(mode == Settings::GameListMode::GridView);
     ui->action_Tree_View->setChecked(mode == Settings::GameListMode::TreeView);
     ui->action_Carousel_View->setChecked(mode == Settings::GameListMode::CarouselView);
-    ui->action_Shelf_View->setChecked(mode == Settings::GameListMode::ShelfView);
 
     UISettings::values.game_list_mode = mode;
     ui->action_Show_Game_Name->setEnabled(mode != Settings::GameListMode::TreeView);
@@ -4103,10 +4123,6 @@ void MainWindow::SetTreeView() {
 
 void MainWindow::SetCarouselView() {
     SetGameListMode(Settings::GameListMode::CarouselView);
-}
-
-void MainWindow::SetShelfView() {
-    SetGameListMode(Settings::GameListMode::ShelfView);
 }
 
 void MainWindow::CheckIconSize() {
@@ -4286,6 +4302,7 @@ void MainWindow::OpenConfigureDialog(bool select_profiles) {
     }
 
     UpdateStatusButtons();
+    UpdateMenuState();
     controller_dialog->refreshConfiguration();
     QtCommon::system->ApplySettings();
 }
@@ -5281,6 +5298,43 @@ void MainWindow::OnGameListEditNupMetadata(const std::string& game_path) {
             Qt::QueuedConnection);
         return FileSys::Nup::PackResult::Success;
     }));
+}
+
+void MainWindow::LaunchHomeMenu() {
+    if (Settings::values.home_menu_applet_mode.GetValue() != Settings::AppletMode::HLE) {
+        LaunchFirmwareApplet(u64(Service::AM::AppletProgramId::QLaunch), std::nullopt);
+        return;
+    }
+    if (emulation_running) {
+        return;
+    }
+
+    auto* const model = static_cast<GameListModel*>(game_list->GetModel());
+    QtHomeMenuDialog dialog(*QtCommon::system, model, this);
+
+    QString pending_launch_path;
+    connect(&dialog, &QtHomeMenuDialog::LaunchGameRequested, this,
+            [&pending_launch_path](const QString& file_path, u64) {
+                pending_launch_path = file_path;
+            });
+    connect(&dialog, &QtHomeMenuDialog::ToggleFavoriteRequested, this, [model](u64 program_id) {
+        if (model != nullptr) {
+            model->ToggleFavorite(program_id);
+        }
+    });
+    connect(&dialog, &QtHomeMenuDialog::OpenFolderRequested, this,
+            &MainWindow::OnGameListOpenFolder);
+    connect(&dialog, &QtHomeMenuDialog::ConfigureGameRequested, this,
+            &MainWindow::OnGameListOpenPerGameProperties);
+    connect(&dialog, &QtHomeMenuDialog::ConfigureEmulatorRequested, this,
+            &MainWindow::OnConfigure);
+
+    dialog.exec();
+    OnSaveConfig();
+
+    if (!pending_launch_path.isEmpty() && ConfirmChangeGame()) {
+        BootGame(pending_launch_path, ApplicationAppletParameters());
+    }
 }
 
 void MainWindow::LaunchFirmwareApplet(u64 raw_program_id,
