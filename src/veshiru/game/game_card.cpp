@@ -5,6 +5,7 @@
 #include <QPainterPath>
 #include "game_card.h"
 #include "qt_common/config/uisettings.h"
+#include "qt_common/game_list/game_list_p.h"
 
 GameCard::GameCard(QObject* parent) : QStyledItemDelegate{parent} {
     setObjectName("GameCard");
@@ -23,22 +24,30 @@ void GameCard::paint(QPainter* painter, const QStyleOptionViewItem& option,
     const QRect cardRect = getCardRect(option, index);
 
     QPalette palette = option.palette;
-    QColor backgroundColor = palette.window().color();
-    QColor borderColor = palette.dark().color();
-    QColor textColor = palette.text().color();
+    const bool veshiru_theme = UISettings::values.theme == "veshiru";
+    QColor backgroundColor =
+        veshiru_theme ? QColor(0x0e, 0x21, 0x40) : palette.alternateBase().color();
+    QColor borderColor = veshiru_theme ? QColor(0x1a, 0x33, 0x55) : palette.mid().color();
+    QColor textColor = veshiru_theme ? QColor(0xed, 0xf6, 0xff) : palette.text().color();
+    qreal borderWidth = 1.0;
 
     // highlight on select or hover
     if (option.state & QStyle::State_Selected) {
-        backgroundColor = palette.highlight().color();
-        borderColor = palette.highlight().color().lighter(150);
-        textColor = palette.highlightedText().color();
+        backgroundColor = veshiru_theme ? QColor(0x1a, 0x3d, 0x66)
+                                        : palette.highlight().color().darker(140);
+        borderColor = veshiru_theme ? QColor(0x4f, 0xa8, 0xff) : palette.highlight().color();
+        textColor = Qt::white;
+        borderWidth = 2.0;
     } else if (option.state & QStyle::State_MouseOver) {
-        backgroundColor = backgroundColor.lighter(120);
+        backgroundColor =
+            veshiru_theme ? QColor(0x17, 0x30, 0x4f) : backgroundColor.lighter(115);
+        borderColor = veshiru_theme ? QColor(0x35, 0x5f, 0x8c) : borderColor.lighter(130);
     }
 
     painter->setBrush(backgroundColor);
-    painter->setPen(QPen(borderColor, 1));
-    painter->drawRoundedRect(cardRect, cardCornerRadius, cardCornerRadius);
+    painter->setPen(QPen(borderColor, borderWidth));
+    painter->drawRoundedRect(cardRect.adjusted(0.5, 0.5, -0.5, -0.5), cardCornerRadius,
+                             cardCornerRadius);
 
     const u32 icon_size = UISettings::values.game_cover_size.GetValue();
     QPixmap icon_pixmap = index.data(Qt::DecorationRole).value<QPixmap>();
@@ -59,6 +68,16 @@ void GameCard::paint(QPainter* painter, const QStyleOptionViewItem& option,
         painter->setClipPath(clip_path);
         painter->drawPixmap(iconRect, icon_pixmap);
         painter->restore();
+
+        const u64 program_id = index.data(GameListItemPath::ProgramIdRole).toULongLong();
+        if (program_id != 0 && UISettings::values.favorited_ids.contains(program_id)) {
+            const QRect badge(iconRect.right() - 22, iconRect.top() + 6, 16, 16);
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(QColor(0x0a, 0x15, 0x26, 200));
+            painter->drawEllipse(badge.adjusted(-2, -2, 2, 2));
+            painter->drawPixmap(badge,
+                                QPixmap(QStringLiteral(":/veshiru/icons/star_accent@2x.png")));
+        }
     } else {
         iconRect = {cardRect.left() + cardMargin, cardRect.top() + cardMargin,
                     static_cast<int>(icon_size), static_cast<int>(icon_size)};

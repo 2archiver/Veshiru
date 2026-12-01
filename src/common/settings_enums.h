@@ -173,7 +173,7 @@ ENUM(GpuLogLevel, Off, Errors, Standard, Verbose, All)
 // single cover row the View > Game List Mode menu offers next to it. The old third flat mode
 // (Versioned List) is gone. Shelf View (value 3, nx2-flow style) is a 3D perspective shelf with
 // game cases; its 3 replaces the old clamp to Carousel View.
-ENUM(GameListMode, TreeView, GridView, CarouselView, ShelfView);
+ENUM(GameListMode, TreeView, GridView, CarouselView);
 ENUM(SpeedMode, Standard, Turbo, Slow);
 ENUM(FrameGenType, Lsfg, Fsr3, NvidiaDlssG, OpenFrameGen);
 ENUM(ColdHintMode, Off, WhenRamIsLow, Always);

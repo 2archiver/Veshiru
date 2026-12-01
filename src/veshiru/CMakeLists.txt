@@ -40,6 +40,8 @@ add_executable(veshiru
     applets/qt_controller.ui
     applets/qt_error.cpp
     applets/qt_error.h
+    applets/qt_home_menu.cpp
+    applets/qt_home_menu.h
     applets/qt_profile_select.cpp
     applets/qt_profile_select.h
     applets/qt_software_keyboard.cpp
@@ -272,8 +274,6 @@ add_executable(veshiru
     updater/update_dialog.h updater/update_dialog.cpp updater/update_dialog.ui
     game/common.h
     game/carousel.h game/carousel.cpp
-    game/game_shelf.h game/game_shelf.cpp
-    game/game_shelf_delegate.h game/game_shelf_delegate.cpp
 )
 
 set_target_properties(veshiru PROPERTIES OUTPUT_NAME "veshiru")

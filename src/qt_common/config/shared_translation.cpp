@@ -54,6 +54,10 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
     INSERT(Settings, login_share_applet_mode, tr("Login share"), QString());
     INSERT(Settings, wifi_web_auth_applet_mode, tr("Wifi web auth"), QString());
     INSERT(Settings, my_page_applet_mode, tr("My page"), QString());
+    INSERT(Settings, home_menu_applet_mode, tr("HOME Menu"),
+           tr("Real applet: boots the installed Nintendo Switch firmware HOME Menu.\n"
+              "Custom frontend: launches Veshiru's built-in nx2-flow Switch 1-style HOME Menu "
+              "applet (works with or without firmware)."));
     INSERT(Settings, enable_overlay, tr("Enable Overlay Applet"),
            tr("Enables Horizon\'s built-in overlay applet. Press and hold the home button for 1 "
               "second to show it."));
@@ -994,7 +998,6 @@ std::unique_ptr<ComboboxTranslationMap> ComboboxEnumeration(QObject* parent) {
                               PAIR(GameListMode, TreeView, tr("Tree View")),
                               PAIR(GameListMode, GridView, tr("Grid View")),
                               PAIR(GameListMode, CarouselView, tr("Carousel View")),
-                              PAIR(GameListMode, ShelfView, tr("Shelf View")),
                           }});
 
 #undef PAIR

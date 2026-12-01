@@ -1204,7 +1204,7 @@ QCheckBox#checkboxPlayer8Connected::indicator:checked,
 QGroupBox#groupConnectedController::indicator:checked {
     border-radius: 2px;
     border: 1px solid #8CA4BE;
-    background: #39ff14;
+    background: #4FA8FF;
     image: none;
 }
 
@@ -1252,13 +1252,13 @@ QWidget#controllerPlayer8 {
 
 QDialog#QtSoftwareKeyboardDialog,
 QStackedWidget#topOSK {
-    background: rgba(41, 41, 41, .9);
+    background: rgba(10, 21, 38, 0.94);
 }
 
 
 QDialog#OverlayDialog,
 QStackedWidget#stackedDialog {
-    background: rgba(41, 41, 41, .7);
+    background: rgba(10, 21, 38, 0.84);
 }
 
 QWidget#boxOSK,
@@ -1271,23 +1271,24 @@ QWidget#lineDialog {
 QStackedWidget#bottomOSK,
 QWidget#contentDialog,
 QWidget#contentRichDialog {
-    background: rgba(71, 69, 71, 1);
+    background: #0E2140;
+    border: 1px solid #274C74;
 }
 
 QWidget#contentDialog,
 QWidget#contentRichDialog {
     margin: 5px;
-    border-radius: 6px;
+    border-radius: 10px;
 }
 
 QWidget#buttonsDialog,
 QWidget#buttonsRichDialog {
     margin: 5px;
-    border-top: 2px solid rgba(255, 255, 255, .9);
+    border-top: 1px solid #274C74;
 }
 
 QWidget#legendOSKnum {
-    border-top: 1px solid rgba(255, 255, 255, 1);
+    border-top: 1px solid #274C74;
 }
 
 QStackedWidget#stackedDialog QTextBrowser QWidget {
@@ -1381,7 +1382,7 @@ QWidget#contentRichDialog QLabel#label_title_rich {
 }
 
 QDialog#OverlayDialog QPushButton {
-    color: rgba(1, 253, 201, 1);
+    color: #5FE1FA;
     background: transparent;
     border: none;
     padding: 0px;
@@ -1390,25 +1391,26 @@ QDialog#OverlayDialog QPushButton {
 
 QDialog#OverlayDialog QPushButton:focus,
 QDialog#OverlayDialog QPushButton:hover {
-    color: rgba(1, 253, 201, 1);
-    background: rgba(58, 61, 66, 1);
-    border: 5px solid rgba(56, 189, 225, 1);
-    border-radius: 6px;
+    color: #EDF6FF;
+    background: #17304F;
+    border: 3px solid #4FA8FF;
+    border-radius: 8px;
     outline: none;
 }
 
 QDialog#OverlayDialog QPushButton:pressed {
-    color: rgba(240, 240, 240, 1);
-    background: rgba(150, 150, 150, 1);
-    border: 5px solid rgba(56, 189, 225, 1);
-    border-radius: 6px;
+    color: #FFFFFF;
+    background: #1C3D63;
+    border: 3px solid #5FE1FA;
+    border-radius: 8px;
     outline: none;
 }
 
 QDialog#QtSoftwareKeyboardDialog QPushButton {
-    color: rgba(255, 255, 255, 1);
-    background: rgba(80, 79, 80, 1);
-    border: 2px solid rgba(71, 69, 71, 1);
+    color: #EDF6FF;
+    background: #142B47;
+    border: 1px solid #274C74;
+    border-radius: 6px;
     padding: 0px;
     min-width: 0px;
 }
@@ -1419,24 +1421,24 @@ QDialog#QtSoftwareKeyboardDialog QPushButton#button_space,
 QDialog#QtSoftwareKeyboardDialog QPushButton#button_shift_shift,
 QDialog#QtSoftwareKeyboardDialog QPushButton#button_return_shift,
 QDialog#QtSoftwareKeyboardDialog QPushButton#button_space_shift {
-    background: rgba(95, 94, 95, 1);
-    border: 2px solid rgba(71, 69, 71, 1);
+    background: #1A375B;
+    border: 1px solid #274C74;
 }
 
 QDialog#QtSoftwareKeyboardDialog QPushButton#button_backspace,
 QDialog#QtSoftwareKeyboardDialog QPushButton#button_backspace_shift,
 QDialog#QtSoftwareKeyboardDialog QPushButton#button_backspace_num {
-    color: rgba(240, 240, 240, 1);
-    background: rgba(255, 255, 255, 1);
-    border: 2px solid rgba(71, 69, 71, 1);
+    color: #EDF6FF;
+    background: #1E416B;
+    border: 1px solid #355F8C;
 }
 
 QDialog#QtSoftwareKeyboardDialog QPushButton#button_ok,
 QDialog#QtSoftwareKeyboardDialog QPushButton#button_ok_shift,
 QDialog#QtSoftwareKeyboardDialog QPushButton#button_ok_num {
-    color: rgba(0, 0, 0, 1);
-    background: rgba(1, 253, 201, 1);
-    border: 2px solid rgba(71, 69, 71, 1);
+    color: #060D18;
+    background: #5FE1FA;
+    border: 1px solid #4FA8FF;
 }
 
 QDialog#QtSoftwareKeyboardDialog QPushButton:focus,
@@ -1466,9 +1468,9 @@ QDialog#QtSoftwareKeyboardDialog QPushButton#button_return_shift:hover,
 QDialog#QtSoftwareKeyboardDialog QPushButton#button_backspace_shift:hover,
 QDialog#QtSoftwareKeyboardDialog QPushButton#button_ok_num:hover,
 QDialog#QtSoftwareKeyboardDialog QPushButton#button_backspace_num:hover {
-    color: rgba(255, 255, 255, 1);
-    background: rgba(58, 61, 66, 1);
-    border: 5px solid rgba(56, 189, 225, 1);
+    color: #FFFFFF;
+    background: #1C3D63;
+    border: 3px solid #4FA8FF;
     border-radius: 6px;
     outline: none;
 }
@@ -1486,9 +1488,9 @@ QDialog#QtSoftwareKeyboardDialog QPushButton#button_return_shift:pressed,
 QDialog#QtSoftwareKeyboardDialog QPushButton#button_backspace_shift:pressed,
 QDialog#QtSoftwareKeyboardDialog QPushButton#button_ok_num:pressed,
 QDialog#QtSoftwareKeyboardDialog QPushButton#button_backspace_num:pressed {
-    color: rgba(240, 240, 240, 1);
-    background: rgba(150, 150, 150, 1);
-    border: 5px solid rgba(56, 189, 225, 1);
+    color: #FFFFFF;
+    background: #2A578A;
+    border: 3px solid #5FE1FA;
     border-radius: 6px;
 }
 
@@ -1636,4 +1638,35 @@ QDialog#OverlayDialog QFrame,
 QDialog#OverlayDialog QFrame[frameShape="0"] {
     border-radius: 0px;
     border: none;
+}
+
+/* Search filter bar & Configure hints ---------------------------------- */
+
+QWidget#GameListSearchBar {
+    background-color: #081221;
+    border-top: 1px solid #1A3355;
+}
+
+QToolButton#SearchFilterCloseButton {
+    border: 1px solid #1A3355;
+    border-radius: 6px;
+    background-color: #0E2140;
+    color: #93ABC6;
+    font-weight: 600;
+    padding: 0px;
+}
+
+QToolButton#SearchFilterCloseButton:hover {
+    background-color: #1C3D63;
+    border-color: #4FA8FF;
+    color: #EDF6FF;
+}
+
+QToolButton#SearchFilterCloseButton:pressed {
+    background-color: #0A1526;
+}
+
+QLabel#AppletsHint {
+    color: #93ABC6;
+    padding-top: 4px;
 }

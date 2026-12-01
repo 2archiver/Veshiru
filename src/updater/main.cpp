@@ -91,6 +91,12 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
     const bool installed = UpdateInstaller::Install(staging, install_dir, ec);
     if (installed) {
         Log(install_dir, "Installed the staged update");
+        std::error_code remove_ec;
+        if (UpdateInstaller::RemovePreviousVersion(install_dir, remove_ec)) {
+            Log(install_dir, "Deleted previous version backup");
+        } else if (UpdateInstaller::HasPreviousVersion(install_dir)) {
+            Log(install_dir, "Could not delete previous version backup: " + remove_ec.message());
+        }
     } else {
         Log(install_dir, "Install failed, the previous files were put back: " + ec.message());
         MessageBoxW(nullptr,

@@ -17,6 +17,7 @@
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QImage>
+#include <QLinearGradient>
 #include <QObject>
 #include <QPainter>
 #include <QPainterPath>
@@ -75,9 +76,12 @@ static QPixmap GetDefaultIcon(u32 size) {
     QPainter painter(&icon);
     painter.setRenderHint(QPainter::Antialiasing);
     painter.setRenderHint(QPainter::SmoothPixmapTransform);
-    painter.setPen(Qt::NoPen);
-    painter.setBrush(QColor(0x23, 0x24, 0x2a));
-    painter.drawRoundedRect(QRectF(0, 0, side, side), side * 0.18, side * 0.18);
+    QLinearGradient bg(0, 0, side, side);
+    bg.setColorAt(0.0, QColor(0x0e, 0x21, 0x40));
+    bg.setColorAt(1.0, QColor(0x14, 0x30, 0x4f));
+    painter.setPen(QPen(QColor(0x27, 0x4c, 0x74), std::max<qreal>(1.0, side * 0.02)));
+    painter.setBrush(bg);
+    painter.drawRoundedRect(QRectF(0.5, 0.5, side - 1.0, side - 1.0), side * 0.18, side * 0.18);
     const int glyph = side * 3 / 8;
     painter.drawImage(QRect((side - glyph) / 2, (side - glyph) / 2, glyph, glyph),
                       QImage(QStringLiteral(":/veshiru/icons/menu_gamepad@2x.png")));
@@ -238,6 +242,8 @@ public:
         if (valid_icon) {
             setData(pixmap, Qt::DecorationRole);
             setData(true, HasIconRole);
+            setData(png, IconDataRole);
+            setData(QVariant{}, CoverSlugRole);
         }
         if (!resolved_title.isEmpty()) {
             const QString current_title = data(TitleRole).toString();
@@ -312,7 +318,6 @@ public:
             }
             case Settings::GameListMode::GridView:
             case Settings::GameListMode::CarouselView:
-            case Settings::GameListMode::ShelfView:
                 return role == SortRole ? row1.toLower() : QVariant{row1};
             default:
                 break;

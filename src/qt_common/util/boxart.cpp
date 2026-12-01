@@ -43,7 +43,7 @@ constexpr char NemyuBoxartUrl[] = "https://gitlab.com/nemyu-emulator/boxart/-/ra
 constexpr char EdenBoxartUrl[] =
     "https://raw.githubusercontent.com/eden-emulator/boxart/refs/heads/master/img/";
 
-constexpr std::size_t MaxQueued = 32;
+constexpr std::size_t MaxQueued = 256;
 constexpr std::size_t MaxCoverSize = 8 * 1024 * 1024;
 
 bool IsValidSlug(std::string_view slug) {

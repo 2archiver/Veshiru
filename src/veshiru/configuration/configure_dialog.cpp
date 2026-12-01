@@ -97,6 +97,9 @@ ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
     ui->tabWidget->addTab(graphics_advanced_tab.get(), tr("GraphicsAdvanced"));
     ui->tabWidget->addTab(graphics_extensions_tab.get(), tr("GraphicsExtra"));
     ui->tabWidget->addTab(frame_gen_tab.get(), tr("Frame Generation"));
+    ui->tabWidget->addTab(performance_gpu_tab.get(), tr("GPU"));
+    ui->tabWidget->addTab(performance_shaders_tab.get(), tr("Shaders"));
+    ui->tabWidget->addTab(performance_ram_tab.get(), tr("RAM"));
     ui->tabWidget->addTab(hotkeys_tab.get(), tr("Hotkeys"));
     ui->tabWidget->addTab(input_tab.get(), tr("Controls"));
     ui->tabWidget->addTab(profile_tab.get(), tr("Profiles"));
@@ -114,7 +117,7 @@ ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
 
     SetConfiguration();
 
-    const std::array<std::pair<QWidget*, const char*>, 15> tab_icons{{
+    const std::array<std::pair<QWidget*, const char*>, 19> tab_icons{{
         {general_tab.get(), "sliders"},
         {hotkeys_tab.get(), "keyboard"},
         {ui_tab.get(), "list"},
@@ -129,6 +132,10 @@ ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
         {graphics_tab.get(), "monitor"},
         {graphics_advanced_tab.get(), "layers"},
         {graphics_extensions_tab.get(), "wand"},
+        {frame_gen_tab.get(), "wand"},
+        {performance_gpu_tab.get(), "monitor"},
+        {performance_shaders_tab.get(), "layers"},
+        {performance_ram_tab.get(), "cpu"},
         {audio_tab.get(), "audio"},
     }};
     for (const auto& [tab, icon] : tab_icons) {
@@ -229,7 +236,7 @@ void ConfigureDialog::HandleApplyButtonClicked() {
 Q_DECLARE_METATYPE(QList<QWidget*>);
 
 void ConfigureDialog::PopulateSelectionList() {
-    const std::array<std::tuple<QString, const char*, QList<QWidget*>>, 6> items{
+    const std::array<std::tuple<QString, const char*, QList<QWidget*>>, 7> items{
         {{tr("General"),
           "sliders",
           {general_tab.get(), hotkeys_tab.get(), ui_tab.get(), web_tab.get(), debug_tab_tab.get()}},
@@ -240,7 +247,11 @@ void ConfigureDialog::PopulateSelectionList() {
          {tr("CPU"), "cpu", {cpu_tab.get()}},
          {tr("Graphics"),
           "monitor",
-          {graphics_tab.get(), graphics_advanced_tab.get(), graphics_extensions_tab.get()}},
+          {graphics_tab.get(), graphics_advanced_tab.get(), graphics_extensions_tab.get(),
+           frame_gen_tab.get()}},
+         {tr("Performance"),
+          "layers",
+          {performance_gpu_tab.get(), performance_shaders_tab.get(), performance_ram_tab.get()}},
          {tr("Audio"), "audio", {audio_tab.get()}},
          {tr("Controls"), "gamepad", input_tab->GetSubTabs()}},
     };

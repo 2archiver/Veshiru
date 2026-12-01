@@ -249,11 +249,18 @@ void UpdateDialog::InstallInPlace(const std::filesystem::path& target) {
         return;
     }
 
+    std::error_code remove_ec;
+    if (!UpdateInstaller::RemovePreviousVersion(target, remove_ec) &&
+        UpdateInstaller::HasPreviousVersion(target)) {
+        LOG_WARNING(Frontend, "Could not delete previous version {}: {}",
+                    UpdateInstaller::PreviousPath(target).string(), remove_ec.message());
+    }
+
     LOG_INFO(Frontend, "Installed {} over {}", m_asset.filename, target.string());
     const auto button = QtCommon::Frontend::Question(
         tr("Update Installed"),
-        tr("The new version is installed. The previous version is kept as %1.\n\nRestart now?")
-            .arg(QString::fromStdString(UpdateInstaller::PreviousPath(target).string())),
+        tr("The new version is installed and the previous version was automatically removed.\n\n"
+           "Restart now?"),
         QtCommon::Frontend::Yes | QtCommon::Frontend::No);
     if (button == QtCommon::Frontend::Yes) {
         Restart(parentWidget(), QString::fromStdString(target.string()));
@@ -307,8 +314,8 @@ void UpdateDialog::InstallOnRestart(const std::filesystem::path& exe) {
 
     const auto button = QtCommon::Frontend::Question(
         tr("Update Ready"),
-        tr("Veshiru will close, install the update and start again. The previous version is "
-           "kept, and your settings and data are not changed.\n\nRestart now?"),
+        tr("Veshiru will close, install the update, automatically delete the previous version, "
+           "and start again. Your settings and data are not changed.\n\nRestart now?"),
         QtCommon::Frontend::Yes | QtCommon::Frontend::No);
     if (button != QtCommon::Frontend::Yes ||
         !LaunchInstaller(parentWidget(), QString::fromStdWString(staging.wstring()))) {

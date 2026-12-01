@@ -84,18 +84,18 @@ WhatsNewDialog::WhatsNewDialog(QWidget* parent) : QDialog(parent) {
     header->addLayout(titles, 1);
     body->addLayout(header);
 
-    body->addWidget(Item(QStringLiteral("wand"), tr("Veshiru Blue interface"),
-                         tr("A new deep-navy interface with an electric-blue accent and cyan "
-                            "highlights. It is the default and stays selected after a restart; the "
-                            "older themes remain in Configure > General > UI.")));
-    body->addWidget(Item(QStringLiteral("sliders"), tr("Settings that fit your screen"),
-                         tr("Configure and game Properties open at a size that fits your screen, "
-                            "can be resized, and every tab scrolls, so nothing is cut off at "
-                            "150% or 200% scaling.")));
+    body->addWidget(Item(QStringLiteral("wand"), tr("Veshiru Blue 3.7 interface"),
+                         tr("A deep-navy interface with electric-blue accents and cyan highlights "
+                            "carried consistently through the game grid, search bar, loading "
+                            "screen, and applets. Older themes remain in Configure > General > UI.")));
+    body->addWidget(Item(QStringLiteral("sliders"), tr("Satsuma game icons & nx2-flow Home Menu"),
+                         tr("Game icons refresh automatically using Satsuma's artwork handling, "
+                            "and you can enable the optional nx2-flow Switch 1-style Home Menu "
+                            "in Configure > System > Applets.")));
     body->addWidget(Item(QStringLiteral("reset"), tr("Per-game changes are marked"),
-                         tr("In a game's Properties, a setting you changed for that game has a "
-                            "pink outline and a reset button. Settings that follow the global "
-                            "value say \"Use global\".")));
+                         tr("In a game's Properties, a setting you changed for that game has an "
+                            "electric-blue outline and a reset button. Settings that follow the "
+                            "global value say \"Use global\".")));
     body->addWidget(Item(QStringLiteral("gamepad"), tr("Same places as before"),
                          tr("Configure is in Emulation > Configure (Ctrl+,). Right-click a game "
                             "and choose Properties for its own settings. Help > What's New in "
