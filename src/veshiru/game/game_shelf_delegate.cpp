@@ -114,7 +114,7 @@ void GameShelfDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opt
         f.setPixelSize(qMax(9, frontRect.width() / 14));
         painter->setFont(f);
         painter->drawText(title_bar.adjusted(8, 0, -8, 0), Qt::AlignLeft | Qt::AlignVCenter,
-                         title.elidedText(f, Qt::ElideRight, title_bar.width() - 16));
+                         f.elidedText(title, Qt::ElideRight, title_bar.width() - 16));
     }
 
     painter->setClipping(false);

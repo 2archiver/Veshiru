@@ -48,7 +48,7 @@ GameShelf::GameShelf(QWidget* parent) : QListView{parent} {
     setWordWrap(false);
     setTextElideMode(Qt::ElideNone);
 
-    setStyleSheet("QListView { background: transparent; border: none; }");
+    setStyleSheet(QStringLiteral("QListView { background: transparent; border: none; }"));
     setFrameShape(QFrame::NoFrame);
     setViewportMargins(0, 48, 0, ACTION_BAR_H);
 
