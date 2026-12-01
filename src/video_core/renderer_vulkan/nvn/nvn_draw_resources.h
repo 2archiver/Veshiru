@@ -482,8 +482,12 @@ struct DrawResources {
     // --- dummies for unbound descriptors ---
     vk::Buffer dummy_buffer; ///< 64 KiB of zeros
     std::array<DummyImage, 7> dummy_images; ///< by VkImageViewType 1D,2D,3D,CUBE,1D_ARRAY,2D_ARRAY,CUBE_ARRAY
+    DummyImage dummy_storage_image; ///< 1x1 R32_UINT storage image for unbound storage image slots
     /// A black 1x1 view of the image view type (SHADER_READ_ONLY_OPTIMAL).
     VkImageView DummyView(VkImageViewType type);
+    /// A 1x1 storage image view for unbound storage image slots (GENERAL layout).
+    /// Binds this instead of VK_NULL_HANDLE so the dispatch does not use an invalid descriptor.
+    VkImageView NullStorageView();
     VkBuffer DummyBuffer();
 
     // --- the sink of storage buffers nothing is bound to ---

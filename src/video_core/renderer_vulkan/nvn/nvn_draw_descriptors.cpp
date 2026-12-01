@@ -1723,8 +1723,10 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                     info.imageView = resources.DummyView(DummyViewType(binding.type));
                     info.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
                     if (is_image) {
-                        // A storage image needs GENERAL: no dummy can satisfy it; skip the write.
-                        info.imageView = VK_NULL_HANDLE;
+                        // Storage image slots with no bound texture get a 1x1 null storage image
+                        // (GENERAL layout) so the dispatch uses a valid descriptor.
+                        info.imageView = resources.NullStorageView();
+                        info.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
                     }
                 }
                 u64 noted_sampler = 0;
@@ -2240,8 +2242,15 @@ void DrawContext::FinishImages(DrawPlan& plan) {
         }
         ++counters.descriptors_unsupported;
         NoteFallback(plan.graphics, DescReason::TextureNoView);
-        info.imageView = binding.is_image ? VK_NULL_HANDLE : resources.DummyView(binding.dummy_type);
-        info.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        if (binding.is_image) {
+            // Unbound storage image: bind a valid 1x1 null storage view so the descriptor
+            // set is well-formed (ScarletNX vk_null_storage fix).
+            info.imageView = resources.NullStorageView();
+            info.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+        } else {
+            info.imageView = resources.DummyView(binding.dummy_type);
+            info.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        }
     }
 }
 

@@ -272,6 +272,8 @@ add_executable(veshiru
     updater/update_dialog.h updater/update_dialog.cpp updater/update_dialog.ui
     game/common.h
     game/carousel.h game/carousel.cpp
+    game/game_shelf.h game/game_shelf.cpp
+    game/game_shelf_delegate.h game/game_shelf_delegate.cpp
 )
 
 set_target_properties(veshiru PROPERTIES OUTPUT_NAME "veshiru")

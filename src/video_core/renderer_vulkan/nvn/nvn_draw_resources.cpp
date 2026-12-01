@@ -1096,6 +1096,86 @@ VkImageView DrawResources::DummyView(VkImageViewType type) {
     return *dummy.view;
 }
 
+VkImageView DrawResources::NullStorageView() {
+    DummyImage& dummy = dummy_storage_image;
+    if (dummy.view) {
+        return *dummy.view;
+    }
+    // A 1x1 R32_UINT image: R32_UINT supports STORAGE on all Vulkan devices. Writes to it
+    // from an unbound slot go nowhere (ScarletNX's vk_null_storage approach).
+    try {
+        dummy.image = impl.allocator->CreateImage({
+            .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+            .pNext = nullptr,
+            .flags = 0,
+            .imageType = VK_IMAGE_TYPE_2D,
+            .format = VK_FORMAT_R32_UINT,
+            .extent = {1, 1, 1},
+            .mipLevels = 1,
+            .arrayLayers = 1,
+            .samples = VK_SAMPLE_COUNT_1_BIT,
+            .tiling = VK_IMAGE_TILING_OPTIMAL,
+            .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+            .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+            .queueFamilyIndexCount = 0,
+            .pQueueFamilyIndices = nullptr,
+            .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+        });
+        dummy.view = impl.device.GetLogical().CreateImageView({
+            .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+            .pNext = nullptr,
+            .flags = 0,
+            .image = *dummy.image,
+            .viewType = VK_IMAGE_VIEW_TYPE_2D,
+            .format = VK_FORMAT_R32_UINT,
+            .components{},
+            .subresourceRange{
+                .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                .baseMipLevel = 0,
+                .levelCount = 1,
+                .baseArrayLayer = 0,
+                .layerCount = 1,
+            },
+        });
+        impl.ImmediateSubmit([&](vk::CommandBuffer cmd) {
+            const VkImageSubresourceRange range{
+                .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                .baseMipLevel = 0,
+                .levelCount = 1,
+                .baseArrayLayer = 0,
+                .layerCount = 1,
+            };
+            VkImageMemoryBarrier barrier{
+                .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+                .pNext = nullptr,
+                .srcAccessMask = 0,
+                .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+                .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+                .newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                .image = *dummy.image,
+                .subresourceRange = range,
+            };
+            cmd.PipelineBarrier(VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                                VK_PIPELINE_STAGE_TRANSFER_BIT, 0, barrier);
+            const VkClearColorValue zero{.uint32 = {0, 0, 0, 0}};
+            cmd.ClearColorImage(*dummy.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, zero, range);
+            barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+            barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+            barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+            barrier.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+            cmd.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, barrier);
+        });
+    } catch (const vk::Exception& exception) {
+        LOG_ERROR(Render_Vulkan, "[nvn] null storage image creation failed: {}", exception.what());
+        dummy.view = vk::ImageView{};
+        return VK_NULL_HANDLE;
+    }
+    return *dummy.view;
+}
+
 VkBuffer DrawResources::ProgramConstants(const PipelineBase& pipeline, u32 stage) {
     auto& buffers = constant_buffers[&pipeline];
     vk::Buffer& buffer = buffers[stage];

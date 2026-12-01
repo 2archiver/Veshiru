@@ -42,6 +42,7 @@ enum class AmLaunchType;
 enum class StartGameType;
 
 class GameCarousel;
+class GameShelf;
 
 class QAbstractItemView;
 namespace Core {
@@ -172,6 +173,7 @@ private:
     GameTree* tree_view = nullptr;
     GameGrid* grid_view = nullptr;
     GameCarousel* carousel_view = nullptr;
+    GameShelf* shelf_view = nullptr;
     GameListModel* item_model = nullptr;
     Settings::GameListMode game_list_mode;
 

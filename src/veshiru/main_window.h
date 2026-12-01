@@ -458,6 +458,7 @@ private slots:
     void SetGridView();
     void SetTreeView();
     void SetCarouselView();
+    void SetShelfView();
 
     void CheckIconSize();
     void ToggleShowGameName();

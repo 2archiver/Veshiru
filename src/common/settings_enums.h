@@ -171,8 +171,9 @@ ENUM(ExtendedDynamicState, Disabled, EDS1, EDS2, EDS3);
 ENUM(GpuLogLevel, Off, Errors, Standard, Verbose, All)
 // The game library's flat cover modes: Grid View wraps a cover sheet, Carousel View is the
 // single cover row the View > Game List Mode menu offers next to it. The old third flat mode
-// (Versioned List) is gone; a saved game_list_mode of 3 clamps to Carousel View, its replacement.
-ENUM(GameListMode, TreeView, GridView, CarouselView);
+// (Versioned List) is gone. Shelf View (value 3, nx2-flow style) is a 3D perspective shelf with
+// game cases; its 3 replaces the old clamp to Carousel View.
+ENUM(GameListMode, TreeView, GridView, CarouselView, ShelfView);
 ENUM(SpeedMode, Standard, Turbo, Slow);
 ENUM(FrameGenType, Lsfg, Fsr3, NvidiaDlssG, OpenFrameGen);
 ENUM(ColdHintMode, Off, WhenRamIsLow, Always);

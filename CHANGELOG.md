@@ -6,6 +6,30 @@ has been verified. Each release's page shows the short, user-facing notes in
 otherwise (release candidates use the section of the version they are a candidate for). New entries
 go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them into a version section.
 
+## [3.6.0] - 2026-11-30
+
+### Added
+
+- **Shelf View (nx2-flow style).** `Settings::GameListMode::ShelfView`, a new flat game list mode in
+  *View > Game List Mode* that renders game covers as 3D cases on a reflective shelf with a
+  center-selected cover, page counter and controller-style action bar (Play/Flip/Options/Shelf)
+  using Veshiru's Deep Current blue palette (`src/veshiru/game/game_shelf.h/.cpp`,
+  `src/veshiru/game/game_shelf_delegate.h/.cpp`). The existing Tree, Grid and Carousel views are
+  unchanged; the new mode is wired through `GameList::SetupViews`, `ResetViewMode`,
+  `UpdateIconSizes` and the `action_Shelf_View` menu entry.
+
+### Fixed
+
+- **Unbound storage image descriptors no longer pass VK_NULL_HANDLE.** When a draw or dispatch
+  leaves a storage image slot empty (e.g. mipmap generation programs that bind slots only up to
+  the last level used), the Vulkan descriptor previously held `VK_NULL_HANDLE`, which could cause
+  validation errors, dropped dispatches or GPU faults depending on the driver. `DrawResources` now
+  creates a 1x1 `VK_FORMAT_R32_UINT` storage image in `GENERAL` layout
+  (`NullStorageView`, `dummy_storage_image`) and binds it to unbound storage slots, so the
+  descriptor set is well-formed and writes to unused slots land harmlessly (ScarletNX
+  `vk_null_storage` approach, `src/video_core/renderer_vulkan/nvn/nvn_draw_resources.*` and
+  `nvn_draw_descriptors.cpp`).
+
 ## [Unreleased]
 
 ## [3.5.4] - 2026-11-30

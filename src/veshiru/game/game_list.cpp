@@ -50,6 +50,7 @@
 #include "veshiru/game/common.h"
 #include "veshiru/game/game_grid.h"
 #include "veshiru/game/game_list.h"
+#include "veshiru/game/game_shelf.h"
 #include "veshiru/game/game_tree.h"
 #include "veshiru/game/search_field.h"
 #include "veshiru/main_window.h"
@@ -89,6 +90,10 @@ GameList::GameList(FileSys::VirtualFilesystem vfs_, FileSys::ManualContentProvid
 
     connect(carousel_view, &QListView::activated, this, &GameList::ValidateEntry);
     connect(carousel_view, &QListView::customContextMenuRequested, this, &GameList::PopupContextMenu);
+
+    connect(shelf_view, &QListView::activated, this, &GameList::ValidateEntry);
+    connect(shelf_view, &QListView::customContextMenuRequested, this, &GameList::PopupContextMenu);
+    connect(shelf_view, &GameShelf::GameActivated, this, &GameList::ValidateEntry);
 
     connect(controller_navigation, &ControllerNavigation::TriggerKeyboardEvent, this,
             [this](Qt::Key key) {
@@ -134,10 +139,12 @@ void GameList::SetupViews() {
     tree_view = new GameTree(this);
     grid_view = new GameGrid(this);
     carousel_view = new GameCarousel(this);
+    shelf_view = new GameShelf(this);
 
     tree_view->SetModel(item_model);
     grid_view->SetModel(item_model);
     carousel_view->SetModel(item_model);
+    shelf_view->SetModel(item_model);
 }
 
 QString GameList::GetLastFilterResultItem() const {
@@ -189,6 +196,9 @@ void GameList::OnPopulate() {
         break;
     case Settings::GameListMode::CarouselView:
         carousel_view->UpdateIconSize();
+        break;
+    case Settings::GameListMode::ShelfView:
+        shelf_view->UpdateIconSize();
         break;
     }
 }
@@ -243,6 +253,11 @@ void GameList::ResetViewMode() {
         newTreeMode = false;
 
         break;
+    case Settings::GameListMode::ShelfView:
+        m_currentView = shelf_view;
+        newTreeMode = false;
+
+        break;
     default:
         UNREACHABLE();
     }
@@ -250,10 +265,12 @@ void GameList::ResetViewMode() {
     tree_view->setVisible(false);
     grid_view->setVisible(false);
     carousel_view->setVisible(false);
+    shelf_view->setVisible(false);
 
     tree_view->setEnabled(false);
     grid_view->setEnabled(false);
     carousel_view->setEnabled(false);
+    shelf_view->setEnabled(false);
 
     m_currentView->setVisible(true);
     // MainWindow switches the view right after starting the first populate; keep it disabled
@@ -294,10 +311,11 @@ void GameList::OnTextChanged(const QString& new_text) {
         tree_view->ApplyFilter(edit_filter_text, item_model);
     } else {
         // Row-hidden state belongs to the view, so the visible flat view is the one to filter.
-        // The grid and the carousel each keep their own; filtering only the grid left the
-        // carousel showing every game.
+        // Each flat view keeps its own; filtering only one left the others showing every game.
         if (game_list_mode == Settings::GameListMode::CarouselView) {
             carousel_view->ApplyFilter(edit_filter_text, item_model);
+        } else if (game_list_mode == Settings::GameListMode::ShelfView) {
+            shelf_view->ApplyFilter(edit_filter_text, item_model);
         } else {
             grid_view->ApplyFilter(edit_filter_text, item_model);
         }
@@ -430,6 +448,9 @@ void GameList::UpdateIconSizes() {
         break;
     case Settings::GameListMode::CarouselView:
         carousel_view->UpdateIconSize();
+        break;
+    case Settings::GameListMode::ShelfView:
+        shelf_view->UpdateIconSize();
         break;
     case Settings::GameListMode::TreeView:
         break;
@@ -979,6 +1000,12 @@ void GameList::SetupScrollAnimation() {
 
     setup(vertical_scroll, grid_view->verticalScrollBar());
     setup(horizontal_scroll, grid_view->horizontalScrollBar());
+
+    setup(vertical_scroll, carousel_view->verticalScrollBar());
+    setup(horizontal_scroll, carousel_view->horizontalScrollBar());
+
+    setup(vertical_scroll, shelf_view->verticalScrollBar());
+    setup(horizontal_scroll, shelf_view->horizontalScrollBar());
 }
 
 bool GameList::eventFilter(QObject* obj, QEvent* event) {
@@ -1043,6 +1070,11 @@ bool GameList::eventFilter(QObject* obj, QEvent* event) {
 
     if (obj == carousel_view->viewport() && event->type() == QEvent::Resize) {
         carousel_view->UpdateIconSize();
+        return true;
+    }
+
+    if (obj == shelf_view->viewport() && event->type() == QEvent::Resize) {
+        shelf_view->UpdateIconSize();
         return true;
     }
 

@@ -312,6 +312,7 @@ public:
             }
             case Settings::GameListMode::GridView:
             case Settings::GameListMode::CarouselView:
+            case Settings::GameListMode::ShelfView:
                 return role == SortRole ? row1.toLower() : QVariant{row1};
             default:
                 break;
