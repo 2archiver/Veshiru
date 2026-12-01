@@ -984,9 +984,6 @@ void GameList::SetupScrollAnimation() {
 
     setup(vertical_scroll, carousel_view->verticalScrollBar());
     setup(horizontal_scroll, carousel_view->horizontalScrollBar());
-
-    setup(vertical_scroll, shelf_view->verticalScrollBar());
-    setup(horizontal_scroll, shelf_view->horizontalScrollBar());
 }
 
 bool GameList::eventFilter(QObject* obj, QEvent* event) {
