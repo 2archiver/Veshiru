@@ -32,6 +32,7 @@ add_executable(veshiru
     diagnostics_options.h
     native_console.cpp
     native_console.h
+    applets/home_menu_navigation.h
     applets/qt_amiibo_settings.cpp
     applets/qt_amiibo_settings.h
     applets/qt_amiibo_settings.ui

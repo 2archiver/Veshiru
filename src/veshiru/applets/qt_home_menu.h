@@ -36,6 +36,11 @@ class QtHomeMenuDialog final : public QDialog {
     Q_OBJECT
 
 public:
+    enum class Presentation {
+        Nx2Flow,
+        Switch2,
+    };
+
     enum class FlowStyle : u32 {
         Home = 0,
         Shelf = 1,
@@ -73,7 +78,8 @@ public:
         bool is_missing = false;
     };
 
-    explicit QtHomeMenuDialog(Core::System& system, GameListModel* model, QWidget* parent = nullptr);
+    explicit QtHomeMenuDialog(Core::System& system, GameListModel* model, QWidget* parent = nullptr,
+                              Presentation presentation = Presentation::Nx2Flow);
     ~QtHomeMenuDialog() override;
 
 signals:
@@ -101,7 +107,8 @@ private:
     };
 
     void ReloadEntries();
-    void RebuildFilteredEntries();
+    QString SelectedPath() const;
+    void RebuildFilteredEntries(const QString& previous_path);
     void ClampSelection();
     void MoveSelection(int delta_x, int delta_y = 0);
     void CycleStyle();
@@ -110,6 +117,8 @@ private:
     void CycleUserProfile();
     void LaunchSelected();
     void ToggleFavoriteSelected();
+    void ActivateSheetAction(int index);
+    void ActivateSwitch2DockAction();
     void RefreshProfileBadge();
     QPixmap GetArtForEntry(const GameEntry& entry, int target_size, bool prefer_boxart);
 
@@ -124,9 +133,12 @@ private:
     void PaintBottomDock(QPainter& p);
     void PaintGameSheet(QPainter& p);
     void PaintEmptyState(QPainter& p);
+    void PaintSwitch2Home(QPainter& p);
+    void PaintSwitch2Dock(QPainter& p);
 
     Core::System& system;
     GameListModel* model = nullptr;
+    Presentation presentation = Presentation::Nx2Flow;
     ControllerNavigation* controller_navigation = nullptr;
     QTimer* anim_timer = nullptr;
 
@@ -139,6 +151,8 @@ private:
     FilterCategory category = FilterCategory::All;
 
     int selected_idx = 0;
+    int selected_sheet_action = 0;
+    int selected_dock_action = -1;
     int hovered_tile_idx = -1;
     QString hovered_action;
     bool sheet_open = false;

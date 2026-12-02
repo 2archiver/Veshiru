@@ -8,6 +8,22 @@ go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them into a version
 
 ## [Unreleased]
 
+## [3.8.1] - 2026-12-02
+
+### Added
+
+- Added a separate firmware-free Switch 2-inspired HOME Menu with a dark tile row, profile,
+  controller navigation and a functional dock for game options, filtering, favorites and settings.
+  It is a custom frontend, not Nintendo's firmware HOME; firmware services and features such as
+  the eShop are not reproduced, and encrypted games may still need keys.
+
+### Changed
+
+- Expanded nx2-flow controller shortcuts for game options, styles, categories, themes and favorites;
+  game-sheet actions can now be selected with a controller or keyboard.
+- Corrected handheld stick input in frontend controller navigation and retained HOME selection
+  across game-list refreshes.
+
 ## [3.8.0] - 2026-12-02
 
 ### Changed

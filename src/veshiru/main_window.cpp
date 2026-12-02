@@ -1840,6 +1840,7 @@ void MainWindow::ConnectMenuEvents() {
     });
     connect_menu(ui->action_Launch_QLaunch, &MainWindow::LaunchHomeMenu);
     connect_menu(ui->action_Launch_Nx2Flow, &MainWindow::LaunchNx2FlowHomeMenu);
+    connect_menu(ui->action_Launch_Switch2Home, &MainWindow::LaunchSwitch2HomeMenu);
     // Tools (cabinet)
     connect_menu(ui->action_Launch_Cabinet_Nickname_Owner, [this] {
         LaunchFirmwareApplet(u64(Service::AM::AppletProgramId::Cabinet),
@@ -1987,10 +1988,15 @@ void MainWindow::UpdateMenuState() {
         Settings::values.home_menu_applet_mode.GetValue() == Settings::AppletMode::HLE;
     ui->action_Launch_QLaunch->setEnabled(!emulation_running &&
                                           (is_firmware_available || custom_home_menu));
-    ui->action_Launch_QLaunch->setText(custom_home_menu ? tr("&Home Menu (nx2-flow)")
-                                                        : tr("&Home Menu (firmware)"));
+    const bool switch2_style = UISettings::values.custom_home_menu_style.GetValue() == 1;
+    ui->action_Launch_QLaunch->setText(
+        custom_home_menu
+            ? (switch2_style ? tr("&Home Menu (Switch 2-inspired)") : tr("&Home Menu (nx2-flow)"))
+            : tr("&Home Menu (firmware)"));
     ui->action_Launch_Nx2Flow->setEnabled(!emulation_running);
-    ui->action_Launch_Nx2Flow->setVisible(!custom_home_menu);
+    ui->action_Launch_Nx2Flow->setVisible(!custom_home_menu || switch2_style);
+    ui->action_Launch_Switch2Home->setEnabled(!emulation_running);
+    ui->action_Launch_Switch2Home->setVisible(!custom_home_menu || !switch2_style);
 
     ui->action_Capture_Screenshot->setEnabled(emulation_running && !is_paused);
 
@@ -5327,16 +5333,26 @@ void MainWindow::LaunchHomeMenu() {
         LaunchFirmwareApplet(u64(Service::AM::AppletProgramId::QLaunch), std::nullopt);
         return;
     }
-    LaunchNx2FlowHomeMenu();
+    LaunchCustomHomeMenu(UISettings::values.custom_home_menu_style.GetValue() == 1);
 }
 
 void MainWindow::LaunchNx2FlowHomeMenu() {
+    LaunchCustomHomeMenu(false);
+}
+
+void MainWindow::LaunchSwitch2HomeMenu() {
+    LaunchCustomHomeMenu(true);
+}
+
+void MainWindow::LaunchCustomHomeMenu(bool switch2_style) {
     if (emulation_running) {
         return;
     }
 
     auto* const model = static_cast<GameListModel*>(game_list->GetModel());
-    QtHomeMenuDialog dialog(*QtCommon::system, model, this);
+    QtHomeMenuDialog dialog(*QtCommon::system, model, this,
+                            switch2_style ? QtHomeMenuDialog::Presentation::Switch2
+                                          : QtHomeMenuDialog::Presentation::Nx2Flow);
 
     QString pending_launch_path;
     connect(&dialog, &QtHomeMenuDialog::LaunchGameRequested, this,
@@ -6491,7 +6507,7 @@ static QPalette VeshiruPalette() {
 }
 
 void MainWindow::UpdateMenuIcons() {
-    const std::array<std::pair<QAction*, const char*>, 56> icons{{
+    const std::array<std::pair<QAction*, const char*>, 57> icons{{
         {ui->action_Install_File_NAND, "download"},
         {ui->action_Load_File, "file"},
         {ui->action_Load_Folder, "folder"},
@@ -6538,6 +6554,7 @@ void MainWindow::UpdateMenuIcons() {
         {ui->action_Configure_Tas, "sliders"},
         {ui->action_Launch_QLaunch, "apps"},
         {ui->action_Launch_Nx2Flow, "apps"},
+        {ui->action_Launch_Switch2Home, "apps"},
         {ui->action_Launch_MiiEdit, "user"},
         {ui->action_Launch_Controller, "gamepad"},
         {ui->action_Launch_PhotoViewer, "image"},
