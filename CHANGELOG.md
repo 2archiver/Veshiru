@@ -8,6 +8,8 @@ go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them into a version
 
 ## [Unreleased]
 
+## [3.8.0] - 2026-12-02
+
 ### Changed
 
 - Removed the launch-time shader precache question. Legacy Ask configurations now start without
@@ -20,6 +22,12 @@ go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them into a version
   leaving game files unchanged; refreshed artwork is picked up on the next applet launch.
 - Clarified common graphics and shader settings and the trade-offs for asynchronous shaders.
 
+### Known limitations
+
+- Mario Kart World photo-mode loading and in-game shader artifacts remain unresolved. No general
+  in-game performance improvement is claimed.
+- HOME artwork, mouse capture and applet behavior still need end-to-end verification on affected
+  systems; these changes are not confirmed fixes for every setup.
 
 ## [3.7.0] - 2026-12-01
 
