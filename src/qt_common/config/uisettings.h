@@ -236,6 +236,7 @@ struct Values {
     Setting<u32> icon_migration_version{linkage, 0, "icon_migration_version", Category::UiGameList};
     Setting<u32> nx2_flow_style{linkage, 0, "nx2_flow_style", Category::UiGameList};
     Setting<u32> nx2_flow_theme{linkage, 0, "nx2_flow_theme", Category::UiGameList};
+    Setting<u32> custom_home_menu_style{linkage, 0, "custom_home_menu_style", Category::UiGameList};
 
     std::atomic_bool is_game_list_reload_pending{false};
     Setting<bool> cache_game_list{linkage, true, "cache_game_list", Category::UiGameList};

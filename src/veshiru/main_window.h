@@ -464,6 +464,8 @@ private slots:
 
     void LaunchHomeMenu();
     void LaunchNx2FlowHomeMenu();
+    void LaunchSwitch2HomeMenu();
+    void LaunchCustomHomeMenu(bool switch2_style);
     void LaunchFirmwareApplet(u64 program_id, std::optional<Service::NFP::CabinetMode> mode);
     void OnCreateHomeMenuDesktopShortcut();
     void OnCreateHomeMenuApplicationMenuShortcut();

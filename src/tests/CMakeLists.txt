@@ -6,6 +6,7 @@
 add_executable(tests
     common/addon_config.cpp
     common/artwork_cache.cpp
+    common/home_menu_navigation.cpp
     common/discord_payload.cpp
     ../qt_common/discord/discord_payload.cpp
     common/address_redaction.cpp

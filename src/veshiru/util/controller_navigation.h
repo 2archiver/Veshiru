@@ -20,7 +20,8 @@ class ControllerNavigation : public QObject {
     Q_OBJECT
 
 public:
-    explicit ControllerNavigation(Core::HID::HIDCore& hid_core, QWidget* parent = nullptr);
+    explicit ControllerNavigation(Core::HID::HIDCore& hid_core, QWidget* parent = nullptr,
+                                  bool home_menu_controls = false);
     ~ControllerNavigation();
 
     /// Disables events from the emulated controller
@@ -43,6 +44,7 @@ private:
     int player1_callback_key{};
     int handheld_callback_key{};
     bool is_controller_set{};
+    bool home_menu_controls{};
     mutable std::mutex mutex;
     Core::HID::EmulatedController* player1_controller;
     Core::HID::EmulatedController* handheld_controller;

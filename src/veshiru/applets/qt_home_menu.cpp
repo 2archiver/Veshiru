@@ -32,6 +32,7 @@
 #include "qt_common/game_list/model.h"
 #include "qt_common/game_list/satsuma_compat.h"
 #include "qt_common/util/boxart.h"
+#include "veshiru/applets/home_menu_navigation.h"
 #include "veshiru/applets/qt_home_menu.h"
 #include "veshiru/util/controller_navigation.h"
 
@@ -123,18 +124,6 @@ QString StyleLabel(QtHomeMenuDialog::FlowStyle style) {
     return QtHomeMenuDialog::tr("HOME");
 }
 
-QString ThemeLabel(QtHomeMenuDialog::FlowTheme theme) {
-    switch (theme) {
-    case QtHomeMenuDialog::FlowTheme::VeshiruBlue:
-        return QtHomeMenuDialog::tr("Veshiru Blue");
-    case QtHomeMenuDialog::FlowTheme::SwitchDark:
-        return QtHomeMenuDialog::tr("Switch Dark");
-    case QtHomeMenuDialog::FlowTheme::SwitchLight:
-        return QtHomeMenuDialog::tr("Switch Light");
-    }
-    return QtHomeMenuDialog::tr("Veshiru Blue");
-}
-
 QColor CompatColorForProgram(u64 program_id) {
     const auto status = QtCommon::Game::FindSatsumaCompat(program_id);
     if (!status) {
@@ -174,10 +163,13 @@ QPixmap RoundedPixmap(const QPixmap& src, int w, int h, qreal radius, qreal dpr)
 
 } // namespace
 
-QtHomeMenuDialog::QtHomeMenuDialog(Core::System& system_, GameListModel* model_, QWidget* parent)
-    : QDialog(parent), system{system_}, model{model_} {
+QtHomeMenuDialog::QtHomeMenuDialog(Core::System& system_, GameListModel* model_, QWidget* parent,
+                                   Presentation presentation_)
+    : QDialog(parent), system{system_}, model{model_}, presentation{presentation_} {
     setObjectName(QStringLiteral("QtHomeMenuDialog"));
-    setWindowTitle(tr("Veshiru HOME Menu (nx2-flow)"));
+    setWindowTitle(presentation == Presentation::Switch2
+                       ? tr("Veshiru HOME Menu (Switch 2-inspired)")
+                       : tr("Veshiru HOME Menu (nx2-flow)"));
     setWindowFlags(windowFlags() | Qt::WindowMaximizeButtonHint | Qt::WindowMinimizeButtonHint);
     resize(1220, 740);
     setMinimumSize(860, 540);
@@ -192,16 +184,25 @@ QtHomeMenuDialog::QtHomeMenuDialog(Core::System& system_, GameListModel* model_,
     theme = saved_theme <= static_cast<u32>(FlowTheme::SwitchLight)
                 ? static_cast<FlowTheme>(saved_theme)
                 : FlowTheme::VeshiruBlue;
+    if (presentation == Presentation::Switch2) {
+        style = FlowStyle::Home;
+        theme = FlowTheme::SwitchDark;
+    }
 
-    controller_navigation = new ControllerNavigation(system.HIDCore(), this);
-    connect(controller_navigation, &ControllerNavigation::TriggerKeyboardEvent, this,
-            [this](Qt::Key key) {
-                if (!isActiveWindow()) {
-                    return;
-                }
-                QKeyEvent ev(QEvent::KeyPress, key, Qt::NoModifier);
-                keyPressEvent(&ev);
-            });
+    controller_navigation = new ControllerNavigation(system.HIDCore(), this, true);
+    connect(
+        controller_navigation, &ControllerNavigation::TriggerKeyboardEvent, this,
+        [this](Qt::Key key) {
+            if (!isActiveWindow()) {
+                return;
+            }
+            if (presentation == Presentation::Switch2 && key == Qt::Key_T) {
+                key = Qt::Key_X;
+            }
+            QKeyEvent ev(QEvent::KeyPress, key, Qt::NoModifier);
+            keyPressEvent(&ev);
+        },
+        Qt::QueuedConnection);
 
     if (model != nullptr) {
         connect(model, &QAbstractItemModel::dataChanged, this, [this] {
@@ -263,9 +264,10 @@ void QtHomeMenuDialog::RefreshProfileBadge() {
 }
 
 void QtHomeMenuDialog::ReloadEntries() {
+    const QString previous_path = SelectedPath();
     all_entries.clear();
     if (model == nullptr) {
-        RebuildFilteredEntries();
+        RebuildFilteredEntries(previous_path);
         return;
     }
 
@@ -335,15 +337,19 @@ void QtHomeMenuDialog::ReloadEntries() {
         return QString::localeAwareCompare(a.title, b.title) < 0;
     });
 
-    RebuildFilteredEntries();
+    RebuildFilteredEntries(previous_path);
 }
 
-void QtHomeMenuDialog::RebuildFilteredEntries() {
-    const QString prev_path =
-        (selected_idx >= 0 && selected_idx < static_cast<int>(filtered_indices.size()))
-            ? all_entries[filtered_indices[selected_idx]].file_path
-            : QString{};
+QString QtHomeMenuDialog::SelectedPath() const {
+    if (selected_idx < 0 || selected_idx >= static_cast<int>(filtered_indices.size())) {
+        return {};
+    }
+    const int index = filtered_indices[selected_idx];
+    return index >= 0 && index < static_cast<int>(all_entries.size()) ? all_entries[index].file_path
+                                                                      : QString{};
+}
 
+void QtHomeMenuDialog::RebuildFilteredEntries(const QString& previous_path) {
     filtered_indices.clear();
     for (int i = 0; i < static_cast<int>(all_entries.size()); ++i) {
         const auto& e = all_entries[i];
@@ -369,9 +375,9 @@ void QtHomeMenuDialog::RebuildFilteredEntries() {
         filtered_indices.push_back(i);
     }
 
-    if (!prev_path.isEmpty()) {
+    if (!previous_path.isEmpty()) {
         for (int i = 0; i < static_cast<int>(filtered_indices.size()); ++i) {
-            if (all_entries[filtered_indices[i]].file_path == prev_path) {
+            if (all_entries[filtered_indices[i]].file_path == previous_path) {
                 selected_idx = i;
                 ClampSelection();
                 update();
@@ -396,7 +402,29 @@ void QtHomeMenuDialog::ClampSelection() {
 }
 
 void QtHomeMenuDialog::MoveSelection(int delta_x, int delta_y) {
-    if (filtered_indices.empty() || sheet_open) {
+    if (sheet_open) {
+        selected_sheet_action =
+            HomeMenuNavigation::MoveSheetSelection(selected_sheet_action, delta_x + delta_y);
+        update();
+        return;
+    }
+    if (presentation == Presentation::Switch2) {
+        if (delta_y > 0) {
+            selected_dock_action = std::max(selected_dock_action, 0);
+        } else if (delta_y < 0 && !filtered_indices.empty() && selected_dock_action >= 0) {
+            selected_dock_action = -1;
+            update();
+            return;
+        } else if (selected_dock_action >= 0) {
+            selected_dock_action =
+                HomeMenuNavigation::MoveSwitch2DockSelection(selected_dock_action, delta_x);
+        }
+        if (selected_dock_action >= 0) {
+            update();
+            return;
+        }
+    }
+    if (filtered_indices.empty()) {
         return;
     }
     const int count = static_cast<int>(filtered_indices.size());
@@ -448,7 +476,7 @@ void QtHomeMenuDialog::CycleCategory(int delta) {
     }
     category = static_cast<FilterCategory>(next);
     sheet_open = false;
-    RebuildFilteredEntries();
+    RebuildFilteredEntries(SelectedPath());
 }
 
 void QtHomeMenuDialog::CycleUserProfile() {
@@ -474,6 +502,60 @@ void QtHomeMenuDialog::LaunchSelected() {
     const u64 program_id = entry.program_id;
     accept();
     emit LaunchGameRequested(path, program_id);
+}
+
+void QtHomeMenuDialog::ActivateSheetAction(int index) {
+    if (filtered_indices.empty()) {
+        return;
+    }
+    const auto& entry = all_entries[filtered_indices[selected_idx]];
+    switch (index) {
+    case 0:
+        LaunchSelected();
+        break;
+    case 1:
+        ToggleFavoriteSelected();
+        break;
+    case 2:
+        emit OpenFolderRequested(entry.program_id, GameListOpenTarget::SaveData,
+                                 entry.file_path.toStdString());
+        break;
+    case 3:
+        emit OpenFolderRequested(entry.program_id, GameListOpenTarget::ModData,
+                                 entry.file_path.toStdString());
+        break;
+    case 4:
+        emit ConfigureGameRequested(entry.file_path.toStdString());
+        break;
+    default:
+        break;
+    }
+}
+
+void QtHomeMenuDialog::ActivateSwitch2DockAction() {
+    switch (selected_dock_action) {
+    case 0:
+        if (!filtered_indices.empty()) {
+            sheet_open = true;
+            selected_sheet_action = 0;
+            update();
+        }
+        break;
+    case 1:
+        CycleCategory(1);
+        break;
+    case 2:
+        ToggleFavoriteSelected();
+        break;
+    case 3:
+        emit ConfigureEmulatorRequested();
+        break;
+    case 4:
+        reject();
+        break;
+    default:
+        break;
+    }
 }
 
 void QtHomeMenuDialog::ToggleFavoriteSelected() {
@@ -565,6 +647,14 @@ void QtHomeMenuDialog::paintEvent(QPaintEvent*) {
     tile_targets.clear();
     ui_targets.clear();
 
+    if (presentation == Presentation::Switch2) {
+        PaintSwitch2Home(p);
+        if (sheet_anim > 0.01 && !filtered_indices.empty()) {
+            PaintGameSheet(p);
+        }
+        return;
+    }
+
     PaintBackground(p);
     PaintTopBar(p);
     PaintCategoryPills(p);
@@ -596,6 +686,118 @@ void QtHomeMenuDialog::paintEvent(QPaintEvent*) {
     if (sheet_anim > 0.01 && !filtered_indices.empty()) {
         PaintGameSheet(p);
     }
+}
+
+void QtHomeMenuDialog::PaintSwitch2Home(QPainter& p) {
+    p.fillRect(rect(), QColor(25, 25, 25));
+
+    const QRectF profile(45, 34, 48, 48);
+    if (!profile_avatar.isNull()) {
+        const auto avatar = RoundedPixmap(profile_avatar, 48, 48, 24, devicePixelRatioF());
+        p.drawPixmap(profile, avatar, avatar.rect());
+    } else {
+        p.setBrush(QColor(75, 75, 75));
+        p.setPen(Qt::NoPen);
+        p.drawEllipse(profile);
+    }
+    ui_targets.push_back({profile, -1, QStringLiteral("profile")});
+
+    QFont clock = font();
+    clock.setPixelSize(21);
+    clock.setWeight(QFont::DemiBold);
+    p.setFont(clock);
+    p.setPen(QColor(235, 235, 235));
+    p.drawText(QRectF(width() - 180, 35, 135, 35), Qt::AlignRight | Qt::AlignVCenter,
+               QTime::currentTime().toString(QStringLiteral("HH:mm")));
+
+    const int tile_size =
+        std::clamp(static_cast<int>(std::min(width() / 5.1, height() * 0.36)), 120, 300);
+    const double step = tile_size + 14.0;
+    const double row_y = height() * 0.29;
+    const double center_x = width() * 0.5;
+    if (!filtered_indices.empty()) {
+        const auto& current = all_entries[filtered_indices[selected_idx]];
+        QFont title = font();
+        title.setPixelSize(22);
+        title.setWeight(QFont::DemiBold);
+        p.setFont(title);
+        p.setPen(QColor(75, 199, 233));
+        p.drawText(QRectF(50, row_y - 50, width() - 100, 35), Qt::AlignCenter,
+                   p.fontMetrics().elidedText(current.title, Qt::ElideRight, width() - 120));
+        for (int i = 0; i < static_cast<int>(filtered_indices.size()); ++i) {
+            const double x =
+                center_x + (static_cast<double>(i) - scroll_pos) * step - tile_size / 2.0;
+            if (x + tile_size < 0 || x > width()) {
+                continue;
+            }
+            const QRectF tile(x, row_y, tile_size, tile_size);
+            const auto art = GetArtForEntry(all_entries[filtered_indices[i]], tile_size, false);
+            p.drawPixmap(tile, art, art.rect());
+            if (i == selected_idx && selected_dock_action < 0) {
+                QLinearGradient ring(tile.topLeft(), tile.bottomRight());
+                ring.setColorAt(0.0, QColor(131, 207, 255));
+                ring.setColorAt(0.48, QColor(222, 161, 227));
+                ring.setColorAt(1.0, QColor(43, 119, 248));
+                p.setBrush(Qt::NoBrush);
+                p.setPen(QPen(QBrush(ring), 4));
+                p.drawRoundedRect(tile.adjusted(-5, -5, 5, 5), 16, 16);
+            }
+            tile_targets.push_back({tile, i, {}});
+        }
+    } else {
+        QFont empty = font();
+        empty.setPixelSize(20);
+        p.setFont(empty);
+        p.setPen(QColor(185, 185, 185));
+        p.drawText(QRectF(45, row_y, width() - 90, tile_size), Qt::AlignCenter,
+                   tr("No games in this view. Add a game directory or change the filter."));
+    }
+    PaintSwitch2Dock(p);
+}
+
+void QtHomeMenuDialog::PaintSwitch2Dock(QPainter& p) {
+    struct DockItem {
+        QString glyph;
+        QString name;
+        QColor color;
+    };
+    const std::array<DockItem, HomeMenuNavigation::Switch2DockActionCount> items{{
+        {QStringLiteral("≡"), tr("Game options"), QColor(243, 143, 89)},
+        {QStringLiteral("▦"), tr("Change filter"), QColor(93, 195, 127)},
+        {QStringLiteral("★"), tr("Favorite"), QColor(235, 198, 98)},
+        {QStringLiteral("⚙"), tr("Settings"), QColor(186, 190, 198)},
+        {QStringLiteral("⏻"), tr("Exit"), QColor(186, 190, 198)},
+    }};
+    const double diameter = 48.0;
+    const double spacing = 28.0;
+    const double dock_w = items.size() * diameter + (items.size() - 1) * spacing + 42.0;
+    const QRectF dock((width() - dock_w) / 2, height() * 0.72, dock_w, 76);
+    p.setPen(Qt::NoPen);
+    p.setBrush(QColor(44, 44, 44));
+    p.drawRoundedRect(dock, 38, 38);
+    QFont glyph_font = font();
+    glyph_font.setPixelSize(27);
+    p.setFont(glyph_font);
+    for (int i = 0; i < static_cast<int>(items.size()); ++i) {
+        const QRectF button(dock.left() + 21 + i * (diameter + spacing), dock.top() + 14, diameter,
+                            diameter);
+        if (selected_dock_action == i) {
+            p.setBrush(QColor(64, 64, 64));
+            p.setPen(QPen(QColor(95, 200, 235), 2));
+            p.drawEllipse(button);
+        }
+        p.setPen(items[i].color);
+        p.drawText(button, Qt::AlignCenter, items[i].glyph);
+        ui_targets.push_back({button, i, QStringLiteral("switch2_dock")});
+    }
+    QFont footer = font();
+    footer.setPixelSize(14);
+    p.setFont(footer);
+    p.setPen(QColor(225, 225, 225));
+    const QString hint = selected_dock_action >= 0 ? items[selected_dock_action].name
+                                                   : tr("+ Options     A Select     B Back");
+    p.drawText(QRectF(35, height() - 45, width() - 70, 25), Qt::AlignRight | Qt::AlignVCenter,
+               hint);
 }
 
 void QtHomeMenuDialog::PaintBackground(QPainter& p) {
@@ -1066,9 +1268,8 @@ void QtHomeMenuDialog::PaintBottomDock(QPainter& p) {
     p.setFont(hf);
     p.setPen(tok.text_secondary);
     p.drawText(QRectF(36, height() - 32, width() - 72, 26), Qt::AlignVCenter | Qt::AlignRight,
-               tr("A / Enter: Start    X: Game Options    Y: Switch Style (%1)    T: Theme (%2)    "
-                  "F: Favorite    B / Esc: Exit")
-                   .arg(StyleLabel(style), ThemeLabel(theme)));
+               tr("A / Enter: Start    B / Esc: Back    X: Options    Y: Style    L / R: Filter    "
+                  "+ / T: Theme    − / F: Favorite"));
 }
 
 void QtHomeMenuDialog::PaintGameSheet(QPainter& p) {
@@ -1137,7 +1338,7 @@ void QtHomeMenuDialog::PaintGameSheet(QPainter& p) {
         QString action;
         bool primary = false;
     };
-    const std::array<SheetBtn, 5> actions{{
+    const std::array<SheetBtn, HomeMenuNavigation::SheetActionCount> actions{{
         {tr("Start Game"), QStringLiteral("sheet_launch"), true},
         {entry.is_favorite ? tr("Unfavorite") : tr("Favorite"), QStringLiteral("sheet_favorite"),
          false},
@@ -1148,13 +1349,15 @@ void QtHomeMenuDialog::PaintGameSheet(QPainter& p) {
     double bx = card.left() + 26;
     const double by = card.bottom() - 64;
     const double bw = (sheet_w - 52 - 4 * 10) / 5.0;
+    int action_index = 0;
     for (const auto& a : actions) {
         const QRectF br(bx, by, bw, 38);
+        const bool selected = action_index++ == selected_sheet_action;
         const bool hov = hovered_action == a.action;
-        p.setPen(QPen(a.primary ? tok.accent_secondary : (hov ? tok.accent : tok.border),
-                      a.primary || hov ? 1.8 : 1.0));
-        p.setBrush(a.primary ? QColor(tok.accent.red(), tok.accent.green(), tok.accent.blue(), 64)
-                             : (hov ? tok.surface_alt : tok.bg_top));
+        p.setPen(QPen(selected ? tok.accent_secondary : (hov ? tok.accent : tok.border),
+                      selected ? 2.4 : (a.primary || hov ? 1.8 : 1.0)));
+        p.setBrush(selected ? QColor(tok.accent.red(), tok.accent.green(), tok.accent.blue(), 64)
+                            : (hov ? tok.surface_alt : tok.bg_top));
         p.drawRoundedRect(br, 10, 10);
         p.setPen(tok.text_primary);
         p.drawText(br, Qt::AlignCenter, a.label);
@@ -1194,6 +1397,10 @@ void QtHomeMenuDialog::keyPressEvent(QKeyEvent* event) {
     case Qt::Key_Backspace:
         if (sheet_open) {
             sheet_open = false;
+            update();
+        } else if (presentation == Presentation::Switch2 && selected_dock_action >= 0 &&
+                   !filtered_indices.empty()) {
+            selected_dock_action = -1;
             update();
         } else {
             reject();
@@ -1235,22 +1442,33 @@ void QtHomeMenuDialog::keyPressEvent(QKeyEvent* event) {
     case Qt::Key_Return:
     case Qt::Key_Enter:
     case Qt::Key_Space:
-        LaunchSelected();
+        if (sheet_open) {
+            ActivateSheetAction(selected_sheet_action);
+        } else if (presentation == Presentation::Switch2 && selected_dock_action >= 0) {
+            ActivateSwitch2DockAction();
+        } else {
+            LaunchSelected();
+        }
         return;
     case Qt::Key_X:
     case Qt::Key_I:
     case Qt::Key_Menu:
         if (!filtered_indices.empty()) {
             sheet_open = !sheet_open;
+            selected_sheet_action = 0;
             update();
         }
         return;
     case Qt::Key_Y:
     case Qt::Key_Tab:
-        CycleStyle();
+        if (presentation == Presentation::Nx2Flow) {
+            CycleStyle();
+        }
         return;
     case Qt::Key_T:
-        CycleTheme();
+        if (presentation == Presentation::Nx2Flow) {
+            CycleTheme();
+        }
         return;
     case Qt::Key_F:
         ToggleFavoriteSelected();
@@ -1277,6 +1495,16 @@ void QtHomeMenuDialog::mousePressEvent(QMouseEvent* event) {
             continue;
         }
         const QString& act = it->action;
+        if (sheet_open && !act.startsWith(QStringLiteral("sheet_"))) {
+            continue;
+        }
+        if (act == QStringLiteral("switch2_dock") && it->index >= 0 &&
+            it->index < HomeMenuNavigation::Switch2DockActionCount) {
+            selected_dock_action = it->index;
+            ActivateSwitch2DockAction();
+            update();
+            return;
+        }
         if (act == QStringLiteral("profile")) {
             CycleUserProfile();
             return;
@@ -1289,13 +1517,19 @@ void QtHomeMenuDialog::mousePressEvent(QMouseEvent* event) {
             CycleTheme();
             return;
         }
-        if (act == QStringLiteral("start") || act == QStringLiteral("sheet_launch")) {
+        if (act == QStringLiteral("start")) {
             LaunchSelected();
+            return;
+        }
+        if (act == QStringLiteral("sheet_launch")) {
+            selected_sheet_action = 0;
+            ActivateSheetAction(selected_sheet_action);
             return;
         }
         if (act == QStringLiteral("sheet")) {
             if (!filtered_indices.empty()) {
                 sheet_open = !sheet_open;
+                selected_sheet_action = 0;
                 update();
             }
             return;
@@ -1305,25 +1539,14 @@ void QtHomeMenuDialog::mousePressEvent(QMouseEvent* event) {
             update();
             return;
         }
-        if (act == QStringLiteral("sheet_favorite")) {
-            ToggleFavoriteSelected();
-            return;
-        }
-        if (act == QStringLiteral("sheet_saves") && !filtered_indices.empty()) {
-            const auto& e = all_entries[filtered_indices[selected_idx]];
-            emit OpenFolderRequested(e.program_id, GameListOpenTarget::SaveData,
-                                     e.file_path.toStdString());
-            return;
-        }
-        if (act == QStringLiteral("sheet_mods") && !filtered_indices.empty()) {
-            const auto& e = all_entries[filtered_indices[selected_idx]];
-            emit OpenFolderRequested(e.program_id, GameListOpenTarget::ModData,
-                                     e.file_path.toStdString());
-            return;
-        }
-        if (act == QStringLiteral("sheet_props") && !filtered_indices.empty()) {
-            const auto& e = all_entries[filtered_indices[selected_idx]];
-            emit ConfigureGameRequested(e.file_path.toStdString());
+        if (act == QStringLiteral("sheet_favorite") || act == QStringLiteral("sheet_saves") ||
+            act == QStringLiteral("sheet_mods") || act == QStringLiteral("sheet_props")) {
+            selected_sheet_action = act == QStringLiteral("sheet_favorite") ? 1
+                                    : act == QStringLiteral("sheet_saves")  ? 2
+                                    : act == QStringLiteral("sheet_mods")   ? 3
+                                                                            : 4;
+            ActivateSheetAction(selected_sheet_action);
+            update();
             return;
         }
         if (act == QStringLiteral("settings")) {
@@ -1337,7 +1560,7 @@ void QtHomeMenuDialog::mousePressEvent(QMouseEvent* event) {
         if (act.startsWith(QStringLiteral("cat_")) && it->index >= 0 && it->index < 4) {
             category = static_cast<FilterCategory>(it->index);
             sheet_open = false;
-            RebuildFilteredEntries();
+            RebuildFilteredEntries(SelectedPath());
             return;
         }
     }
@@ -1350,10 +1573,12 @@ void QtHomeMenuDialog::mousePressEvent(QMouseEvent* event) {
 
     for (auto it = tile_targets.rbegin(); it != tile_targets.rend(); ++it) {
         if (it->rect.contains(pos)) {
+            selected_dock_action = -1;
             if (event->button() == Qt::RightButton) {
                 selected_idx = it->index;
                 ClampSelection();
                 sheet_open = true;
+                selected_sheet_action = 0;
                 update();
                 return;
             }
