@@ -41,7 +41,6 @@ QProgressBar {
 QProgressBar::chunk {
   background-color: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #4FA8FF, stop:1 #5FE1FA);
   border-radius: 4px;
-  width: 1px;
 })";
 
 constexpr char SKIP_BUTTON_STYLE[] = R"(
@@ -137,6 +136,12 @@ LoadingScreen::LoadingScreen(QWidget* parent)
 LoadingScreen::~LoadingScreen() = default;
 
 void LoadingScreen::Prepare(Loader::AppLoader& loader) {
+    fadeout_animation->stop();
+    opacity_effect->setOpacity(1);
+    Clear();
+    previous_stage = VideoCore::LoadCallbackStage::Complete;
+    previous_total = 0;
+    previous_time = std::chrono::steady_clock::now();
     std::vector<u8> buffer;
     if (loader.ReadBanner(buffer) == Loader::ResultStatus::Success) {
 #ifdef VESHIRU_QT_MOVIE_MISSING
@@ -188,14 +193,12 @@ void LoadingScreen::OnLoadProgress(VideoCore::LoadCallbackStage stage, std::size
         slow_shader_compile_start = false;
     }
     // update the max of the progress bar if the number of shaders change
-    if (total != previous_total) {
-        ui->progress_bar->setMaximum(static_cast<int>(total));
-        previous_total = total;
-    }
-    // Reset the progress bar ranges if compilation is done
     if (stage == VideoCore::LoadCallbackStage::Complete) {
         ui->progress_bar->setRange(0, 0);
+    } else if (total != previous_total || ui->progress_bar->maximum() != static_cast<int>(total)) {
+        ui->progress_bar->setRange(0, static_cast<int>(total));
     }
+    previous_total = total;
 
     QString estimate;
     // If there's a drastic slowdown in the rate, then display an estimate
@@ -240,6 +243,8 @@ void LoadingScreen::paintEvent(QPaintEvent* event) {
 }
 
 void LoadingScreen::Clear() {
+    ui->banner->clear();
+    ui->logo->clear();
 #ifndef VESHIRU_QT_MOVIE_MISSING
     animation.reset();
     backing_buf.reset();

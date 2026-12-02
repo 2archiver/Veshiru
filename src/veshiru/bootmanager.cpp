@@ -449,18 +449,13 @@ void GRenderWindow::SetMouseModeCaptured(bool capture) {
 
 void GRenderWindow::ToggleMouseModeCapture() {
     if (!Settings::values.joycon2_mouse_enabled.GetValue()) {
+        SetMouseModeCaptured(false);
         return;
     }
     SetMouseModeCaptured(!mouse_mode_captured);
 }
 
 void GRenderWindow::keyPressEvent(QKeyEvent* event) {
-    if (Settings::values.joycon2_mouse_enabled.GetValue() && event->key() == Qt::Key_F9 &&
-        event->modifiers().testFlag(Qt::ControlModifier)) {
-        ToggleMouseModeCapture();
-        event->accept();
-        return;
-    }
     /**
      * This feature can be enhanced with the following functions, but they do not provide
      * cross-platform behavior.
@@ -522,7 +517,7 @@ void GRenderWindow::mousePressEvent(QMouseEvent* event) {
     if (event->source() == Qt::MouseEventSynthesizedBySystem) {
         return;
     }
-    // A click takes the mouse for mouse mode; Ctrl+F9 gives it back.
+    // A click takes the mouse for mouse mode; the capture hotkey gives it back.
     if (Settings::values.joycon2_mouse_enabled.GetValue() && !mouse_mode_captured) {
         SetMouseModeCaptured(true);
     }
@@ -855,6 +850,7 @@ bool GRenderWindow::InitRenderTarget() {
 }
 
 void GRenderWindow::ReleaseRenderTarget() {
+    SetMouseModeCaptured(false);
     if (child_widget) {
         layout()->removeWidget(child_widget);
         child_widget->deleteLater();

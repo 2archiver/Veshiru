@@ -38,7 +38,7 @@ void ForEachRecommendedSetting(Values& settings, Func&& func) {
     entry(settings.use_vulkan_driver_pipeline_cache, true);
     entry(settings.native_async_draws, NativeAsyncDraws::Bounded);
     entry(settings.native_pipeline_wait_ms, 8);
-    entry(settings.precache_shaders, PrecacheShaders::Ask);
+    entry(settings.precache_shaders, PrecacheShaders::Off);
     // 3.1: Emulated GPU (SPLIT=2) keeps 4 GB cards within local VRAM and cuts host submit cost.
     entry(settings.graphics_path, GraphicsPath::Emulated);
     entry(settings.nvn_pipeline_library, true);

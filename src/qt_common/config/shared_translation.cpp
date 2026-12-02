@@ -181,10 +181,10 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
               "Switch 2 HDR calibration's starting value.\n"
               "Also the HDR10 metadata peak, and what an HDR image rolls off to on an SDR "
               "screen."));
-    INSERT(Settings, renderer_backend, tr("API:"),
-           tr("Changes the output graphics API.\nVulkan is recommended."));
-    INSERT(Settings, vulkan_device, tr("Device:"),
-           tr("This setting selects the GPU to use (Vulkan only)."));
+    INSERT(Settings, renderer_backend, tr("Graphics API:"),
+           tr("Choose how Veshiru sends graphics to your computer. Vulkan is recommended."));
+    INSERT(Settings, vulkan_device, tr("Graphics card:"),
+           tr("Choose which graphics card Veshiru uses with Vulkan."));
     INSERT(Settings, graphics_path, tr("Graphics path:"),
            tr("Selects how Switch 2 games' graphics run.\n"
               "Emulated GPU (the default) emulates the console's GPU instruction by instruction.\n"
@@ -309,9 +309,9 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
            tr("Stretches the renderer to fit the specified aspect ratio.\nMost games only support "
               "16:9, so modifications are required to get other ratios.\nAlso controls the "
               "aspect ratio of captured screenshots."));
-    INSERT(Settings, use_disk_shader_cache, tr("Use persistent pipeline cache"),
-           tr("Allows saving shaders to storage for faster loading on following game "
-              "boots.\nDisabling it is only intended for debugging."));
+    INSERT(Settings, use_disk_shader_cache, tr("Save shaders for future launches"),
+           tr("Saves compiled shader data so it can be reused later. Leave this on unless "
+              "you are troubleshooting a shader cache problem."));
     INSERT(
         Settings, use_asynchronous_gpu_emulation, tr("Use asynchronous GPU emulation"),
         tr("Uses an extra CPU thread for rendering.\nThis option should always remain enabled."));
@@ -349,7 +349,7 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
               "an eighth of the driver budget, at most 1024 MiB. Lower values leave more room for "
               "textures on 4-8 GiB GPUs, though other programs and the driver may then need to "
               "page memory."));
-    INSERT(Settings, texture_cache_memory_limit, tr("Texture Cache Memory Limit:"),
+    INSERT(Settings, texture_cache_memory_limit, tr("Texture memory limit (VRAM):"),
            tr("The most video memory the texture cache fills before it starts removing textures "
               "that were not used recently.\nAuto uses three quarters of the GPU's memory. A "
               "lower limit leaves room for other programs but removed textures have to be "
@@ -410,7 +410,7 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
     INSERT(Settings, max_anisotropy, tr("Anisotropic Filtering:"),
            tr("Controls the quality of texture rendering at oblique angles.\nSafe to set at 16x on "
               "most GPUs."));
-    INSERT(Settings, gpu_accuracy, tr("GPU Mode:"),
+    INSERT(Settings, gpu_accuracy, tr("Graphics accuracy:"),
            tr("Controls the GPU emulation mode.\nMost games render fine with Fast, but Accurate is still "
               "required for some.\nParticles tend to only render correctly with Accurate mode."));
     INSERT(Settings, dma_accuracy, tr("DMA Accuracy:"),
@@ -460,14 +460,15 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
               "the first time the game uses them: the compute shaders found in the game files. "
               "The first launch reads the game files and takes a few minutes; later launches "
               "only build what is new, until the GPU driver changes. The loading screen has a "
-              "Skip button.\nAsk asks at launch while the game has never been precached."));
+              "Skip button.\nLegacy Ask configurations behave as Off; select Always to "
+              "enable automatic precaching."));
     INSERT(Settings, build_all_cached_shaders, tr("Build all cached shaders before game start"),
            tr("Builds every shader saved by earlier play sessions on the loading screen and keeps "
               "them built, so places you visited long ago don't stutter. Without it, only the "
               "shaders of recent sessions are built there and the rest in the background or when "
               "the game first needs them.\nLoading takes longer and uses more memory, about 0.3 "
               "MB per shader, up to a quarter of the RAM. Takes effect when a game starts."));
-    INSERT(Settings, native_async_draws, tr("Switch 2 draws with unbuilt pipelines:"),
+    INSERT(Settings, native_async_draws, tr("While Switch 2 shaders compile:"),
            tr("Only applies when asynchronous shader building is on. Decides what a Switch 2 draw "
               "does when its graphics pipeline is still building.\n"
               "Wait stalls the GPU until the pipeline is ready (no missing effects, but long "
@@ -926,14 +927,14 @@ std::unique_ptr<ComboboxTranslationMap> ComboboxEnumeration(QObject* parent) {
     translations->insert({Settings::EnumMetadata<Settings::PrecacheShaders>::Index(),
                           {
                               PAIR(PrecacheShaders, Off, tr("Off")),
-                              PAIR(PrecacheShaders, Ask, tr("Ask")),
+                              PAIR(PrecacheShaders, Ask, tr("Off (legacy Ask)")),
                               PAIR(PrecacheShaders, Always, tr("Always")),
                           }});
     translations->insert({Settings::EnumMetadata<Settings::NativeAsyncDraws>::Index(),
                           {
-                              PAIR(NativeAsyncDraws, Wait, tr("Wait")),
-                              PAIR(NativeAsyncDraws, Bounded, tr("Bounded wait")),
-                              PAIR(NativeAsyncDraws, Skip, tr("Skip")),
+                              PAIR(NativeAsyncDraws, Wait, tr("Wait (more accurate)")),
+                              PAIR(NativeAsyncDraws, Bounded, tr("Wait briefly (balanced)")),
+                              PAIR(NativeAsyncDraws, Skip, tr("Skip (may miss effects)")),
                           }});
     translations->insert({Settings::EnumMetadata<Settings::CpuClock>::Index(),
                           {

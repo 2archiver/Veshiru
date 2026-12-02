@@ -112,7 +112,7 @@ void CheckFreshProfile() {
     CHECK(values.mkw_dynamic_fps.GetValue());
     CHECK(values.nvn_pipeline_library.GetValue());
     CHECK(values.build_all_cached_shaders.GetValue());
-    CHECK(values.precache_shaders.GetValue() == Settings::PrecacheShaders::Ask);
+    CHECK(values.precache_shaders.GetValue() == Settings::PrecacheShaders::Off);
     CHECK(values.texture_cache_memory_limit.GetValue() == 0);
 #if defined(_WIN32) || defined(__linux__)
     CHECK(values.pin_gpu_threads.GetValue());

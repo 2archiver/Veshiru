@@ -74,9 +74,9 @@ void ConfigureApplets::Setup(const ConfigurationShared::Builder& builder) {
     }
 
     auto* const home_hint = new QLabel(
-        tr("Tip: Setting HOME Menu to Custom frontend lets you launch Veshiru's built-in "
-           "nx2-flow Switch 1-style HOME Menu from Tools > Launch Applet (works without "
-           "firmware)."),
+        tr("Tip: Open the built-in nx2-flow HOME Menu from Tools > Launch Applet > "
+           "Home Menu (nx2-flow), without firmware. Set HOME Menu to Custom frontend to "
+           "make it the configured HOME Menu."),
         this);
     home_hint->setWordWrap(true);
     home_hint->setObjectName(QStringLiteral("AppletsHint"));

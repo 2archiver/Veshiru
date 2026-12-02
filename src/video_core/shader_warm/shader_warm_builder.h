@@ -91,6 +91,12 @@ void DropStaleWarmMarker(const std::filesystem::path& warm_file,
 /// at boot.
 bool WarmPending(u64 title_id);
 
+/// Only an explicit Always setting prepares a precache without prompting. Legacy Ask behaves as
+/// Off, so existing configurations do not unexpectedly begin a long build.
+[[nodiscard]] constexpr bool AutomaticallyPrepareBeforeStart(Settings::PrecacheShaders mode) {
+    return mode == Settings::PrecacheShaders::Always;
+}
+
 /// Whether this boot precaches before the game starts: Always, or Ask when the frontend asked and
 /// the user agreed (`asked`). Off never does.
 [[nodiscard]] constexpr bool PrecacheBeforeStart(Settings::PrecacheShaders mode, bool asked) {

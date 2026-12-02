@@ -1444,16 +1444,33 @@ bool ManualContentProvider::AddEntriesFromContainer(VirtualFile file, bool only_
         });
 }
 
+void ManualContentProvider::SetHomeMenuIcon(u64 title_id, std::vector<u8> icon) {
+    if (title_id != 0 && !icon.empty()) {
+        home_menu_icons.insert_or_assign(title_id, std::move(icon));
+    }
+}
+
+const std::vector<u8>* ManualContentProvider::GetHomeMenuIcon(u64 title_id) const {
+    const auto it = home_menu_icons.find(title_id);
+    return it == home_menu_icons.end() ? nullptr : &it->second;
+}
+
+void ManualContentProvider::ClearHomeMenuIcons() {
+    home_menu_icons.clear();
+}
+
 void ManualContentProvider::ClearAllEntries() {
     entries.clear();
     multi_version_entries.clear();
     app_info.clear();
+    ClearHomeMenuIcons();
 }
 
 void ManualContentProvider::SwapEntries(ManualContentProvider& other) {
     std::swap(entries, other.entries);
     std::swap(multi_version_entries, other.multi_version_entries);
     std::swap(app_info, other.app_info);
+    std::swap(home_menu_icons, other.home_menu_icons);
 }
 
 void ManualContentProvider::Refresh() {}

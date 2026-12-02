@@ -54,6 +54,12 @@ TEST_CASE("ShaderPrecache: the setting decides whether the boot precaches", "[vi
     STATIC_REQUIRE(ShaderWarm::PrecacheBeforeStart(PrecacheShaders::Always, true));
 }
 
+TEST_CASE("ShaderPrecache: legacy Ask never starts a launch-time build", "[video_core]") {
+    STATIC_REQUIRE_FALSE(ShaderWarm::AutomaticallyPrepareBeforeStart(PrecacheShaders::Off));
+    STATIC_REQUIRE_FALSE(ShaderWarm::AutomaticallyPrepareBeforeStart(PrecacheShaders::Ask));
+    STATIC_REQUIRE(ShaderWarm::AutomaticallyPrepareBeforeStart(PrecacheShaders::Always));
+}
+
 TEST_CASE("ShaderPrecache: launch requests are taken once", "[video_core]") {
     ShaderWarm::RequestWarmBeforeStart(true);
     REQUIRE(ShaderWarm::TakeWarmBeforeStart());

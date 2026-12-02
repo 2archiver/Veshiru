@@ -145,6 +145,28 @@ TEST_CASE("HOME Menu icon sanitizer converts PNG and empty icons to baseline JPE
     CHECK(HasBaselineSof0Dimensions(grid, FileSys::HomeMenuGridIconDimension));
 }
 
+TEST_CASE("HOME Menu artwork snapshots are replaced and cleared with the provider", "[home-menu]") {
+    constexpr u64 TitleId = 0x0400486024DEC000ULL;
+    FileSys::ManualContentProvider provider;
+    CHECK(provider.GetHomeMenuIcon(TitleId) == nullptr);
+    const auto first = FileSys::BuildHomeMenuIconJpeg(TitleId, MakeSolidPng(64, 64, 10, 20, 30));
+    provider.SetHomeMenuIcon(TitleId, first);
+    REQUIRE(provider.GetHomeMenuIcon(TitleId) != nullptr);
+    CHECK(*provider.GetHomeMenuIcon(TitleId) == first);
+    const auto replacement =
+        FileSys::BuildHomeMenuIconJpeg(TitleId, MakeSolidPng(64, 64, 30, 20, 10));
+    provider.SetHomeMenuIcon(TitleId, replacement);
+    CHECK(*provider.GetHomeMenuIcon(TitleId) == replacement);
+
+    FileSys::ManualContentProvider other;
+    other.SwapEntries(provider);
+    CHECK(provider.GetHomeMenuIcon(TitleId) == nullptr);
+    REQUIRE(other.GetHomeMenuIcon(TitleId) != nullptr);
+    CHECK(*other.GetHomeMenuIcon(TitleId) == replacement);
+    other.ClearAllEntries();
+    CHECK(other.GetHomeMenuIcon(TitleId) == nullptr);
+}
+
 TEST_CASE("NUP Switch 1 and Switch 2 packages register playable HOME Menu entries", "[home-menu]") {
     constexpr u64 Sw1TitleId = 0x01007EF00011E000ULL;
     constexpr u64 Sw2TitleId = 0x0400486024DEC000ULL;

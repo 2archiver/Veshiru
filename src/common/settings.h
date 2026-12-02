@@ -795,8 +795,7 @@ struct Values {
 
     // Precache shaders before the game starts: the compute programs in the game files are built on
     // the loading screen, so the driver's cache holds them before the game first uses them.
-    // Ask: the desktop app asks at launch while the game has no finished precache; where nothing
-    // asks, as Off.
+    // The legacy Ask value is treated as Off by the desktop frontend.
     SwitchableSetting<PrecacheShaders> precache_shaders{linkage,
                                                         PrecacheShaders::Off,
                                                         "precache_shaders",

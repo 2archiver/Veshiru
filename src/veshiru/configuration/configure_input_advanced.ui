@@ -2663,7 +2663,7 @@
                <item row="0" column="0" colspan="2">
                 <widget class="QCheckBox" name="joycon2_mouse_enabled">
                  <property name="toolTip">
-                  <string>Makes the host mouse act as a Joy-Con 2 mouse. Click in the render window to capture it; Ctrl+F9 gives it back.</string>
+                  <string>Makes the host mouse act as a Joy-Con 2 mouse. Click in the render window to capture it; Ctrl+Shift+F9 gives it back (configurable in Hotkeys).</string>
                  </property>
                  <property name="text">
                   <string>Enable Joy-Con 2 mouse mode</string>
