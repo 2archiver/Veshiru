@@ -280,7 +280,7 @@ void Config::SetUpIni() {
         seed(Settings::values.vsync_mode, ToString(u32(Settings::VSyncMode::Mailbox)));
         seed(Settings::values.nvn_pipeline_library, ToString(true));
         seed(Settings::values.build_all_cached_shaders, ToString(true));
-        seed(Settings::values.precache_shaders, ToString(u32(Settings::PrecacheShaders::Ask)));
+        seed(Settings::values.precache_shaders, ToString(u32(Settings::PrecacheShaders::Off)));
         // Lichii/Smiley proven frame-pacing and pipeline defaults for a 4 GB NVIDIA card.
         seed(Settings::values.dma_accuracy, ToString(u32(Settings::DmaAccuracy::Default)));
         seed(Settings::values.gpu_fence_behavior, ToString(u32(Settings::GpuFenceBehavior::Default)));

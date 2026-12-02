@@ -128,7 +128,7 @@ border-radius: 15px;
            <string notr="true"/>
           </property>
           <property name="styleSheet">
-           <string notr="true">background-color: black; color: white;
+           <string notr="true">background-color: transparent; color: #EDF6FF;
 font: 75 15pt &quot;Arial&quot;;</string>
           </property>
           <property name="text">
@@ -141,7 +141,7 @@ font: 75 15pt &quot;Arial&quot;;</string>
       <item alignment="Qt::AlignRight|Qt::AlignBottom">
        <widget class="QLabel" name="banner">
         <property name="styleSheet">
-         <string notr="true">background-color: black;</string>
+         <string notr="true">background-color: transparent;</string>
         </property>
         <property name="text">
          <string/>

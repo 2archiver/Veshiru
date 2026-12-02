@@ -68,6 +68,8 @@
 #include "applets/qt_profile_select.h"
 #include "applets/qt_software_keyboard.h"
 #include "applets/qt_web_browser.h"
+#include "core/file_sys/decrypted_nca.h"
+#include "qt_common/game_list/game_list_p.h"
 #include "qt_common/game_list/parse_cache.h"
 
 #include "configuration/configure_dialog.h"
@@ -136,6 +138,41 @@
 #include "qt_common/util/path.h"
 
 #include "qt_common/render/emu_thread.h"
+
+// Snapshot the game-list artwork before the firmware applet starts. The game files stay unchanged.
+static void CopyGameListArtworkToHomeMenu(const GameListModel* model) {
+    if (!QtCommon::provider) {
+        return;
+    }
+    QtCommon::provider->ClearHomeMenuIcons();
+    if (!model) {
+        return;
+    }
+    const auto collect = [&](auto&& self, const QStandardItem* parent) -> void {
+        for (int row = 0; parent && row < parent->rowCount(); ++row) {
+            const auto* item = parent->child(row, GameListModel::COLUMN_NAME);
+            if (!item) {
+                continue;
+            }
+            if (item->data(GameListItem::TypeRole).value<GameListItemType>() ==
+                GameListItemType::Game) {
+                const u64 id = item->data(GameListItemPath::ProgramIdRole).toULongLong();
+                const auto bytes = item->data(GameListItemPath::IconDataRole).toByteArray();
+                if (id != 0 && !bytes.isEmpty() && bytes.size() <= 8 * 1024 * 1024 &&
+                    item->data(GameListItemPath::HasIconRole).toBool() &&
+                    !QtCommon::provider->GetHomeMenuIcon(id)) {
+                    const auto* data = reinterpret_cast<const u8*>(bytes.constData());
+                    auto icon = FileSys::BuildHomeMenuIconJpeg(
+                        id, std::span<const u8>{data, static_cast<std::size_t>(bytes.size())});
+                    QtCommon::provider->SetHomeMenuIcon(id, std::move(icon));
+                }
+            } else {
+                self(self, item);
+            }
+        }
+    };
+    collect(collect, model->invisibleRootItem());
+}
 
 // These are wrappers to avoid the calls to CreateDirectory and CreateFile because of the Windows
 // defines.
@@ -1531,6 +1568,11 @@ void MainWindow::InitializeHotkeys() {
             QtCommon::system->GetRenderdocAPI().ToggleCapture();
         }
     });
+    connect_shortcut(QStringLiteral("Toggle Joy-Con 2 Mouse Capture"), [this] {
+        if (emulation_running && render_window->isActiveWindow()) {
+            render_window->ToggleMouseModeCapture();
+        }
+    });
     connect_shortcut(QStringLiteral("Toggle Mouse Panning"), [&] {
         Settings::values.mouse_panning = !Settings::values.mouse_panning;
         if (Settings::values.mouse_panning) {
@@ -1797,6 +1839,7 @@ void MainWindow::ConnectMenuEvents() {
         LaunchFirmwareApplet(u64(Service::AM::AppletProgramId::Controller), std::nullopt);
     });
     connect_menu(ui->action_Launch_QLaunch, &MainWindow::LaunchHomeMenu);
+    connect_menu(ui->action_Launch_Nx2Flow, &MainWindow::LaunchNx2FlowHomeMenu);
     // Tools (cabinet)
     connect_menu(ui->action_Launch_Cabinet_Nickname_Owner, [this] {
         LaunchFirmwareApplet(u64(Service::AM::AppletProgramId::Cabinet),
@@ -1945,7 +1988,9 @@ void MainWindow::UpdateMenuState() {
     ui->action_Launch_QLaunch->setEnabled(!emulation_running &&
                                           (is_firmware_available || custom_home_menu));
     ui->action_Launch_QLaunch->setText(custom_home_menu ? tr("&Home Menu (nx2-flow)")
-                                                        : tr("&Home Menu"));
+                                                        : tr("&Home Menu (firmware)"));
+    ui->action_Launch_Nx2Flow->setEnabled(!emulation_running);
+    ui->action_Launch_Nx2Flow->setVisible(!custom_home_menu);
 
     ui->action_Capture_Screenshot->setEnabled(emulation_running && !is_paused);
 
@@ -5021,17 +5066,14 @@ void MainWindow::OnGameListPrepareShaderWarm(u64 program_id, const std::string& 
     shader_warm_dialog->Start();
 }
 
-/// With precache_shaders on: a title precached before is precached again only when the driver or
-/// its precache file changed (the renderer checks). For one never precached, Ask asks whether to
-/// precache before the game starts. A title whose precache file is missing or stale (another cache
-/// version, an older builder) gets one built from its game files first. A stopped or failed build
-/// starts the game with the file it had, or without precaching when there is none.
+/// Explicitly enabled precaching builds a missing or stale file before launch.
+/// The legacy Ask setting now starts without precaching rather than prompting.
 void MainWindow::PrepareShaderPrecache(u64 title_id, const std::filesystem::path& game_path) {
     namespace ShaderWarm = VideoCommon::ShaderWarm;
     ShaderWarm::RequestWarmBeforeStart(false);
     const auto mode = Settings::values.precache_shaders.GetValue();
     // The precache runs where the disk shader cache loads.
-    if (title_id == 0 || mode == Settings::PrecacheShaders::Off ||
+    if (title_id == 0 || !ShaderWarm::AutomaticallyPrepareBeforeStart(mode) ||
         !Settings::values.use_disk_shader_cache.GetValue()) {
         return;
     }
@@ -5042,26 +5084,6 @@ void MainWindow::PrepareShaderPrecache(u64 title_id, const std::filesystem::path
         // Precached before: the renderer runs it again only when the driver or the file changed.
         ShaderWarm::RequestWarmBeforeStart(true);
         return;
-    }
-    if (pending && mode == Settings::PrecacheShaders::Ask) {
-        QMessageBox box(QMessageBox::Question, tr("Precache Shaders"),
-                        tr("The shaders of this game are not precached yet. Precache them now?\n\n"
-                           "The game starts when they are done. The first time, the game files "
-                           "are read and their compute shaders are built on every CPU thread, "
-                           "which takes a few minutes. Later launches only build what is new, "
-                           "until the GPU driver changes. The loading screen has a Skip "
-                           "button.\n\n"
-                           "You can change this in Configure, Graphics, Advanced."),
-                        QMessageBox::NoButton, this);
-        QPushButton* const precache = box.addButton(tr("Precache now"), QMessageBox::AcceptRole);
-        box.addButton(tr("Start without"), QMessageBox::RejectRole);
-        box.setDefaultButton(precache);
-        box.exec();
-        const bool now = box.clickedButton() == precache;
-        LOG_INFO(Frontend, "Shader precache before the game starts: {}", now ? "yes" : "no");
-        if (!now) {
-            return;
-        }
     }
     std::error_code ec;
     if (stale) {
@@ -5305,6 +5327,10 @@ void MainWindow::LaunchHomeMenu() {
         LaunchFirmwareApplet(u64(Service::AM::AppletProgramId::QLaunch), std::nullopt);
         return;
     }
+    LaunchNx2FlowHomeMenu();
+}
+
+void MainWindow::LaunchNx2FlowHomeMenu() {
     if (emulation_running) {
         return;
     }
@@ -5426,7 +5452,10 @@ void MainWindow::LaunchFirmwareApplet(u64 raw_program_id,
             if (applet_id == Service::AM::AppletId::QLaunch ||
                 applet_id == Service::AM::AppletId::Settings ||
                 applet_id == Service::AM::AppletId::MyPage) {
+                // Stop the scan before snapshotting: its final provider swap would erase the art.
+                game_list->SetScanEnabled(false);
                 QtCommon::Content::PopulateProviderForHomeMenu();
+                CopyGameListArtworkToHomeMenu(static_cast<GameListModel*>(game_list->GetModel()));
             }
             QtCommon::system->GetFrontendAppletHolder().SetCurrentAppletId(applet_id);
             if (cabinet_mode)
@@ -5435,6 +5464,9 @@ void MainWindow::LaunchFirmwareApplet(u64 raw_program_id,
             auto const filename = QString::fromStdString((applet_nca->GetFullPath()));
             UISettings::values.roms_path = QFileInfo(filename).path().toStdString();
             BootGame(filename, LibraryAppletParameters(effective_program_id, applet_id));
+            if (!emulation_running && !close_pending) {
+                game_list->SetScanEnabled(true);
+            }
         } else {
             QMessageBox::warning(this, tr("Unknown applet"),
                                  tr("Applet doesn't map to a known value."));
@@ -6018,13 +6050,16 @@ void MainWindow::HideMouseCursor() {
 }
 
 void MainWindow::ShowMouseCursor() {
+    if (render_window->IsMouseModeCaptured()) {
+        return;
+    }
     render_window->unsetCursor();
     if (QtCommon::emu_thread != nullptr && UISettings::values.hide_mouse)
         mouse_hide_timer.start();
 }
 
 void MainWindow::OnMouseActivity() {
-    if (!Settings::values.mouse_panning) {
+    if (!Settings::values.mouse_panning && !render_window->IsMouseModeCaptured()) {
         ShowMouseCursor();
     }
 }
@@ -6139,7 +6174,7 @@ void MainWindow::SetFirmwareVersion() {
                         "No firmware installed. If a game or applet needs it, use Tools > Install "
                         "Firmware with firmware from your own console.");
         }
-        ui->menu_Applets->setEnabled(false);
+        ui->menu_Applets->setEnabled(true);
         ui->menu_Create_Shortcuts->setEnabled(false);
         firmware_label->setVisible(false);
         return;
@@ -6456,7 +6491,7 @@ static QPalette VeshiruPalette() {
 }
 
 void MainWindow::UpdateMenuIcons() {
-    const std::array<std::pair<QAction*, const char*>, 55> icons{{
+    const std::array<std::pair<QAction*, const char*>, 56> icons{{
         {ui->action_Install_File_NAND, "download"},
         {ui->action_Load_File, "file"},
         {ui->action_Load_Folder, "folder"},
@@ -6502,6 +6537,7 @@ void MainWindow::UpdateMenuIcons() {
         {ui->action_TAS_Reset, "restart"},
         {ui->action_Configure_Tas, "sliders"},
         {ui->action_Launch_QLaunch, "apps"},
+        {ui->action_Launch_Nx2Flow, "apps"},
         {ui->action_Launch_MiiEdit, "user"},
         {ui->action_Launch_Controller, "gamepad"},
         {ui->action_Launch_PhotoViewer, "image"},

@@ -11,9 +11,11 @@
 #include "common/artwork_cache.h"
 #include "common/logging.h"
 #include "common/settings.h"
+#include "core/core.h"
 #include "core/file_sys/control_metadata.h"
 #include "core/file_sys/decrypted_nca.h"
 #include "core/file_sys/patch_manager.h"
+#include "core/file_sys/registered_cache.h"
 #include "core/file_sys/vfs/vfs.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/kernel/k_transfer_memory.h"
@@ -59,10 +61,17 @@ FileSys::RawNACP BuildPreparedNacp(const FileSys::NACP* control_nacp, u64 reques
     return raw;
 }
 
-std::vector<u8> BuildPreparedIcon(const FileSys::VirtualFile& icon_file, u64 real_app_id,
-                                  bool system_menu_caller, bool grid_thumbnail) {
+std::vector<u8> BuildPreparedIcon(Core::System& system, const FileSys::VirtualFile& icon_file,
+                                  u64 real_app_id, bool system_menu_caller, bool grid_thumbnail) {
     std::vector<u8> raw_icon;
-    if (icon_file != nullptr) {
+    if (system_menu_caller) {
+        if (const auto* provider = system.GetContentProviderUnion().GetManualProvider()) {
+            if (const auto* icon = provider->GetHomeMenuIcon(real_app_id)) {
+                raw_icon = *icon;
+            }
+        }
+    }
+    if (raw_icon.empty() && icon_file != nullptr) {
         const size_t full_size = icon_file->GetSize();
         if (full_size > 0) {
             raw_icon.resize(full_size);
@@ -187,7 +196,8 @@ Result IReadOnlyApplicationControlDataInterface::GetApplicationControlData(
                     real_app_id);
     }
 
-    const auto icon_data = BuildPreparedIcon(control.second, real_app_id, menu_caller, false);
+    const auto icon_data =
+        BuildPreparedIcon(system, control.second, real_app_id, menu_caller, false);
     const size_t icon_area = size - nacp_size;
     if (!menu_caller && size < nacp_size + icon_data.size()) {
         LOG_ERROR(Service_NS, "output buffer is too small! (actual={:016X}, needed={:016X})", size,
@@ -297,7 +307,7 @@ Result IReadOnlyApplicationControlDataInterface::GetApplicationControlData2(
     std::vector<u8> final_icon_data;
     if (icon_area_size > 0 || control.second != nullptr || menu_caller) {
         final_icon_data =
-            BuildPreparedIcon(control.second, real_app_id, menu_caller, flag1 == 1);
+            BuildPreparedIcon(system, control.second, real_app_id, menu_caller, flag1 == 1);
     }
 
     size_t copied_icon = 0;
@@ -348,10 +358,10 @@ void IReadOnlyApplicationControlDataInterface::ListApplicationIcon(HLERequestCon
                 const u64 real_id = ResolveCallerApplicationId(system, application_ids[i]);
                 const auto control = LoadControlMetadata(system, real_id);
                 auto icon =
-                    BuildPreparedIcon(control.second, real_id, menu_caller, compact_icons);
+                    BuildPreparedIcon(system, control.second, real_id, menu_caller, compact_icons);
                 if (!icon.empty() && payload_used + icon.size() > remaining_budget &&
                     !compact_icons) {
-                    icon = BuildPreparedIcon(control.second, real_id, menu_caller, true);
+                    icon = BuildPreparedIcon(system, control.second, real_id, menu_caller, true);
                 }
                 if (payload_used + icon.size() <= remaining_budget) {
                     payload_used += icon.size();
@@ -469,7 +479,7 @@ Result IReadOnlyApplicationControlDataInterface::GetApplicationControlData3(
     std::vector<u8> final_icon_data;
     if (icon_area_size > 0 || control.second != nullptr || menu_caller) {
         final_icon_data =
-            BuildPreparedIcon(control.second, real_app_id, menu_caller, flag1 == 1);
+            BuildPreparedIcon(system, control.second, real_app_id, menu_caller, flag1 == 1);
     }
 
     size_t copied_icon = 0;

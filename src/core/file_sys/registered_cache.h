@@ -285,6 +285,10 @@ public:
                                   std::string launch_path = {}, u64 occupied_size = 0);
     void SetApplicationInfo(u64 title_id, ManualApplicationInfo info);
     [[nodiscard]] std::optional<ManualApplicationInfo> GetApplicationInfo(u64 title_id) const;
+    /// Game-list artwork used only by system HOME Menu control-data requests.
+    void SetHomeMenuIcon(u64 title_id, std::vector<u8> icon);
+    [[nodiscard]] const std::vector<u8>* GetHomeMenuIcon(u64 title_id) const;
+    void ClearHomeMenuIcons();
     bool AddEntriesFromContainer(VirtualFile file, bool only_content = false,
                                  std::optional<u64> base_program_id = std::nullopt);
     void ClearAllEntries();
@@ -307,6 +311,7 @@ private:
     std::map<std::tuple<TitleType, ContentRecordType, u64>, VirtualFile> entries;
     std::vector<ExternalUpdateEntry> multi_version_entries;
     std::map<u64, ManualApplicationInfo> app_info;
+    std::map<u64, std::vector<u8>> home_menu_icons;
 };
 
 class ExternalContentProvider : public ContentProvider {

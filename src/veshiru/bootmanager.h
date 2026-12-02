@@ -134,7 +134,7 @@ public:
 
 public slots:
     void OnFramebufferSizeChanged();
-    /// Captures or releases the host mouse for Joy-Con 2 mouse mode (Ctrl+F9).
+    /// Captures or releases the host mouse for Joy-Con 2 mouse mode.
     void ToggleMouseModeCapture();
 
 signals:
