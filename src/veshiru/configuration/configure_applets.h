@@ -43,8 +43,6 @@ private:
     void Setup(const ConfigurationShared::Builder& builder);
 
     std::vector<std::function<void(bool)>> apply_funcs{};
-    QComboBox* custom_home_style = nullptr;
-    QLabel* custom_home_label = nullptr;
     QLabel* home_hint = nullptr;
 
     std::unique_ptr<Ui::ConfigureApplets> ui;

@@ -3,9 +3,10 @@
 
 #pragma once
 
-#include <optional>
+#include <string>
 #include <vector>
 
+#include <QColor>
 #include <QDialog>
 #include <QHash>
 #include <QPixmap>
@@ -28,33 +29,14 @@ class QResizeEvent;
 class QTimer;
 class QWheelEvent;
 
-/// Built-in nx2-flow (Olmectron/nx2-flow) Switch 1-style HOME Menu applet.
-/// Default layout matches Switch 1's horizontal HOME Menu row with cyan focus ring, floating
-/// title, bottom circular action dock, profile pill, and per-game sheet, while also letting
-/// users switch live between Home, Shelf, Coverflow, Grid, and Carousel styles.
+/// Built-in Switch 2-inspired HOME Menu applet (firmware-free custom frontend).
+/// Renders the Switch 2 horizontal tile row, user profile badges, status cluster,
+/// 10-icon bottom dock (including live Light/Dark theme toggle via System Settings and
+/// Veshiru Screenshots Album via the Album icon), per-game options sheet, and controller input.
 class QtHomeMenuDialog final : public QDialog {
     Q_OBJECT
 
 public:
-    enum class Presentation {
-        Nx2Flow,
-        Switch2,
-    };
-
-    enum class FlowStyle : u32 {
-        Home = 0,
-        Shelf = 1,
-        Coverflow = 2,
-        Grid = 3,
-        Carousel = 4,
-    };
-
-    enum class FlowTheme : u32 {
-        VeshiruBlue = 0,
-        SwitchDark = 1,
-        SwitchLight = 2,
-    };
-
     enum class FilterCategory {
         All = 0,
         Switch2 = 1,
@@ -78,8 +60,13 @@ public:
         bool is_missing = false;
     };
 
-    explicit QtHomeMenuDialog(Core::System& system, GameListModel* model, QWidget* parent = nullptr,
-                              Presentation presentation = Presentation::Nx2Flow);
+    struct ScreenshotEntry {
+        QString file_path;
+        QString title;
+        QString date_text;
+    };
+
+    explicit QtHomeMenuDialog(Core::System& system, GameListModel* model, QWidget* parent = nullptr);
     ~QtHomeMenuDialog() override;
 
 signals:
@@ -106,39 +93,45 @@ private:
         QString action;
     };
 
+    struct ProfileBadge {
+        QString name;
+        QPixmap avatar;
+    };
+
     void ReloadEntries();
     QString SelectedPath() const;
     void RebuildFilteredEntries(const QString& previous_path);
     void ClampSelection();
     void MoveSelection(int delta_x, int delta_y = 0);
-    void CycleStyle();
-    void CycleTheme();
+    void ToggleTheme();
     void CycleCategory(int delta);
-    void CycleUserProfile();
+    void CycleUserProfile(int target_index = -1);
     void LaunchSelected();
     void ToggleFavoriteSelected();
     void ActivateSheetAction(int index);
-    void ActivateSwitch2DockAction();
+    void ActivateSwitch2DockAction(int index);
+    void OpenScreenshotsAlbum();
+    void LoadScreenshots();
+    void OpenScreenshotsFolder();
+    void OpenScreenshotInViewer(int index);
     void RefreshProfileBadge();
-    QPixmap GetArtForEntry(const GameEntry& entry, int target_size, bool prefer_boxart);
+    QPixmap GetArtForEntry(const GameEntry& entry, int target_size);
+    QPixmap GetScreenshotThumbnail(const QString& file_path, int width, int height);
+    QPixmap GetScreenshotFull(const QString& file_path);
+    double ComputeTargetScrollPx() const;
 
     void UpdateAnimations();
-    void PaintBackground(QPainter& p);
-    void PaintTopBar(QPainter& p);
-    void PaintCategoryPills(QPainter& p);
-    void PaintHomeStyle(QPainter& p);
-    void PaintShelfOrCoverflowStyle(QPainter& p, bool coverflow);
-    void PaintGridStyle(QPainter& p);
-    void PaintCarouselStyle(QPainter& p);
-    void PaintBottomDock(QPainter& p);
-    void PaintGameSheet(QPainter& p);
-    void PaintEmptyState(QPainter& p);
     void PaintSwitch2Home(QPainter& p);
+    void PaintTopBar(QPainter& p);
+    void PaintTileRow(QPainter& p);
     void PaintSwitch2Dock(QPainter& p);
+    void PaintFooter(QPainter& p);
+    void PaintGameSheet(QPainter& p);
+    void PaintScreenshotsAlbum(QPainter& p);
+    void PaintNoticeOverlay(QPainter& p);
 
     Core::System& system;
     GameListModel* model = nullptr;
-    Presentation presentation = Presentation::Nx2Flow;
     ControllerNavigation* controller_navigation = nullptr;
     QTimer* anim_timer = nullptr;
 
@@ -146,24 +139,41 @@ private:
     std::vector<int> filtered_indices;
     QHash<QString, QPixmap> art_cache;
 
-    FlowStyle style = FlowStyle::Home;
-    FlowTheme theme = FlowTheme::VeshiruBlue;
+    std::vector<ScreenshotEntry> screenshots;
+    QHash<QString, QPixmap> album_thumb_cache;
+    QPixmap full_screenshot_pixmap;
+    QString full_screenshot_path;
+
     FilterCategory category = FilterCategory::All;
+    bool dark_theme = true;
 
     int selected_idx = 0;
     int selected_sheet_action = 0;
     int selected_dock_action = -1;
+    int last_dock_action = 4;
     int hovered_tile_idx = -1;
+    int hovered_dock_idx = -1;
     QString hovered_action;
-    bool sheet_open = false;
 
-    double scroll_pos = 0.0;
-    double target_scroll_pos = 0.0;
+    bool sheet_open = false;
+    bool album_open = false;
+    bool album_viewer_open = false;
+    int selected_album_idx = 0;
+    double album_scroll_row = 0.0;
+    double target_album_scroll_row = 0.0;
+
+    bool notice_open = false;
+    int notice_dock_idx = -1;
+    QString notice_title;
+    QString notice_body;
+
+    double scroll_px = 0.0;
+    double target_scroll_px = 0.0;
     double focus_phase = 0.0;
     double sheet_anim = 0.0;
 
-    QString profile_name;
-    QPixmap profile_avatar;
+    std::vector<ProfileBadge> profiles;
+    int active_profile_pos = 0;
 
     std::vector<HitTarget> tile_targets;
     std::vector<HitTarget> ui_targets;

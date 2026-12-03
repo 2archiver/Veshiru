@@ -56,7 +56,7 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
     INSERT(Settings, my_page_applet_mode, tr("My page"), QString());
     INSERT(Settings, home_menu_applet_mode, tr("HOME Menu"),
            tr("Real applet: boots the installed Nintendo Switch firmware HOME Menu.\n"
-              "Custom frontend: launches Veshiru's built-in nx2-flow Switch 1-style HOME Menu "
+              "Custom frontend: launches Veshiru's built-in Switch 2-inspired HOME Menu "
               "applet (works with or without firmware)."));
     INSERT(Settings, enable_overlay, tr("Enable Overlay Applet"),
            tr("Enables Horizon\'s built-in overlay applet. Press and hold the home button for 1 "

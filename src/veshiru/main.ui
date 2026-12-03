@@ -188,7 +188,6 @@
       <string>Launch &amp;Applet</string>
      </property>
      <addaction name="action_Launch_QLaunch"/>
-     <addaction name="action_Launch_Nx2Flow"/>
      <addaction name="action_Launch_Switch2Home"/>
      <addaction name="action_Launch_MiiEdit"/>
      <addaction name="action_Launch_Controller"/>
@@ -537,14 +536,6 @@
   <action name="action_Install_Keys">
    <property name="text">
     <string>Install Decryption &amp;Keys</string>
-   </property>
-  </action>
-  <action name="action_Launch_Nx2Flow">
-   <property name="text">
-    <string>Home Menu (nx2-flow)</string>
-   </property>
-   <property name="toolTip">
-    <string>Open the built-in HOME Menu without firmware.</string>
    </property>
   </action>
   <action name="action_Launch_Switch2Home">

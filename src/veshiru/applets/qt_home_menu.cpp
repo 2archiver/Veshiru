@@ -2,20 +2,25 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 #include <QApplication>
 #include <QDateTime>
+#include <QDesktopServices>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QFontMetrics>
 #include <QKeyEvent>
 #include <QLinearGradient>
+#include <QLocale>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
-#include <QRadialGradient>
 #include <QSet>
 #include <QTimer>
-#include <QTransform>
+#include <QUrl>
 #include <QWheelEvent>
 
 #include <fmt/format.h>
@@ -31,97 +36,82 @@
 #include "qt_common/game_list/game_list_p.h"
 #include "qt_common/game_list/model.h"
 #include "qt_common/game_list/satsuma_compat.h"
-#include "qt_common/util/boxart.h"
 #include "veshiru/applets/home_menu_navigation.h"
 #include "veshiru/applets/qt_home_menu.h"
 #include "veshiru/util/controller_navigation.h"
 
 namespace {
 
-struct PaletteTokens {
-    QColor bg_top;
-    QColor bg_bottom;
-    QColor bg_glow;
+struct Switch2Theme {
+    QColor bg;
+    QColor empty_tile;
+    QColor empty_tile_border;
+    QColor dock_bg;
+    QColor dock_shadow;
+    QColor dock_focus_fill;
     QColor surface;
     QColor surface_alt;
     QColor border;
-    QColor accent;
-    QColor accent_secondary;
     QColor text_primary;
     QColor text_secondary;
-    QColor ring_a;
-    QColor ring_b;
-    QColor floor_line;
+    QColor accent_text;
+    QColor grey_icon;
+    QColor profile_ring;
+    QColor badge_bg;
+    QColor badge_fg;
+    QColor modal_scrim;
 };
 
-PaletteTokens TokensForTheme(QtHomeMenuDialog::FlowTheme theme) {
-    switch (theme) {
-    case QtHomeMenuDialog::FlowTheme::SwitchDark:
+Switch2Theme ThemeTokens(bool dark) {
+    if (dark) {
         return {
-            QColor(0x21, 0x22, 0x26),
-            QColor(0x16, 0x17, 0x1b),
-            QColor(0x00, 0xc3, 0xe3, 42),
-            QColor(0x2c, 0x2e, 0x34),
-            QColor(0x36, 0x38, 0x40),
-            QColor(0x46, 0x49, 0x52),
-            QColor(0x00, 0xc3, 0xe3),
-            QColor(0x4f, 0xa8, 0xff),
-            QColor(0xff, 0xff, 0xff),
-            QColor(0xaa, 0xae, 0xb8),
-            QColor(0x00, 0xc3, 0xe3),
-            QColor(0x69, 0xe8, 0xff),
-            QColor(0xff, 0xff, 0xff, 22),
-        };
-    case QtHomeMenuDialog::FlowTheme::SwitchLight:
-        return {
-            QColor(0xeb, 0xee, 0xf3),
-            QColor(0xdc, 0xe1, 0xe9),
-            QColor(0x00, 0x99, 0xcc, 32),
-            QColor(0xff, 0xff, 0xff),
-            QColor(0xf3, 0xf6, 0xfa),
-            QColor(0xc5, 0xce, 0xd9),
-            QColor(0x00, 0x8d, 0xc9),
-            QColor(0x2e, 0x74, 0xda),
-            QColor(0x1b, 0x22, 0x2c),
-            QColor(0x5b, 0x67, 0x78),
-            QColor(0x00, 0x9c, 0xd8),
-            QColor(0x3b, 0xc5, 0xf2),
-            QColor(0x1b, 0x22, 0x2c, 22),
-        };
-    case QtHomeMenuDialog::FlowTheme::VeshiruBlue:
-    default:
-        return {
-            QColor(0x0a, 0x15, 0x26),
-            QColor(0x06, 0x0d, 0x18),
-            QColor(0x4f, 0xa8, 0xff, 55),
-            QColor(0x0e, 0x21, 0x40),
-            QColor(0x14, 0x30, 0x4f),
-            QColor(0x27, 0x4c, 0x74),
-            QColor(0x4f, 0xa8, 0xff),
-            QColor(0x5f, 0xe1, 0xfa),
-            QColor(0xed, 0xf6, 0xff),
-            QColor(0x93, 0xab, 0xc6),
-            QColor(0x4f, 0xa8, 0xff),
-            QColor(0x5f, 0xe1, 0xfa),
-            QColor(0x4f, 0xa8, 0xff, 34),
+            .bg = QColor(28, 28, 28),
+            .empty_tile = QColor(37, 38, 42),
+            .empty_tile_border = QColor(48, 50, 56),
+            .dock_bg = QColor(46, 46, 46),
+            .dock_shadow = QColor(0, 0, 0, 70),
+            .dock_focus_fill = QColor(62, 64, 70),
+            .surface = QColor(40, 42, 47),
+            .surface_alt = QColor(54, 57, 64),
+            .border = QColor(72, 76, 84),
+            .text_primary = QColor(238, 238, 240),
+            .text_secondary = QColor(168, 173, 182),
+            .accent_text = QColor(74, 198, 242),
+            .grey_icon = QColor(158, 163, 172),
+            .profile_ring = QColor(58, 60, 66),
+            .badge_bg = QColor(232, 232, 235),
+            .badge_fg = QColor(28, 28, 28),
+            .modal_scrim = QColor(8, 10, 14, 196),
         };
     }
+    return {
+        .bg = QColor(233, 233, 233),
+        .empty_tile = QColor(246, 246, 246),
+        .empty_tile_border = QColor(222, 224, 228),
+        .dock_bg = QColor(242, 242, 243),
+        .dock_shadow = QColor(0, 0, 0, 22),
+        .dock_focus_fill = QColor(255, 255, 255),
+        .surface = QColor(248, 248, 250),
+        .surface_alt = QColor(234, 236, 240),
+        .border = QColor(206, 210, 218),
+        .text_primary = QColor(34, 36, 40),
+        .text_secondary = QColor(102, 107, 116),
+        .accent_text = QColor(44, 122, 214),
+        .grey_icon = QColor(131, 136, 146),
+        .profile_ring = QColor(255, 255, 255),
+        .badge_bg = QColor(38, 40, 44),
+        .badge_fg = QColor(238, 238, 240),
+        .modal_scrim = QColor(24, 28, 34, 155),
+    };
 }
 
-QString StyleLabel(QtHomeMenuDialog::FlowStyle style) {
-    switch (style) {
-    case QtHomeMenuDialog::FlowStyle::Home:
-        return QtHomeMenuDialog::tr("HOME");
-    case QtHomeMenuDialog::FlowStyle::Shelf:
-        return QtHomeMenuDialog::tr("Shelf");
-    case QtHomeMenuDialog::FlowStyle::Coverflow:
-        return QtHomeMenuDialog::tr("Coverflow");
-    case QtHomeMenuDialog::FlowStyle::Grid:
-        return QtHomeMenuDialog::tr("Grid");
-    case QtHomeMenuDialog::FlowStyle::Carousel:
-        return QtHomeMenuDialog::tr("Carousel");
-    }
-    return QtHomeMenuDialog::tr("HOME");
+QLinearGradient MakeSwitch2FocusGradient(const QRectF& rect, double phase) {
+    const double shift = 0.08 * std::sin(phase);
+    QLinearGradient grad(rect.topLeft(), rect.bottomRight());
+    grad.setColorAt(0.0, QColor(124, 214, 255));
+    grad.setColorAt(std::clamp(0.46 + shift, 0.2, 0.8), QColor(218, 166, 236));
+    grad.setColorAt(1.0, QColor(44, 122, 248));
+    return grad;
 }
 
 QColor CompatColorForProgram(u64 program_id) {
@@ -161,33 +151,294 @@ QPixmap RoundedPixmap(const QPixmap& src, int w, int h, qreal radius, qreal dpr)
     return result;
 }
 
+QString ScreenshotsDirPath() {
+    return QString::fromStdString(
+        Common::FS::GetEdenPathString(Common::FS::EdenPath::ScreenshotsDir));
+}
+
+void PaintSwitch2DockIcon(QPainter& p, const QRectF& slot, int index, const Switch2Theme& tok) {
+    const QPointF c = slot.center();
+    const qreal s = slot.width() * 0.52;
+    const qreal stroke = std::max<qreal>(1.6, slot.width() * 0.042);
+
+    p.save();
+    switch (index) {
+    case 0: {
+        // Nintendo Switch Online: solid red circle with white Switch Joy-Con logo + ONLINE
+        const qreal r = slot.width() * 0.44;
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(230, 0, 18));
+        p.drawEllipse(c, r, r);
+
+        const qreal jh = r * 0.72;
+        const qreal jw = r * 0.34;
+        const qreal jy = c.y() - r * 0.52;
+        const qreal gap = r * 0.08;
+        // Left Joy-Con (outlined white)
+        p.setPen(QPen(Qt::white, std::max<qreal>(1.4, stroke * 0.8)));
+        p.setBrush(Qt::NoBrush);
+        QPainterPath left_jc;
+        left_jc.addRoundedRect(QRectF(c.x() - gap - jw, jy, jw, jh), jw * 0.42, jw * 0.42);
+        p.drawPath(left_jc);
+        p.setBrush(Qt::white);
+        p.setPen(Qt::NoPen);
+        p.drawEllipse(QPointF(c.x() - gap - jw * 0.5, jy + jh * 0.30), jw * 0.18, jw * 0.18);
+
+        // Right Joy-Con (solid white with dark stick dot)
+        QPainterPath right_jc;
+        right_jc.addRoundedRect(QRectF(c.x() + gap, jy, jw, jh), jw * 0.42, jw * 0.42);
+        p.drawPath(right_jc);
+        p.setBrush(QColor(230, 0, 18));
+        p.drawEllipse(QPointF(c.x() + gap + jw * 0.5, jy + jh * 0.62), jw * 0.20, jw * 0.20);
+
+        QFont of = p.font();
+        of.setPixelSize(std::max(7, static_cast<int>(r * 0.36)));
+        of.setWeight(QFont::Bold);
+        of.setLetterSpacing(QFont::AbsoluteSpacing, 0.4);
+        p.setFont(of);
+        p.setPen(Qt::white);
+        p.drawText(QRectF(c.x() - r, c.y() + r * 0.16, r * 2.0, r * 0.52), Qt::AlignCenter,
+                   QStringLiteral("ONLINE"));
+        break;
+    }
+    case 1: {
+        // GameChat: orange rounded square outline with bold 'C'
+        const QColor orange(232, 134, 42);
+        const QRectF box(c.x() - s * 0.48, c.y() - s * 0.48, s * 0.96, s * 0.96);
+        p.setPen(QPen(orange, stroke, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setBrush(Qt::NoBrush);
+        p.drawRoundedRect(box, s * 0.16, s * 0.16);
+
+        QFont cf = p.font();
+        cf.setPixelSize(std::max(10, static_cast<int>(s * 0.66)));
+        cf.setWeight(QFont::Bold);
+        p.setFont(cf);
+        p.setPen(orange);
+        p.drawText(box.adjusted(0, -1, 0, 1), Qt::AlignCenter, QStringLiteral("C"));
+        break;
+    }
+    case 2: {
+        // News: green newspaper / speech card with corner block + lines
+        const QColor green(56, 181, 74);
+        const QRectF card(c.x() - s * 0.46, c.y() - s * 0.46, s * 0.92, s * 0.92);
+        p.setPen(QPen(green, stroke, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setBrush(Qt::NoBrush);
+        p.drawRoundedRect(card, s * 0.15, s * 0.15);
+
+        p.setBrush(green);
+        p.setPen(Qt::NoPen);
+        const QRectF thumb(card.left() + s * 0.14, card.top() + s * 0.16, s * 0.24, s * 0.24);
+        p.drawRoundedRect(thumb, 1.5, 1.5);
+
+        p.setPen(QPen(green, stroke * 0.85, Qt::SolidLine, Qt::RoundCap));
+        p.drawLine(QPointF(thumb.right() + s * 0.10, thumb.top() + s * 0.06),
+                   QPointF(card.right() - s * 0.14, thumb.top() + s * 0.06));
+        p.drawLine(QPointF(thumb.right() + s * 0.10, thumb.bottom() - s * 0.06),
+                   QPointF(card.right() - s * 0.14, thumb.bottom() - s * 0.06));
+        p.drawLine(QPointF(card.left() + s * 0.14, card.top() + s * 0.56),
+                   QPointF(card.right() - s * 0.14, card.top() + s * 0.56));
+        p.drawLine(QPointF(card.left() + s * 0.14, card.top() + s * 0.74),
+                   QPointF(card.right() - s * 0.14, card.top() + s * 0.74));
+        break;
+    }
+    case 3: {
+        // Nintendo eShop: coral-red shopping bag
+        const QColor coral(230, 69, 54);
+        p.setPen(QPen(coral, stroke, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setBrush(Qt::NoBrush);
+
+        QPainterPath bag;
+        const qreal top_y = c.y() - s * 0.20;
+        const qreal bot_y = c.y() + s * 0.46;
+        const qreal tw = s * 0.40;
+        const qreal bw = s * 0.48;
+        bag.moveTo(c.x() - tw, top_y);
+        bag.lineTo(c.x() + tw, top_y);
+        bag.lineTo(c.x() + bw, bot_y - s * 0.08);
+        bag.quadTo(c.x() + bw, bot_y, c.x() + bw - s * 0.08, bot_y);
+        bag.lineTo(c.x() - bw + s * 0.08, bot_y);
+        bag.quadTo(c.x() - bw, bot_y, c.x() - bw, bot_y - s * 0.08);
+        bag.closeSubpath();
+        p.drawPath(bag);
+
+        QPainterPath handle;
+        handle.moveTo(c.x() - s * 0.20, top_y);
+        handle.cubicTo(c.x() - s * 0.20, c.y() - s * 0.56, c.x() + s * 0.20, c.y() - s * 0.56,
+                       c.x() + s * 0.20, top_y);
+        p.drawPath(handle);
+        break;
+    }
+    case 4: {
+        // Album (Gallery): blue rounded frame with mountain peaks & sun
+        const QColor blue(54, 125, 240);
+        const QRectF frame(c.x() - s * 0.50, c.y() - s * 0.40, s * 1.00, s * 0.80);
+        p.setPen(QPen(blue, stroke, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setBrush(Qt::NoBrush);
+        p.drawRoundedRect(frame, s * 0.14, s * 0.14);
+
+        QPainterPath peaks;
+        const qreal base_y = frame.bottom() - stroke * 0.4;
+        peaks.moveTo(frame.left() + s * 0.10, base_y);
+        peaks.lineTo(frame.left() + s * 0.34, frame.top() + s * 0.26);
+        peaks.lineTo(frame.left() + s * 0.54, base_y - s * 0.10);
+        peaks.lineTo(frame.left() + s * 0.72, frame.top() + s * 0.38);
+        peaks.lineTo(frame.right() - s * 0.10, base_y);
+        p.drawPath(peaks);
+
+        p.setBrush(blue);
+        p.setPen(Qt::NoPen);
+        p.drawEllipse(QPointF(frame.right() - s * 0.24, frame.top() + s * 0.22), s * 0.075,
+                      s * 0.075);
+        break;
+    }
+    case 5: {
+        // GameShare: teal tray + two upward broadcast arcs
+        const QColor teal(34, 180, 206);
+        p.setPen(QPen(teal, stroke, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setBrush(Qt::NoBrush);
+
+        QPainterPath tray;
+        tray.moveTo(c.x() - s * 0.46, c.y() + s * 0.06);
+        tray.lineTo(c.x() - s * 0.46, c.y() + s * 0.38);
+        tray.lineTo(c.x() + s * 0.46, c.y() + s * 0.38);
+        tray.lineTo(c.x() + s * 0.46, c.y() + s * 0.06);
+        p.drawPath(tray);
+
+        QPainterPath wave1;
+        wave1.moveTo(c.x() - s * 0.32, c.y() - s * 0.18);
+        wave1.quadTo(c.x(), c.y() - s * 0.44, c.x() + s * 0.32, c.y() - s * 0.18);
+        p.drawPath(wave1);
+
+        QPainterPath wave2;
+        wave2.moveTo(c.x() - s * 0.22, c.y() + s * 0.02);
+        wave2.quadTo(c.x(), c.y() - s * 0.18, c.x() + s * 0.22, c.y() + s * 0.02);
+        p.drawPath(wave2);
+
+        p.drawLine(QPointF(c.x() - s * 0.18, c.y() + s * 0.20),
+                   QPointF(c.x() + s * 0.18, c.y() + s * 0.20));
+        break;
+    }
+    case 6: {
+        // Controllers: tilted Joy-Con outline
+        p.translate(c);
+        p.rotate(42.0);
+        p.setPen(QPen(tok.grey_icon, stroke, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setBrush(Qt::NoBrush);
+        const QRectF body(-s * 0.24, -s * 0.56, s * 0.48, s * 1.12);
+        p.drawRoundedRect(body, s * 0.22, s * 0.22);
+
+        p.setBrush(tok.grey_icon);
+        p.setPen(Qt::NoPen);
+        p.drawEllipse(QPointF(0.0, -s * 0.24), s * 0.10, s * 0.10);
+        const qreal d = s * 0.12;
+        const qreal r = s * 0.045;
+        p.drawEllipse(QPointF(0.0, s * 0.14 - d), r, r);
+        p.drawEllipse(QPointF(0.0, s * 0.14 + d), r, r);
+        p.drawEllipse(QPointF(-d, s * 0.14), r, r);
+        p.drawEllipse(QPointF(d, s * 0.14), r, r);
+        break;
+    }
+    case 7: {
+        // Virtual Game Cards: upright card outline with inner lower rectangle
+        p.setPen(QPen(tok.grey_icon, stroke, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setBrush(Qt::NoBrush);
+        const QRectF card(c.x() - s * 0.34, c.y() - s * 0.46, s * 0.68, s * 0.92);
+        p.drawRoundedRect(card, s * 0.08, s * 0.08);
+        const QRectF inner(card.left() + s * 0.13, card.top() + s * 0.14, s * 0.42, s * 0.48);
+        p.drawRoundedRect(inner, s * 0.03, s * 0.03);
+        p.setBrush(tok.grey_icon);
+        p.setPen(Qt::NoPen);
+        p.drawEllipse(QPointF(c.x(), card.bottom() - s * 0.13), s * 0.045, s * 0.045);
+        break;
+    }
+    case 8: {
+        // System Settings: sun / gear with 8 spokes
+        p.setPen(QPen(tok.grey_icon, stroke, Qt::SolidLine, Qt::RoundCap));
+        p.setBrush(Qt::NoBrush);
+        const qreal inner_r = s * 0.27;
+        const qreal spoke_in = s * 0.36;
+        const qreal spoke_out = s * 0.50;
+        p.drawEllipse(c, inner_r, inner_r);
+        for (int k = 0; k < 8; ++k) {
+            const double ang = k * (3.141592653589793 / 4.0);
+            const QPointF p1(c.x() + std::cos(ang) * spoke_in, c.y() + std::sin(ang) * spoke_in);
+            const QPointF p2(c.x() + std::cos(ang) * spoke_out, c.y() + std::sin(ang) * spoke_out);
+            p.drawLine(p1, p2);
+        }
+        break;
+    }
+    case 9: {
+        // Sleep Mode: power symbol
+        p.setPen(QPen(tok.grey_icon, stroke, Qt::SolidLine, Qt::RoundCap));
+        p.setBrush(Qt::NoBrush);
+        const qreal r = s * 0.40;
+        const QRectF arc_rect(c.x() - r, c.y() - r + s * 0.04, r * 2.0, r * 2.0);
+        p.drawArc(arc_rect, 128 * 16, 284 * 16);
+        p.drawLine(QPointF(c.x(), c.y() - r - s * 0.04), QPointF(c.x(), c.y() + s * 0.02));
+        break;
+    }
+    default:
+        break;
+    }
+    p.restore();
+}
+
+void PaintGameCardBadge(QPainter& p, const QRectF& rect, const QColor& color) {
+    p.save();
+    p.setPen(Qt::NoPen);
+    p.setBrush(color);
+    QPainterPath card;
+    const qreal r = rect.width() * 0.16;
+    const qreal notch = rect.width() * 0.24;
+    card.moveTo(rect.left() + r, rect.top());
+    card.lineTo(rect.right() - notch, rect.top());
+    card.lineTo(rect.right(), rect.top() + notch);
+    card.lineTo(rect.right(), rect.bottom() - r);
+    card.quadTo(rect.right(), rect.bottom(), rect.right() - r, rect.bottom());
+    card.lineTo(rect.left() + r, rect.bottom());
+    card.quadTo(rect.left(), rect.bottom(), rect.left(), rect.bottom() - r);
+    card.lineTo(rect.left(), rect.top() + r);
+    card.quadTo(rect.left(), rect.top(), rect.left() + r, rect.top());
+    card.closeSubpath();
+    p.drawPath(card);
+
+    p.setBrush(QColor(0, 0, 0, 55));
+    p.drawRoundedRect(
+        QRectF(rect.left() + rect.width() * 0.24, rect.bottom() - rect.height() * 0.26,
+               rect.width() * 0.52, rect.height() * 0.12),
+        1.0, 1.0);
+    p.restore();
+}
+
+void PaintButtonPill(QPainter& p, const QPointF& center, qreal radius, const QString& glyph,
+                     const Switch2Theme& tok) {
+    p.save();
+    p.setPen(Qt::NoPen);
+    p.setBrush(tok.badge_bg);
+    p.drawEllipse(center, radius, radius);
+    QFont bf = p.font();
+    bf.setPixelSize(std::max(10, static_cast<int>(radius * 1.25)));
+    bf.setWeight(QFont::Bold);
+    p.setFont(bf);
+    p.setPen(tok.badge_fg);
+    p.drawText(QRectF(center.x() - radius, center.y() - radius, radius * 2.0, radius * 2.0),
+               Qt::AlignCenter, glyph);
+    p.restore();
+}
+
 } // namespace
 
-QtHomeMenuDialog::QtHomeMenuDialog(Core::System& system_, GameListModel* model_, QWidget* parent,
-                                   Presentation presentation_)
-    : QDialog(parent), system{system_}, model{model_}, presentation{presentation_} {
+QtHomeMenuDialog::QtHomeMenuDialog(Core::System& system_, GameListModel* model_, QWidget* parent)
+    : QDialog(parent), system{system_}, model{model_} {
     setObjectName(QStringLiteral("QtHomeMenuDialog"));
-    setWindowTitle(presentation == Presentation::Switch2
-                       ? tr("Veshiru HOME Menu (Switch 2-inspired)")
-                       : tr("Veshiru HOME Menu (nx2-flow)"));
+    setWindowTitle(tr("Veshiru HOME Menu"));
     setWindowFlags(windowFlags() | Qt::WindowMaximizeButtonHint | Qt::WindowMinimizeButtonHint);
-    resize(1220, 740);
-    setMinimumSize(860, 540);
+    resize(1280, 720);
+    setMinimumSize(860, 520);
     setMouseTracking(true);
     setFocusPolicy(Qt::StrongFocus);
 
-    const u32 saved_style = UISettings::values.nx2_flow_style.GetValue();
-    style = saved_style <= static_cast<u32>(FlowStyle::Carousel)
-                ? static_cast<FlowStyle>(saved_style)
-                : FlowStyle::Home;
-    const u32 saved_theme = UISettings::values.nx2_flow_theme.GetValue();
-    theme = saved_theme <= static_cast<u32>(FlowTheme::SwitchLight)
-                ? static_cast<FlowTheme>(saved_theme)
-                : FlowTheme::VeshiruBlue;
-    if (presentation == Presentation::Switch2) {
-        style = FlowStyle::Home;
-        theme = FlowTheme::SwitchDark;
-    }
+    dark_theme = UISettings::values.switch2_home_dark_theme.GetValue();
 
     controller_navigation = new ControllerNavigation(system.HIDCore(), this, true);
     connect(
@@ -196,7 +447,7 @@ QtHomeMenuDialog::QtHomeMenuDialog(Core::System& system_, GameListModel* model_,
             if (!isActiveWindow()) {
                 return;
             }
-            if (presentation == Presentation::Switch2 && key == Qt::Key_T) {
+            if (key == Qt::Key_T) {
                 key = Qt::Key_X;
             }
             QKeyEvent ev(QEvent::KeyPress, key, Qt::NoModifier);
@@ -224,6 +475,7 @@ QtHomeMenuDialog::QtHomeMenuDialog(Core::System& system_, GameListModel* model_,
 
     RefreshProfileBadge();
     ReloadEntries();
+    scroll_px = target_scroll_px;
 }
 
 QtHomeMenuDialog::~QtHomeMenuDialog() {
@@ -233,34 +485,53 @@ QtHomeMenuDialog::~QtHomeMenuDialog() {
 }
 
 void QtHomeMenuDialog::RefreshProfileBadge() {
+    profiles.clear();
+    active_profile_pos = 0;
+
     const auto& pm = system.GetProfileManager();
     const s32 current_idx = Settings::values.current_user.GetValue();
-    const auto uuid_opt = pm.GetUser(static_cast<std::size_t>(std::max(0, current_idx)));
-    profile_name = tr("Player");
-    QPixmap avatar;
+    const std::size_t count = pm.GetUserCount();
 
-    if (uuid_opt.has_value()) {
-        Service::Account::ProfileBase base{};
-        if (pm.GetProfileBase(*uuid_opt, base)) {
-            const std::string utf8 = Common::StringFromFixedZeroTerminatedBuffer(
-                std::string_view{reinterpret_cast<const char*>(base.username.data()),
-                                 base.username.size()},
-                base.username.size());
-            if (!utf8.empty()) {
-                profile_name = QString::fromStdString(utf8);
+    auto build_badge = [&](std::size_t idx) -> ProfileBadge {
+        ProfileBadge badge;
+        badge.name = tr("Player");
+        const auto uuid_opt = pm.GetUser(idx);
+        if (uuid_opt.has_value()) {
+            Service::Account::ProfileBase base{};
+            if (pm.GetProfileBase(*uuid_opt, base)) {
+                const std::string utf8 = Common::StringFromFixedZeroTerminatedBuffer(
+                    std::string_view{reinterpret_cast<const char*>(base.username.data()),
+                                     base.username.size()},
+                    base.username.size());
+                if (!utf8.empty()) {
+                    badge.name = QString::fromStdString(utf8);
+                }
             }
+            const auto avatar_path =
+                Common::FS::GetEdenPath(Common::FS::EdenPath::NANDDir) /
+                fmt::format("system/save/8000000000000010/su/avators/{}.jpg",
+                            uuid_opt->FormattedString());
+            badge.avatar.load(QString::fromStdString(Common::FS::PathToUTF8String(avatar_path)));
         }
-        const auto avatar_path =
-            Common::FS::GetEdenPath(Common::FS::EdenPath::NANDDir) /
-            fmt::format("system/save/8000000000000010/su/avators/{}.jpg",
-                        uuid_opt->FormattedString());
-        avatar.load(QString::fromStdString(Common::FS::PathToUTF8String(avatar_path)));
+        if (badge.avatar.isNull()) {
+            badge.avatar.loadFromData(Core::Constants::ACCOUNT_BACKUP_JPEG.data(),
+                                      static_cast<u32>(Core::Constants::ACCOUNT_BACKUP_JPEG.size()));
+        }
+        return badge;
+    };
+
+    if (count == 0) {
+        profiles.push_back(build_badge(0));
+        return;
     }
-    if (avatar.isNull()) {
-        avatar.loadFromData(Core::Constants::ACCOUNT_BACKUP_JPEG.data(),
-                            static_cast<u32>(Core::Constants::ACCOUNT_BACKUP_JPEG.size()));
+
+    const std::size_t active_idx =
+        static_cast<std::size_t>(std::clamp<s32>(current_idx, 0, static_cast<s32>(count - 1)));
+    active_profile_pos = static_cast<int>(active_idx);
+    const std::size_t shown = std::min<std::size_t>(count, 4);
+    for (std::size_t i = 0; i < shown; ++i) {
+        profiles.push_back(build_badge(i));
     }
-    profile_avatar = avatar;
 }
 
 void QtHomeMenuDialog::ReloadEntries() {
@@ -389,83 +660,97 @@ void QtHomeMenuDialog::RebuildFilteredEntries(const QString& previous_path) {
     update();
 }
 
+double QtHomeMenuDialog::ComputeTargetScrollPx() const {
+    if (filtered_indices.empty() || selected_idx <= 0) {
+        return 0.0;
+    }
+    const double tile_size = std::clamp(std::min(width() * 0.196, height() * 0.368), 116.0, 405.0);
+    const double gap = std::max(7.0, tile_size * 0.035);
+    const double step = tile_size + gap;
+    const double left_margin = width() * 0.075;
+    const double center_left = width() * 0.5 - tile_size * 0.5;
+    return std::max(0.0, left_margin + selected_idx * step - center_left);
+}
+
 void QtHomeMenuDialog::ClampSelection() {
     if (filtered_indices.empty()) {
         selected_idx = 0;
-        target_scroll_pos = 0.0;
-        scroll_pos = 0.0;
+        target_scroll_px = 0.0;
+        scroll_px = 0.0;
         sheet_open = false;
         return;
     }
     selected_idx = std::clamp(selected_idx, 0, static_cast<int>(filtered_indices.size()) - 1);
-    target_scroll_pos = static_cast<double>(selected_idx);
+    target_scroll_px = ComputeTargetScrollPx();
 }
 
 void QtHomeMenuDialog::MoveSelection(int delta_x, int delta_y) {
+    if (notice_open) {
+        return;
+    }
+    if (album_open) {
+        if (screenshots.empty()) {
+            return;
+        }
+        if (album_viewer_open) {
+            const int count = static_cast<int>(screenshots.size());
+            const int next = std::clamp(selected_album_idx + delta_x + delta_y, 0, count - 1);
+            if (next != selected_album_idx) {
+                selected_album_idx = next;
+                full_screenshot_path.clear();
+                full_screenshot_pixmap = {};
+                update();
+            }
+            return;
+        }
+        const int cols = std::max(2, std::min(4, (width() - 120) / 240));
+        const int count = static_cast<int>(screenshots.size());
+        selected_album_idx =
+            std::clamp(selected_album_idx + delta_x + delta_y * cols, 0, count - 1);
+        target_album_scroll_row = static_cast<double>(selected_album_idx / cols);
+        update();
+        return;
+    }
     if (sheet_open) {
         selected_sheet_action =
             HomeMenuNavigation::MoveSheetSelection(selected_sheet_action, delta_x + delta_y);
         update();
         return;
     }
-    if (presentation == Presentation::Switch2) {
-        if (delta_y > 0) {
-            selected_dock_action = std::max(selected_dock_action, 0);
-        } else if (delta_y < 0 && !filtered_indices.empty() && selected_dock_action >= 0) {
-            selected_dock_action = -1;
-            update();
-            return;
-        } else if (selected_dock_action >= 0) {
-            selected_dock_action =
-                HomeMenuNavigation::MoveSwitch2DockSelection(selected_dock_action, delta_x);
-        }
-        if (selected_dock_action >= 0) {
-            update();
-            return;
-        }
+
+    if (delta_y > 0) {
+        selected_dock_action = std::clamp(last_dock_action, 0,
+                                          HomeMenuNavigation::Switch2DockActionCount - 1);
+        update();
+        return;
     }
+    if (delta_y < 0 && selected_dock_action >= 0) {
+        last_dock_action = selected_dock_action;
+        selected_dock_action = -1;
+        update();
+        return;
+    }
+    if (selected_dock_action >= 0) {
+        selected_dock_action =
+            HomeMenuNavigation::MoveSwitch2DockSelection(selected_dock_action, delta_x);
+        last_dock_action = selected_dock_action;
+        update();
+        return;
+    }
+
     if (filtered_indices.empty()) {
         return;
     }
     const int count = static_cast<int>(filtered_indices.size());
-    if (style == FlowStyle::Grid) {
-        const int cols = std::max(2, (width() - 120) / 195);
-        int next = selected_idx + delta_x + delta_y * cols;
-        selected_idx = std::clamp(next, 0, count - 1);
-        const int row = selected_idx / cols;
-        target_scroll_pos = static_cast<double>(row);
-    } else {
-        int next = selected_idx + delta_x + delta_y;
-        if (next < 0) {
-            next = 0;
-        } else if (next >= count) {
-            next = count - 1;
-        }
-        selected_idx = next;
-        target_scroll_pos = static_cast<double>(selected_idx);
-    }
+    selected_idx = std::clamp(selected_idx + delta_x, 0, count - 1);
+    target_scroll_px = ComputeTargetScrollPx();
     update();
 }
 
-void QtHomeMenuDialog::CycleStyle() {
-    const u32 next = (static_cast<u32>(style) + 1U) % 5U;
-    style = static_cast<FlowStyle>(next);
-    UISettings::values.nx2_flow_style = next;
+void QtHomeMenuDialog::ToggleTheme() {
+    dark_theme = !dark_theme;
+    UISettings::values.switch2_home_dark_theme = dark_theme;
     art_cache.clear();
-    if (style == FlowStyle::Grid) {
-        const int cols = std::max(2, (width() - 120) / 195);
-        target_scroll_pos = static_cast<double>(selected_idx / cols);
-    } else {
-        target_scroll_pos = static_cast<double>(selected_idx);
-    }
-    scroll_pos = target_scroll_pos;
-    update();
-}
-
-void QtHomeMenuDialog::CycleTheme() {
-    const u32 next = (static_cast<u32>(theme) + 1U) % 3U;
-    theme = static_cast<FlowTheme>(next);
-    UISettings::values.nx2_flow_theme = next;
     update();
 }
 
@@ -479,12 +764,15 @@ void QtHomeMenuDialog::CycleCategory(int delta) {
     RebuildFilteredEntries(SelectedPath());
 }
 
-void QtHomeMenuDialog::CycleUserProfile() {
+void QtHomeMenuDialog::CycleUserProfile(int target_index) {
     const std::size_t count = system.GetProfileManager().GetUserCount();
     if (count <= 1) {
         return;
     }
-    const s32 next = (Settings::values.current_user.GetValue() + 1) % static_cast<s32>(count);
+    const s32 next = target_index >= 0
+                         ? std::clamp<s32>(target_index, 0, static_cast<s32>(count - 1))
+                         : (Settings::values.current_user.GetValue() + 1) %
+                               static_cast<s32>(count);
     Settings::values.current_user = next;
     RefreshProfileBadge();
     update();
@@ -532,30 +820,160 @@ void QtHomeMenuDialog::ActivateSheetAction(int index) {
     }
 }
 
-void QtHomeMenuDialog::ActivateSwitch2DockAction() {
-    switch (selected_dock_action) {
+void QtHomeMenuDialog::ActivateSwitch2DockAction(int index) {
+    switch (index) {
     case 0:
-        if (!filtered_indices.empty()) {
-            sheet_open = true;
-            selected_sheet_action = 0;
-            update();
-        }
+        notice_open = true;
+        notice_dock_idx = 0;
+        notice_title = tr("Nintendo Switch Online");
+        notice_body =
+            tr("Nintendo Switch Online services are unavailable in Veshiru's custom HOME Menu.");
+        update();
         break;
     case 1:
-        CycleCategory(1);
+        notice_open = true;
+        notice_dock_idx = 1;
+        notice_title = tr("GameChat");
+        notice_body = tr("GameChat is unavailable in Veshiru's custom HOME Menu.");
+        update();
         break;
     case 2:
-        ToggleFavoriteSelected();
+        notice_open = true;
+        notice_dock_idx = 2;
+        notice_title = tr("News");
+        notice_body = tr("Library summary: %1 title(s) detected (%2 Switch 2, %3 Switch 1).")
+                          .arg(all_entries.size())
+                          .arg(std::count_if(all_entries.begin(), all_entries.end(),
+                                             [](const GameEntry& e) { return e.is_switch2; }))
+                          .arg(std::count_if(all_entries.begin(), all_entries.end(),
+                                             [](const GameEntry& e) { return !e.is_switch2; }));
+        update();
         break;
     case 3:
-        emit ConfigureEmulatorRequested();
+        notice_open = true;
+        notice_dock_idx = 3;
+        notice_title = tr("Nintendo eShop");
+        notice_body =
+            tr("Nintendo eShop is not available in Veshiru's firmware-free HOME Menu.");
+        update();
         break;
     case 4:
+        OpenScreenshotsAlbum();
+        break;
+    case 5:
+        notice_open = true;
+        notice_dock_idx = 5;
+        notice_title = tr("GameShare");
+        notice_body = tr("GameShare is unavailable in Veshiru's custom HOME Menu.");
+        update();
+        break;
+    case 6:
+        notice_open = true;
+        notice_dock_idx = 6;
+        notice_title = tr("Controllers");
+        notice_body = tr("Controller navigation is active for Player 1 and Handheld inputs.\n"
+                         "You can adjust controller mappings in Veshiru Configure.");
+        update();
+        break;
+    case 7: {
+        CycleCategory(1);
+        const QString cat_name = category == FilterCategory::All       ? tr("All Titles")
+                                 : category == FilterCategory::Switch2 ? tr("Switch 2 Titles")
+                                 : category == FilterCategory::Switch1 ? tr("Switch 1 Titles")
+                                                                       : tr("Favorites");
+        notice_open = true;
+        notice_dock_idx = 7;
+        notice_title = tr("Virtual Game Cards — Filter");
+        notice_body = tr("Showing: %1 (%2 title(s)).\nActivate again or press L / R to switch.")
+                          .arg(cat_name)
+                          .arg(filtered_indices.size());
+        update();
+        break;
+    }
+    case 8:
+        ToggleTheme();
+        break;
+    case 9:
         reject();
         break;
     default:
         break;
     }
+}
+
+void QtHomeMenuDialog::OpenScreenshotsAlbum() {
+    album_open = true;
+    album_viewer_open = false;
+    selected_album_idx = 0;
+    album_scroll_row = 0.0;
+    target_album_scroll_row = 0.0;
+    LoadScreenshots();
+    update();
+}
+
+void QtHomeMenuDialog::LoadScreenshots() {
+    screenshots.clear();
+    album_thumb_cache.clear();
+    full_screenshot_path.clear();
+    full_screenshot_pixmap = {};
+
+    const QDir dir(ScreenshotsDirPath());
+    if (!dir.exists()) {
+        return;
+    }
+
+    const QStringList filters{QStringLiteral("*.png"), QStringLiteral("*.jpg"),
+                              QStringLiteral("*.jpeg"), QStringLiteral("*.webp"),
+                              QStringLiteral("*.bmp")};
+    const QFileInfoList files =
+        dir.entryInfoList(filters, QDir::Files | QDir::Readable, QDir::Time);
+
+    for (const QFileInfo& fi : files) {
+        ScreenshotEntry item;
+        item.file_path = fi.absoluteFilePath();
+        item.title = fi.completeBaseName();
+        item.date_text = fi.lastModified().toString(QStringLiteral("yyyy-MM-dd HH:mm"));
+
+        // Match Veshiru's screenshot naming: <16 hex title_id>_yyyy-MM-dd_hh-mm-ss-zzz
+        const QString base = fi.completeBaseName();
+        const int underscore = base.indexOf(QLatin1Char('_'));
+        if (underscore == 16) {
+            bool ok = false;
+            const u64 tid = base.left(16).toULongLong(&ok, 16);
+            if (ok) {
+                for (const auto& game : all_entries) {
+                    if (game.program_id == tid) {
+                        item.title = game.title;
+                        break;
+                    }
+                }
+                const QString stamp = base.mid(17);
+                const QDateTime dt =
+                    QDateTime::fromString(stamp, QStringLiteral("yyyy-MM-dd_hh-mm-ss-zzz"));
+                if (dt.isValid()) {
+                    item.date_text = dt.toString(QStringLiteral("yyyy-MM-dd HH:mm"));
+                }
+            }
+        }
+        screenshots.push_back(std::move(item));
+    }
+}
+
+void QtHomeMenuDialog::OpenScreenshotsFolder() {
+    const QString dir_path = ScreenshotsDirPath();
+    Common::FS::CreateDirs(dir_path.toStdString());
+    QDesktopServices::openUrl(QUrl::fromLocalFile(dir_path));
+}
+
+void QtHomeMenuDialog::OpenScreenshotInViewer(int index) {
+    if (index < 0 || index >= static_cast<int>(screenshots.size())) {
+        return;
+    }
+    selected_album_idx = index;
+    album_viewer_open = true;
+    full_screenshot_path.clear();
+    full_screenshot_pixmap = {};
+    update();
 }
 
 void QtHomeMenuDialog::ToggleFavoriteSelected() {
@@ -570,56 +988,94 @@ void QtHomeMenuDialog::ToggleFavoriteSelected() {
     ReloadEntries();
 }
 
-QPixmap QtHomeMenuDialog::GetArtForEntry(const GameEntry& entry, int target_size,
-                                         bool prefer_boxart) {
+QPixmap QtHomeMenuDialog::GetArtForEntry(const GameEntry& entry, int target_size) {
     const qreal dpr = std::max<qreal>(1.0, devicePixelRatioF());
-    const QString cache_key = QStringLiteral("%1_%2_%3")
-                                  .arg(entry.file_path)
-                                  .arg(target_size)
-                                  .arg(prefer_boxart ? 1 : 0);
+    const QString cache_key = QStringLiteral("%1_%2").arg(entry.file_path).arg(target_size);
     if (const auto it = art_cache.constFind(cache_key); it != art_cache.constEnd()) {
         return it.value();
     }
 
     QPixmap raw;
-    if (prefer_boxart && entry.program_id != 0) {
-        const std::string slug =
-            QtCommon::Boxart::GetSlug(entry.program_id, entry.title.toStdString());
-        const auto cover = QtCommon::Boxart::FindCover(entry.program_id, slug);
-        if (!cover.empty()) {
-            raw.loadFromData(cover.data(), static_cast<uint>(cover.size()));
-        }
-    }
-    if (raw.isNull() && !entry.raw_icon_bytes.isEmpty()) {
+    if (!entry.raw_icon_bytes.isEmpty()) {
         raw.loadFromData(entry.raw_icon_bytes);
     }
 
     QPixmap formatted;
+    const qreal radius = std::clamp(target_size * 0.06, 10.0, 24.0);
     if (!raw.isNull()) {
-        const int w = target_size;
-        const int h = prefer_boxart ? static_cast<int>(target_size * 1.35) : target_size;
-        formatted = RoundedPixmap(raw, w, h, prefer_boxart ? 12.0 : 18.0, dpr);
+        formatted = RoundedPixmap(raw, target_size, target_size, radius, dpr);
     } else {
-        formatted = GetDefaultIcon(static_cast<u32>(target_size));
+        const int side = std::max(1, static_cast<int>(target_size * dpr + 0.5));
+        QImage fallback(side, side, QImage::Format_ARGB32_Premultiplied);
+        fallback.fill(Qt::transparent);
+        QPainter fp(&fallback);
+        fp.setRenderHint(QPainter::Antialiasing);
+        const auto tok = ThemeTokens(dark_theme);
+        fp.setPen(QPen(tok.border, std::max<qreal>(1.0, dpr)));
+        fp.setBrush(tok.surface);
+        fp.drawRoundedRect(QRectF(0.5, 0.5, side - 1.0, side - 1.0), radius * dpr, radius * dpr);
+        QFont ff = font();
+        ff.setPixelSize(std::max(12, side / 8));
+        ff.setWeight(QFont::DemiBold);
+        fp.setFont(ff);
+        fp.setPen(tok.text_secondary);
+        fp.drawText(QRectF(side * 0.1, side * 0.1, side * 0.8, side * 0.8),
+                    Qt::AlignCenter | Qt::TextWordWrap, entry.title);
+        fp.end();
+        formatted = QPixmap::fromImage(fallback);
+        formatted.setDevicePixelRatio(dpr);
     }
 
     art_cache.insert(cache_key, formatted);
     return formatted;
 }
 
+QPixmap QtHomeMenuDialog::GetScreenshotThumbnail(const QString& file_path, int w, int h) {
+    const qreal dpr = std::max<qreal>(1.0, devicePixelRatioF());
+    const QString key = QStringLiteral("%1_%2x%3").arg(file_path).arg(w).arg(h);
+    if (const auto it = album_thumb_cache.constFind(key); it != album_thumb_cache.constEnd()) {
+        return it.value();
+    }
+    QPixmap raw(file_path);
+    if (raw.isNull()) {
+        return {};
+    }
+    QPixmap rounded = RoundedPixmap(raw, w, h, 10.0, dpr);
+    album_thumb_cache.insert(key, rounded);
+    return rounded;
+}
+
+QPixmap QtHomeMenuDialog::GetScreenshotFull(const QString& file_path) {
+    if (full_screenshot_path == file_path && !full_screenshot_pixmap.isNull()) {
+        return full_screenshot_pixmap;
+    }
+    full_screenshot_path = file_path;
+    full_screenshot_pixmap = QPixmap(file_path);
+    return full_screenshot_pixmap;
+}
+
 void QtHomeMenuDialog::UpdateAnimations() {
-    focus_phase += 0.06;
+    focus_phase += 0.045;
     if (focus_phase > 6.2831853) {
         focus_phase -= 6.2831853;
     }
 
     bool dirty = false;
-    const double diff = target_scroll_pos - scroll_pos;
-    if (std::abs(diff) > 0.001) {
-        scroll_pos += diff * 0.24;
+    const double diff = target_scroll_px - scroll_px;
+    if (std::abs(diff) > 0.4) {
+        scroll_px += diff * 0.24;
         dirty = true;
-    } else if (scroll_pos != target_scroll_pos) {
-        scroll_pos = target_scroll_pos;
+    } else if (scroll_px != target_scroll_px) {
+        scroll_px = target_scroll_px;
+        dirty = true;
+    }
+
+    const double adiff = target_album_scroll_row - album_scroll_row;
+    if (std::abs(adiff) > 0.005) {
+        album_scroll_row += adiff * 0.25;
+        dirty = true;
+    } else if (album_scroll_row != target_album_scroll_row) {
+        album_scroll_row = target_album_scroll_row;
         dirty = true;
     }
 
@@ -633,7 +1089,7 @@ void QtHomeMenuDialog::UpdateAnimations() {
         dirty = true;
     }
 
-    if (style == FlowStyle::Home || dirty) {
+    if (dirty || !album_open) {
         update();
     }
 }
@@ -647,653 +1103,398 @@ void QtHomeMenuDialog::paintEvent(QPaintEvent*) {
     tile_targets.clear();
     ui_targets.clear();
 
-    if (presentation == Presentation::Switch2) {
-        PaintSwitch2Home(p);
-        if (sheet_anim > 0.01 && !filtered_indices.empty()) {
-            PaintGameSheet(p);
-        }
-        return;
-    }
-
-    PaintBackground(p);
-    PaintTopBar(p);
-    PaintCategoryPills(p);
-
-    if (filtered_indices.empty()) {
-        PaintEmptyState(p);
-    } else {
-        switch (style) {
-        case FlowStyle::Home:
-            PaintHomeStyle(p);
-            break;
-        case FlowStyle::Shelf:
-            PaintShelfOrCoverflowStyle(p, false);
-            break;
-        case FlowStyle::Coverflow:
-            PaintShelfOrCoverflowStyle(p, true);
-            break;
-        case FlowStyle::Grid:
-            PaintGridStyle(p);
-            break;
-        case FlowStyle::Carousel:
-            PaintCarouselStyle(p);
-            break;
-        }
-    }
-
-    PaintBottomDock(p);
+    PaintSwitch2Home(p);
 
     if (sheet_anim > 0.01 && !filtered_indices.empty()) {
         PaintGameSheet(p);
     }
+    if (album_open) {
+        PaintScreenshotsAlbum(p);
+    }
+    if (notice_open) {
+        PaintNoticeOverlay(p);
+    }
 }
 
 void QtHomeMenuDialog::PaintSwitch2Home(QPainter& p) {
-    p.fillRect(rect(), QColor(25, 25, 25));
+    const auto tok = ThemeTokens(dark_theme);
+    p.fillRect(rect(), tok.bg);
 
-    const QRectF profile(45, 34, 48, 48);
-    if (!profile_avatar.isNull()) {
-        const auto avatar = RoundedPixmap(profile_avatar, 48, 48, 24, devicePixelRatioF());
-        p.drawPixmap(profile, avatar, avatar.rect());
-    } else {
-        p.setBrush(QColor(75, 75, 75));
-        p.setPen(Qt::NoPen);
-        p.drawEllipse(profile);
-    }
-    ui_targets.push_back({profile, -1, QStringLiteral("profile")});
-
-    QFont clock = font();
-    clock.setPixelSize(21);
-    clock.setWeight(QFont::DemiBold);
-    p.setFont(clock);
-    p.setPen(QColor(235, 235, 235));
-    p.drawText(QRectF(width() - 180, 35, 135, 35), Qt::AlignRight | Qt::AlignVCenter,
-               QTime::currentTime().toString(QStringLiteral("HH:mm")));
-
-    const int tile_size =
-        std::clamp(static_cast<int>(std::min(width() / 5.1, height() * 0.36)), 120, 300);
-    const double step = tile_size + 14.0;
-    const double row_y = height() * 0.29;
-    const double center_x = width() * 0.5;
-    if (!filtered_indices.empty()) {
-        const auto& current = all_entries[filtered_indices[selected_idx]];
-        QFont title = font();
-        title.setPixelSize(22);
-        title.setWeight(QFont::DemiBold);
-        p.setFont(title);
-        p.setPen(QColor(75, 199, 233));
-        p.drawText(QRectF(50, row_y - 50, width() - 100, 35), Qt::AlignCenter,
-                   p.fontMetrics().elidedText(current.title, Qt::ElideRight, width() - 120));
-        for (int i = 0; i < static_cast<int>(filtered_indices.size()); ++i) {
-            const double x =
-                center_x + (static_cast<double>(i) - scroll_pos) * step - tile_size / 2.0;
-            if (x + tile_size < 0 || x > width()) {
-                continue;
-            }
-            const QRectF tile(x, row_y, tile_size, tile_size);
-            const auto art = GetArtForEntry(all_entries[filtered_indices[i]], tile_size, false);
-            p.drawPixmap(tile, art, art.rect());
-            if (i == selected_idx && selected_dock_action < 0) {
-                QLinearGradient ring(tile.topLeft(), tile.bottomRight());
-                ring.setColorAt(0.0, QColor(131, 207, 255));
-                ring.setColorAt(0.48, QColor(222, 161, 227));
-                ring.setColorAt(1.0, QColor(43, 119, 248));
-                p.setBrush(Qt::NoBrush);
-                p.setPen(QPen(QBrush(ring), 4));
-                p.drawRoundedRect(tile.adjusted(-5, -5, 5, 5), 16, 16);
-            }
-            tile_targets.push_back({tile, i, {}});
-        }
-    } else {
-        QFont empty = font();
-        empty.setPixelSize(20);
-        p.setFont(empty);
-        p.setPen(QColor(185, 185, 185));
-        p.drawText(QRectF(45, row_y, width() - 90, tile_size), Qt::AlignCenter,
-                   tr("No games in this view. Add a game directory or change the filter."));
-    }
+    PaintTopBar(p);
+    PaintTileRow(p);
     PaintSwitch2Dock(p);
-}
-
-void QtHomeMenuDialog::PaintSwitch2Dock(QPainter& p) {
-    struct DockItem {
-        QString glyph;
-        QString name;
-        QColor color;
-    };
-    const std::array<DockItem, HomeMenuNavigation::Switch2DockActionCount> items{{
-        {QStringLiteral("≡"), tr("Game options"), QColor(243, 143, 89)},
-        {QStringLiteral("▦"), tr("Change filter"), QColor(93, 195, 127)},
-        {QStringLiteral("★"), tr("Favorite"), QColor(235, 198, 98)},
-        {QStringLiteral("⚙"), tr("Settings"), QColor(186, 190, 198)},
-        {QStringLiteral("⏻"), tr("Exit"), QColor(186, 190, 198)},
-    }};
-    const double diameter = 48.0;
-    const double spacing = 28.0;
-    const double dock_w = items.size() * diameter + (items.size() - 1) * spacing + 42.0;
-    const QRectF dock((width() - dock_w) / 2, height() * 0.72, dock_w, 76);
-    p.setPen(Qt::NoPen);
-    p.setBrush(QColor(44, 44, 44));
-    p.drawRoundedRect(dock, 38, 38);
-    QFont glyph_font = font();
-    glyph_font.setPixelSize(27);
-    p.setFont(glyph_font);
-    for (int i = 0; i < static_cast<int>(items.size()); ++i) {
-        const QRectF button(dock.left() + 21 + i * (diameter + spacing), dock.top() + 14, diameter,
-                            diameter);
-        if (selected_dock_action == i) {
-            p.setBrush(QColor(64, 64, 64));
-            p.setPen(QPen(QColor(95, 200, 235), 2));
-            p.drawEllipse(button);
-        }
-        p.setPen(items[i].color);
-        p.drawText(button, Qt::AlignCenter, items[i].glyph);
-        ui_targets.push_back({button, i, QStringLiteral("switch2_dock")});
-    }
-    QFont footer = font();
-    footer.setPixelSize(14);
-    p.setFont(footer);
-    p.setPen(QColor(225, 225, 225));
-    const QString hint = selected_dock_action >= 0 ? items[selected_dock_action].name
-                                                   : tr("+ Options     A Select     B Back");
-    p.drawText(QRectF(35, height() - 45, width() - 70, 25), Qt::AlignRight | Qt::AlignVCenter,
-               hint);
-}
-
-void QtHomeMenuDialog::PaintBackground(QPainter& p) {
-    const auto tok = TokensForTheme(theme);
-    QLinearGradient bg(0, 0, 0, height());
-    bg.setColorAt(0.0, tok.bg_top);
-    bg.setColorAt(1.0, tok.bg_bottom);
-    p.fillRect(rect(), bg);
-
-    QRadialGradient glow(width() * 0.5, height() * 0.36, std::max(width(), height()) * 0.55);
-    glow.setColorAt(0.0, tok.bg_glow);
-    glow.setColorAt(1.0, Qt::transparent);
-    p.fillRect(rect(), glow);
+    PaintFooter(p);
 }
 
 void QtHomeMenuDialog::PaintTopBar(QPainter& p) {
-    const auto tok = TokensForTheme(theme);
-    const int margin = 32;
+    const auto tok = ThemeTokens(dark_theme);
+    const qreal avatar_d = std::clamp(height() * 0.068, 40.0, 74.0);
+    const qreal top_y = height() * 0.046;
+    const qreal left_x = width() * 0.042;
+    const qreal dpr = std::max<qreal>(1.0, devicePixelRatioF());
 
-    // Profile pill (top-left, Switch 1 style)
-    const QRectF profile_rect(margin, 20, 220, 44);
-    p.setPen(QPen(hovered_action == QStringLiteral("profile") ? tok.accent : tok.border, 1.2));
-    p.setBrush(tok.surface);
-    p.drawRoundedRect(profile_rect, 22, 22);
+    // Top-left user profile icon(s)
+    for (int i = 0; i < static_cast<int>(profiles.size()); ++i) {
+        const qreal x = left_x + i * (avatar_d + avatar_d * 0.28);
+        const QRectF badge_rect(x, top_y, avatar_d, avatar_d);
+        const bool is_active = (i == active_profile_pos);
 
-    if (!profile_avatar.isNull()) {
-        const qreal dpr = std::max<qreal>(1.0, devicePixelRatioF());
-        const QPixmap circ = RoundedPixmap(profile_avatar, 32, 32, 16, dpr);
-        p.drawPixmap(QRectF(profile_rect.left() + 6, profile_rect.top() + 6, 32, 32), circ,
-                     circ.rect());
+        if (!dark_theme) {
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor(0, 0, 0, 22));
+            p.drawEllipse(badge_rect.translated(0, 1.5).adjusted(-2, -2, 2, 2));
+        }
+
+        p.setPen(QPen(is_active ? tok.profile_ring : tok.border, is_active ? 2.5 : 1.5));
+        p.setBrush(tok.surface);
+        p.drawEllipse(badge_rect.adjusted(-1.5, -1.5, 1.5, 1.5));
+
+        if (!profiles[i].avatar.isNull()) {
+            const auto avatar = RoundedPixmap(profiles[i].avatar, static_cast<int>(avatar_d),
+                                              static_cast<int>(avatar_d), avatar_d * 0.5, dpr);
+            p.drawPixmap(badge_rect, avatar, avatar.rect());
+        }
+        ui_targets.push_back({badge_rect.adjusted(-4, -4, 4, 4), i, QStringLiteral("profile")});
     }
-    QFont pf = font();
-    pf.setPixelSize(14);
-    pf.setWeight(QFont::DemiBold);
-    p.setFont(pf);
-    p.setPen(tok.text_primary);
-    p.drawText(QRectF(profile_rect.left() + 46, profile_rect.top(), profile_rect.width() - 56, 44),
-               Qt::AlignVCenter | Qt::AlignLeft,
-               p.fontMetrics().elidedText(profile_name, Qt::ElideRight, 160));
-    ui_targets.push_back({profile_rect, -1, QStringLiteral("profile")});
 
-    // Top-right status cluster: counter + style badge + clock + battery pill
-    const QString clock_str = QTime::currentTime().toString(QStringLiteral("HH:mm"));
-    QFont cf = font();
-    cf.setPixelSize(18);
-    cf.setWeight(QFont::DemiBold);
-    p.setFont(cf);
-    p.setPen(tok.text_primary);
-    const QRectF clock_rect(width() - margin - 130, 20, 72, 44);
-    p.drawText(clock_rect, Qt::AlignVCenter | Qt::AlignRight, clock_str);
+    // Top-right status cluster: Clock + Wi-Fi + Battery
+    const qreal right_margin = width() * 0.042;
+    const qreal status_cy = top_y + avatar_d * 0.44;
+    const qreal bat_w = std::clamp(height() * 0.036, 26.0, 40.0);
+    const qreal bat_h = bat_w * 0.54;
+    const qreal bat_x = width() - right_margin - bat_w - 3.0;
+    const QRectF bat_rect(bat_x, status_cy - bat_h * 0.5, bat_w, bat_h);
 
-    // Battery icon
-    const QRectF bat_body(width() - margin - 46, 33, 32, 18);
+    // Battery outline + terminal nub + green charging fill + bolt
     p.setPen(QPen(tok.text_primary, 1.6));
     p.setBrush(Qt::NoBrush);
-    p.drawRoundedRect(bat_body, 3, 3);
-    p.setBrush(tok.text_primary);
+    p.drawRoundedRect(bat_rect, 3.0, 3.0);
     p.setPen(Qt::NoPen);
-    p.drawRect(QRectF(bat_body.right() + 1, bat_body.top() + 5, 3, 8));
-    p.setBrush(tok.accent_secondary);
-    p.drawRoundedRect(bat_body.adjusted(3, 3, -3, -3), 1.5, 1.5);
+    p.setBrush(tok.text_primary);
+    p.drawRoundedRect(QRectF(bat_rect.right() + 1.0, status_cy - bat_h * 0.22, 3.0, bat_h * 0.44),
+                      1.0, 1.0);
 
-    // Style & count chip next to clock
-    QFont sf = font();
-    sf.setPixelSize(12);
-    sf.setWeight(QFont::DemiBold);
-    p.setFont(sf);
-    const QString meta = filtered_indices.empty()
-                             ? tr("%1 · 0 games").arg(StyleLabel(style))
-                             : tr("%1 · %2 / %3")
-                                   .arg(StyleLabel(style))
-                                   .arg(selected_idx + 1)
-                                   .arg(filtered_indices.size());
-    const int meta_w = p.fontMetrics().horizontalAdvance(meta) + 24;
-    const QRectF meta_rect(clock_rect.left() - meta_w - 14, 26, meta_w, 32);
-    p.setPen(QPen(tok.border, 1));
-    p.setBrush(tok.surface);
-    p.drawRoundedRect(meta_rect, 16, 16);
-    p.setPen(tok.text_secondary);
-    p.drawText(meta_rect, Qt::AlignCenter, meta);
-    ui_targets.push_back({meta_rect, -1, QStringLiteral("style")});
+    const QRectF bat_fill = bat_rect.adjusted(2.5, 2.5, -2.5, -2.5);
+    p.setBrush(QColor(89, 216, 103));
+    p.drawRoundedRect(bat_fill, 1.5, 1.5);
+
+    // Subtle lightning bolt inside battery
+    QPainterPath bolt;
+    const QPointF bc = bat_rect.center();
+    bolt.moveTo(bc.x() + bat_h * 0.06, bc.y() - bat_h * 0.28);
+    bolt.lineTo(bc.x() - bat_h * 0.14, bc.y() + bat_h * 0.02);
+    bolt.lineTo(bc.x() + bat_h * 0.02, bc.y() + bat_h * 0.02);
+    bolt.lineTo(bc.x() - bat_h * 0.06, bc.y() + bat_h * 0.28);
+    bolt.lineTo(bc.x() + bat_h * 0.16, bc.y() - bat_h * 0.02);
+    bolt.lineTo(bc.x() - bat_h * 0.01, bc.y() - bat_h * 0.02);
+    bolt.closeSubpath();
+    p.setBrush(dark_theme ? QColor(24, 24, 24) : QColor(255, 255, 255));
+    p.drawPath(bolt);
+
+    // Wi-Fi arcs
+    const qreal wifi_r = bat_h * 0.88;
+    const qreal wifi_cx = bat_x - wifi_r * 1.45;
+    const qreal wifi_by = status_cy + bat_h * 0.36;
+    p.setPen(QPen(tok.text_primary, std::max<qreal>(1.6, bat_h * 0.11), Qt::SolidLine,
+                  Qt::RoundCap));
+    p.setBrush(Qt::NoBrush);
+    for (int arc = 0; arc < 3; ++arc) {
+        const qreal r = wifi_r * (0.42 + arc * 0.28);
+        p.drawArc(QRectF(wifi_cx - r, wifi_by - r, r * 2.0, r * 2.0), 48 * 16, 84 * 16);
+    }
+    p.setPen(Qt::NoPen);
+    p.setBrush(tok.text_primary);
+    p.drawEllipse(QPointF(wifi_cx, wifi_by - 1.5), bat_h * 0.10, bat_h * 0.10);
+
+    // Clock (respecting 12h AM/PM or 24h)
+    const QTime now = QTime::currentTime();
+    const bool use_12h =
+        QLocale::system().timeFormat(QLocale::ShortFormat).contains(QStringLiteral("AP"),
+                                                                    Qt::CaseInsensitive);
+    const int clock_px = std::clamp(static_cast<int>(height() * 0.028), 16, 30);
+    QFont clock_font = font();
+    clock_font.setPixelSize(clock_px);
+    clock_font.setWeight(QFont::DemiBold);
+    p.setFont(clock_font);
+    p.setPen(tok.text_primary);
+
+    const qreal clock_right = wifi_cx - wifi_r * 1.35;
+    if (use_12h) {
+        const QString time_str = now.toString(QStringLiteral("h:mm"));
+        const QString ap_str = now.toString(QStringLiteral("AP"));
+        QFont ap_font = font();
+        ap_font.setPixelSize(std::max(10, static_cast<int>(clock_px * 0.56)));
+        ap_font.setWeight(QFont::Bold);
+
+        const int ap_w = QFontMetrics(ap_font).horizontalAdvance(ap_str);
+        const int time_w = QFontMetrics(clock_font).horizontalAdvance(time_str);
+        p.drawText(QRectF(clock_right - ap_w - 4 - time_w - 8, status_cy - clock_px * 0.65,
+                          time_w + 8, clock_px * 1.3),
+                   Qt::AlignRight | Qt::AlignVCenter, time_str);
+        p.setFont(ap_font);
+        p.drawText(QRectF(clock_right - ap_w, status_cy - clock_px * 0.42, ap_w + 2,
+                          clock_px * 1.0),
+                   Qt::AlignLeft | Qt::AlignVCenter, ap_str);
+    } else {
+        const QString time_str = now.toString(QStringLiteral("HH:mm"));
+        const int time_w = p.fontMetrics().horizontalAdvance(time_str);
+        p.drawText(QRectF(clock_right - time_w - 8, status_cy - clock_px * 0.65, time_w + 8,
+                          clock_px * 1.3),
+                   Qt::AlignRight | Qt::AlignVCenter, time_str);
+    }
 }
 
-void QtHomeMenuDialog::PaintCategoryPills(QPainter& p) {
-    const auto tok = TokensForTheme(theme);
-    struct Pill {
-        FilterCategory cat;
-        QString label;
-        QString action;
-    };
-    const std::array<Pill, 4> pills{{
-        {FilterCategory::All, tr("All"), QStringLiteral("cat_all")},
-        {FilterCategory::Switch2, tr("Switch 2"), QStringLiteral("cat_sw2")},
-        {FilterCategory::Switch1, tr("Switch 1"), QStringLiteral("cat_sw1")},
-        {FilterCategory::Favorites, tr("Favorites"), QStringLiteral("cat_fav")},
-    }};
+void QtHomeMenuDialog::PaintTileRow(QPainter& p) {
+    const auto tok = ThemeTokens(dark_theme);
+    const double tile_size = std::clamp(std::min(width() * 0.196, height() * 0.368), 116.0, 405.0);
+    const double gap = std::max(7.0, tile_size * 0.035);
+    const double step = tile_size + gap;
+    const double row_y = height() * 0.265;
+    const double left_margin = width() * 0.075;
+    const double radius = std::clamp(tile_size * 0.06, 10.0, 24.0);
 
-    QFont f = font();
-    f.setPixelSize(13);
-    f.setWeight(QFont::DemiBold);
-    p.setFont(f);
+    const int game_count = static_cast<int>(filtered_indices.size());
+    const int min_slots =
+        std::max(6, static_cast<int>(std::ceil((width() - left_margin + scroll_px) / step)) + 1);
+    const int slot_count = std::max(game_count, min_slots);
 
-    double total_w = 0.0;
-    std::array<double, 4> widths{};
-    for (size_t i = 0; i < pills.size(); ++i) {
-        widths[i] = p.fontMetrics().horizontalAdvance(pills[i].label) + 28.0;
-        total_w += widths[i];
+    // Floating title above selected game tile
+    if (!filtered_indices.empty() && selected_dock_action < 0) {
+        const auto& current = all_entries[filtered_indices[selected_idx]];
+        const double selected_left = left_margin + selected_idx * step - scroll_px;
+        const int title_px = std::clamp(static_cast<int>(height() * 0.026), 15, 28);
+        QFont title_font = font();
+        title_font.setPixelSize(title_px);
+        title_font.setWeight(QFont::DemiBold);
+        p.setFont(title_font);
+
+        const qreal icon_w = title_px * 0.60;
+        const qreal icon_h = title_px * 0.80;
+        const qreal title_y = row_y - title_px * 1.75;
+        const qreal max_w = std::max<qreal>(tile_size * 1.4, width() * 0.52);
+        const QString elided =
+            p.fontMetrics().elidedText(current.title, Qt::ElideRight, static_cast<int>(max_w));
+        const qreal text_w = p.fontMetrics().horizontalAdvance(elided);
+        const qreal total_w = icon_w + 8.0 + text_w;
+        const qreal title_x = std::clamp(selected_left, left_margin * 0.5,
+                                         std::max(left_margin * 0.5, width() - total_w - 24.0));
+
+        PaintGameCardBadge(p, QRectF(title_x, title_y + (title_px - icon_h) * 0.5, icon_w, icon_h),
+                           tok.accent_text);
+        p.setPen(tok.accent_text);
+        p.drawText(QRectF(title_x + icon_w + 8.0, title_y - 2.0, text_w + 6.0, title_px + 8.0),
+                   Qt::AlignLeft | Qt::AlignVCenter, elided);
     }
-    total_w += 10.0 * 3.0;
 
-    double x = (width() - total_w) * 0.5;
-    const double y = 26.0;
-    for (size_t i = 0; i < pills.size(); ++i) {
-        const QRectF r(x, y, widths[i], 32);
-        const bool active = category == pills[i].cat;
-        const bool hovered = hovered_action == pills[i].action;
-        p.setPen(QPen(active ? tok.accent : (hovered ? tok.accent_secondary : tok.border),
-                      active ? 1.6 : 1.0));
-        p.setBrush(active ? QColor(tok.accent.red(), tok.accent.green(), tok.accent.blue(), 42)
-                          : tok.surface);
-        p.drawRoundedRect(r, 16, 16);
-        p.setPen(active ? tok.text_primary : tok.text_secondary);
-        p.drawText(r, Qt::AlignCenter, pills[i].label);
-        ui_targets.push_back({r, static_cast<int>(i), pills[i].action});
-        x += widths[i] + 10.0;
-    }
-}
-
-void QtHomeMenuDialog::PaintHomeStyle(QPainter& p) {
-    const auto tok = TokensForTheme(theme);
-    const int tile_size = std::clamp(width() / 6, 152, 208);
-    const int gap = 22;
-    const int step = tile_size + gap;
-    const double center_x = width() * 0.5;
-    const double row_y = height() * 0.45 - tile_size * 0.5;
-    const int count = static_cast<int>(filtered_indices.size());
-
-    // Floating title above the selected tile (Switch 1 HOME Menu signature)
-    const auto& active_entry = all_entries[filtered_indices[selected_idx]];
-    QFont tf = font();
-    tf.setPixelSize(26);
-    tf.setWeight(QFont::Bold);
-    p.setFont(tf);
-    p.setPen(tok.accent_secondary);
-    const QRectF title_rect(48, row_y - 68, width() - 96, 36);
-    p.drawText(title_rect, Qt::AlignCenter,
-               p.fontMetrics().elidedText(active_entry.title, Qt::ElideRight, width() - 120));
-
-    QFont subf = font();
-    subf.setPixelSize(13);
-    p.setFont(subf);
-    p.setPen(tok.text_secondary);
-    QStringList subtitle_parts;
-    if (!active_entry.version.isEmpty()) {
-        subtitle_parts << tr("v%1").arg(active_entry.version);
-    }
-    if (!active_entry.file_type.isEmpty()) {
-        subtitle_parts << active_entry.file_type;
-    }
-    if (!active_entry.play_time_text.isEmpty()) {
-        subtitle_parts << active_entry.play_time_text;
-    }
-    p.drawText(QRectF(48, row_y - 32, width() - 96, 22), Qt::AlignCenter,
-               subtitle_parts.join(QStringLiteral("  ·  ")));
-
-    for (int i = 0; i < count; ++i) {
-        const double offset = static_cast<double>(i) - scroll_pos;
-        const double x = center_x + offset * step - tile_size * 0.5;
-        if (x + tile_size < -80 || x > width() + 80) {
+    // Tiles & empty Switch 2 placeholder slots
+    for (int i = 0; i < slot_count; ++i) {
+        const double x = left_margin + i * step - scroll_px;
+        if (x + tile_size < -30.0 || x > width() + 30.0) {
             continue;
         }
-        const bool is_selected = (i == selected_idx);
-        const bool is_hovered = (i == hovered_tile_idx);
-        const double scale = is_selected ? 1.06 : (is_hovered ? 1.02 : 0.96);
-        const double w = tile_size * scale;
-        const double h = tile_size * scale;
-        const QRectF rect(x + (tile_size - w) * 0.5, row_y + (tile_size - h) * 0.5, w, h);
+        const QRectF tile(x, row_y, tile_size, tile_size);
 
-        // Soft drop shadow
-        p.setPen(Qt::NoPen);
-        p.setBrush(QColor(0, 0, 0, is_selected ? 110 : 65));
-        p.drawRoundedRect(rect.translated(0, is_selected ? 10 : 6), 20, 20);
+        if (i < game_count) {
+            const auto art = GetArtForEntry(all_entries[filtered_indices[i]],
+                                            static_cast<int>(tile_size));
+            p.drawPixmap(tile, art, art.rect());
 
-        // Tile frame
-        p.setBrush(tok.surface);
-        p.setPen(QPen(tok.border, 1.5));
-        p.drawRoundedRect(rect, 18, 18);
+            const bool is_selected = (i == selected_idx && selected_dock_action < 0);
+            const bool is_hovered = (i == hovered_tile_idx && !is_selected);
+            if (is_selected) {
+                const qreal ring_pad = std::max(3.5, tile_size * 0.015);
+                const QRectF ring_rect = tile.adjusted(-ring_pad, -ring_pad, ring_pad, ring_pad);
+                const QLinearGradient ring = MakeSwitch2FocusGradient(ring_rect, focus_phase);
+                p.setBrush(Qt::NoBrush);
+                p.setPen(QPen(QBrush(ring), std::max(3.0, tile_size * 0.014)));
+                p.drawRoundedRect(ring_rect, radius + ring_pad, radius + ring_pad);
+            } else if (is_hovered) {
+                p.setBrush(Qt::NoBrush);
+                p.setPen(QPen(tok.border, 2.0));
+                p.drawRoundedRect(tile.adjusted(-2, -2, 2, 2), radius + 2, radius + 2);
+            }
 
-        const QPixmap art = GetArtForEntry(all_entries[filtered_indices[i]],
-                                           static_cast<int>(w) - 8, false);
-        const QRectF inner = rect.adjusted(4, 4, -4, -4);
-        p.drawPixmap(inner, art, art.rect());
-
-        // Top badges (SW2 + Favorite + Compat)
-        const auto& e = all_entries[filtered_indices[i]];
-        if (e.is_switch2) {
-            const QRectF badge(inner.left() + 8, inner.top() + 8, 38, 20);
-            p.setPen(Qt::NoPen);
-            p.setBrush(QColor(0x0a, 0x15, 0x26, 210));
-            p.drawRoundedRect(badge, 6, 6);
-            QFont bf = font();
-            bf.setPixelSize(10);
-            bf.setWeight(QFont::Bold);
-            p.setFont(bf);
-            p.setPen(tok.accent_secondary);
-            p.drawText(badge, Qt::AlignCenter, QStringLiteral("SW2"));
-        }
-        if (e.is_favorite) {
-            const QRectF star_rect(inner.right() - 26, inner.top() + 8, 18, 18);
-            p.setPen(Qt::NoPen);
-            p.setBrush(QColor(0x0a, 0x15, 0x26, 200));
-            p.drawEllipse(star_rect);
-            p.setPen(QColor(0xff, 0xd1, 0x5c));
-            p.drawText(star_rect, Qt::AlignCenter, QStringLiteral("★"));
-        }
-        if (e.compat_color.isValid()) {
-            p.setPen(QPen(QColor(0x0a, 0x15, 0x26), 1.5));
-            p.setBrush(e.compat_color);
-            p.drawEllipse(QPointF(inner.right() - 14, inner.bottom() - 14), 6, 6);
-        }
-
-        // Animated Switch 1 cyan/blue focus ring
-        if (is_selected) {
-            const double pulse = 0.5 + 0.5 * std::sin(focus_phase);
-            QColor ring_color(
-                static_cast<int>(tok.ring_a.red() * (1.0 - pulse) + tok.ring_b.red() * pulse),
-                static_cast<int>(tok.ring_a.green() * (1.0 - pulse) + tok.ring_b.green() * pulse),
-                static_cast<int>(tok.ring_a.blue() * (1.0 - pulse) + tok.ring_b.blue() * pulse));
-            p.setBrush(Qt::NoBrush);
-            p.setPen(QPen(QColor(ring_color.red(), ring_color.green(), ring_color.blue(), 65), 8));
-            p.drawRoundedRect(rect.adjusted(-4, -4, 4, 4), 22, 22);
-            p.setPen(QPen(ring_color, 3.2));
-            p.drawRoundedRect(rect.adjusted(-2, -2, 2, 2), 20, 20);
-        }
-
-        tile_targets.push_back({rect, i, QStringLiteral("tile")});
-    }
-}
-
-void QtHomeMenuDialog::PaintShelfOrCoverflowStyle(QPainter& p, bool coverflow) {
-    const auto tok = TokensForTheme(theme);
-    const int cover_w = std::clamp(width() / 7, 136, 185);
-    const int cover_h = static_cast<int>(cover_w * 1.35);
-    const double center_x = width() * 0.5;
-    const double floor_y = height() * 0.58;
-    const int count = static_cast<int>(filtered_indices.size());
-
-    // Reflective shelf floor
-    QLinearGradient floor_grad(0, floor_y, 0, height() - 100);
-    floor_grad.setColorAt(0.0, tok.floor_line);
-    floor_grad.setColorAt(1.0, Qt::transparent);
-    p.fillRect(QRectF(0, floor_y, width(), height() - floor_y - 100), floor_grad);
-
-    // Draw outer-to-inner so the center cover overlaps cleanly
-    std::vector<int> order(count);
-    for (int i = 0; i < count; ++i) {
-        order[i] = i;
-    }
-    std::sort(order.begin(), order.end(), [&](int a, int b) {
-        return std::abs(a - scroll_pos) > std::abs(b - scroll_pos);
-    });
-
-    for (int i : order) {
-        const double dist = static_cast<double>(i) - scroll_pos;
-        if (std::abs(dist) > 5.5) {
-            continue;
-        }
-        const double abs_d = std::abs(dist);
-        const double scale = std::max(0.66, 1.0 - abs_d * 0.085);
-        const double spacing = coverflow ? (cover_w * 0.72) : (cover_w * 0.96);
-        const double x_shift = dist * spacing + (coverflow && abs_d > 0.01 ? (dist > 0 ? 48.0 : -48.0) : 0.0);
-
-        const double w = cover_w * scale;
-        const double h = cover_h * scale;
-        const double cx = center_x + x_shift;
-        const double top = floor_y - h;
-        const QRectF rect(cx - w * 0.5, top, w, h);
-
-        const QPixmap art = GetArtForEntry(all_entries[filtered_indices[i]], cover_w, true);
-
-        p.save();
-        QTransform xf;
-        xf.translate(cx, floor_y - h * 0.5);
-        if (coverflow && abs_d > 0.08) {
-            xf.rotate(dist > 0 ? -18.0 : 18.0, Qt::YAxis);
-        } else if (!coverflow && abs_d > 0.08) {
-            xf.rotate(dist > 0 ? -8.0 : 8.0, Qt::YAxis);
-        }
-        p.setTransform(xf);
-        const QRectF local_rect(-w * 0.5, -h * 0.5, w, h);
-        p.setPen(Qt::NoPen);
-        p.setBrush(QColor(0, 0, 0, 90));
-        p.drawRoundedRect(local_rect.translated(0, 8), 12, 12);
-        p.drawPixmap(local_rect, art, art.rect());
-        if (i == selected_idx) {
-            p.setPen(QPen(tok.accent_secondary, 3.0));
-            p.setBrush(Qt::NoBrush);
-            p.drawRoundedRect(local_rect.adjusted(-2, -2, 2, 2), 14, 14);
+            tile_targets.push_back({tile, i, QStringLiteral("tile")});
         } else {
-            p.setPen(QPen(tok.border, 1.0));
-            p.setBrush(Qt::NoBrush);
-            p.drawRoundedRect(local_rect, 12, 12);
+            p.setPen(dark_theme ? Qt::NoPen : QPen(tok.empty_tile_border, 1.0));
+            p.setBrush(tok.empty_tile);
+            p.drawRoundedRect(tile, radius, radius);
         }
-        p.restore();
-
-        tile_targets.push_back({rect, i, QStringLiteral("tile")});
     }
 
-    // Selected game title below the floor line
-    const auto& active = all_entries[filtered_indices[selected_idx]];
-    QFont tf = font();
-    tf.setPixelSize(24);
-    tf.setWeight(QFont::Bold);
-    p.setFont(tf);
-    p.setPen(tok.text_primary);
-    p.drawText(QRectF(48, floor_y + 18, width() - 96, 36), Qt::AlignCenter,
-               p.fontMetrics().elidedText(active.title, Qt::ElideRight, width() - 120));
-}
-
-void QtHomeMenuDialog::PaintGridStyle(QPainter& p) {
-    const auto tok = TokensForTheme(theme);
-    const int cols = std::max(2, (width() - 120) / 195);
-    const int card_w = 160;
-    const int card_h = 236;
-    const int gap_x = 24;
-    const int gap_y = 22;
-    const double grid_w = cols * card_w + (cols - 1) * gap_x;
-    const double start_x = (width() - grid_w) * 0.5;
-    const double start_y = 84.0 - scroll_pos * (card_h + gap_y);
-    const QRectF viewport(0, 74, width(), height() - 190);
-
-    p.save();
-    p.setClipRect(viewport);
-    const int count = static_cast<int>(filtered_indices.size());
-    for (int i = 0; i < count; ++i) {
-        const int r = i / cols;
-        const int c = i % cols;
-        const QRectF card(start_x + c * (card_w + gap_x), start_y + r * (card_h + gap_y), card_w,
-                          card_h);
-        if (card.bottom() < viewport.top() || card.top() > viewport.bottom()) {
-            continue;
-        }
-
-        const bool selected = (i == selected_idx);
-        const bool hovered = (i == hovered_tile_idx);
-        p.setBrush(selected ? tok.surface_alt : tok.surface);
-        p.setPen(QPen(selected ? tok.accent_secondary : (hovered ? tok.accent : tok.border),
-                      selected ? 2.4 : 1.0));
-        p.drawRoundedRect(card, 14, 14);
-
-        const QPixmap art = GetArtForEntry(all_entries[filtered_indices[i]], card_w - 16, true);
-        p.drawPixmap(QRectF(card.left() + 8, card.top() + 8, card_w - 16, (card_w - 16) * 1.25),
-                     art, art.rect());
-
-        QFont tf = font();
-        tf.setPixelSize(12);
-        tf.setWeight(QFont::DemiBold);
-        p.setFont(tf);
-        p.setPen(tok.text_primary);
-        p.drawText(QRectF(card.left() + 8, card.bottom() - 36, card_w - 16, 30),
-                   Qt::AlignCenter | Qt::TextWordWrap,
-                   p.fontMetrics().elidedText(all_entries[filtered_indices[i]].title,
-                                              Qt::ElideRight, (card_w - 20) * 2));
-
-        tile_targets.push_back({card, i, QStringLiteral("tile")});
+    if (filtered_indices.empty()) {
+        QFont empty_font = font();
+        empty_font.setPixelSize(std::clamp(static_cast<int>(height() * 0.022), 14, 22));
+        p.setFont(empty_font);
+        p.setPen(tok.text_secondary);
+        p.drawText(QRectF(left_margin, row_y + tile_size + 14.0, width() - left_margin * 2.0, 28.0),
+                   Qt::AlignLeft | Qt::AlignVCenter,
+                   category == FilterCategory::All
+                       ? tr("No games found. Add a game directory in Veshiru to show titles here.")
+                       : tr("No titles match this filter. Press L / R or select Virtual Game Cards "
+                            "to switch."));
     }
-    p.restore();
 }
 
-void QtHomeMenuDialog::PaintCarouselStyle(QPainter& p) {
-    const auto tok = TokensForTheme(theme);
-    const int cover_w = std::clamp(width() / 6, 150, 210);
-    const int cover_h = static_cast<int>(cover_w * 1.35);
-    const int gap = 26;
-    const double center_x = width() * 0.5;
-    const double top_y = height() * 0.44 - cover_h * 0.5;
-    const int count = static_cast<int>(filtered_indices.size());
+void QtHomeMenuDialog::PaintSwitch2Dock(QPainter& p) {
+    const auto tok = ThemeTokens(dark_theme);
 
-    for (int i = 0; i < count; ++i) {
-        const double offset = static_cast<double>(i) - scroll_pos;
-        const double x = center_x + offset * (cover_w + gap) - cover_w * 0.5;
-        if (x + cover_w < -60 || x > width() + 60) {
-            continue;
-        }
-        const bool selected = (i == selected_idx);
-        const double scale = selected ? 1.06 : 0.94;
-        const double w = cover_w * scale;
-        const double h = cover_h * scale;
-        const QRectF rect(x + (cover_w - w) * 0.5, top_y + (cover_h - h) * 0.5, w, h);
-
-        const QPixmap art = GetArtForEntry(all_entries[filtered_indices[i]], cover_w, true);
-        p.setPen(Qt::NoPen);
-        p.setBrush(QColor(0, 0, 0, 95));
-        p.drawRoundedRect(rect.translated(0, 8), 14, 14);
-        p.drawPixmap(rect, art, art.rect());
-        p.setBrush(Qt::NoBrush);
-        p.setPen(QPen(selected ? tok.accent_secondary : tok.border, selected ? 3.0 : 1.0));
-        p.drawRoundedRect(rect, 14, 14);
-
-        tile_targets.push_back({rect, i, QStringLiteral("tile")});
-    }
-
-    const auto& active = all_entries[filtered_indices[selected_idx]];
-    QFont tf = font();
-    tf.setPixelSize(22);
-    tf.setWeight(QFont::Bold);
-    p.setFont(tf);
-    p.setPen(tok.text_primary);
-    p.drawText(QRectF(48, top_y + cover_h + 26, width() - 96, 32), Qt::AlignCenter,
-               p.fontMetrics().elidedText(active.title, Qt::ElideRight, width() - 120));
-}
-
-void QtHomeMenuDialog::PaintBottomDock(QPainter& p) {
-    const auto tok = TokensForTheme(theme);
-
-    struct DockBtn {
-        QString glyph;
-        QString label;
-        QString action;
-        bool primary = false;
-    };
-    const std::array<DockBtn, 6> btns{{
-        {QStringLiteral("▶"), tr("Start"), QStringLiteral("start"), true},
-        {QStringLiteral("≡"), tr("Options"), QStringLiteral("sheet"), false},
-        {QStringLiteral("❖"), tr("Style"), QStringLiteral("style"), false},
-        {QStringLiteral("◐"), tr("Theme"), QStringLiteral("theme"), false},
-        {QStringLiteral("⚙"), tr("Settings"), QStringLiteral("settings"), false},
-        {QStringLiteral("✕"), tr("Exit"), QStringLiteral("exit"), false},
+    const std::array<QString, HomeMenuNavigation::Switch2DockActionCount> labels{{
+        tr("Nintendo Switch Online"),
+        tr("GameChat"),
+        tr("News"),
+        tr("Nintendo eShop"),
+        tr("Album"),
+        tr("GameShare"),
+        tr("Controllers"),
+        tr("Virtual Game Cards"),
+        tr("System Settings"),
+        tr("Sleep Mode"),
     }};
 
-    const double btn_d = 48.0;
-    const double spacing = 26.0;
-    const double total_w = btns.size() * btn_d + (btns.size() - 1) * spacing;
-    double x = (width() - total_w) * 0.5;
-    const double y = height() - 108.0;
+    const double dock_h = std::clamp(height() * 0.124, 58.0, 134.0);
+    const double icon_d = dock_h * 0.62;
+    const double spacing = dock_h * 0.23;
+    const double pad_x = dock_h * 0.28;
+    const double dock_w = labels.size() * icon_d + (labels.size() - 1) * spacing + pad_x * 2.0;
+    const double dock_y = height() * 0.710;
+    const QRectF dock((width() - dock_w) * 0.5, dock_y, dock_w, dock_h);
 
-    for (const auto& b : btns) {
-        const QRectF circle(x, y, btn_d, btn_d);
-        const bool hovered = hovered_action == b.action;
-        p.setPen(QPen(hovered ? tok.accent_secondary : (b.primary ? tok.accent : tok.border),
-                      hovered || b.primary ? 2.0 : 1.2));
-        p.setBrush(b.primary ? QColor(tok.accent.red(), tok.accent.green(), tok.accent.blue(), 46)
-                             : (hovered ? tok.surface_alt : tok.surface));
-        p.drawEllipse(circle);
+    if (!dark_theme) {
+        p.setPen(Qt::NoPen);
+        p.setBrush(tok.dock_shadow);
+        p.drawRoundedRect(dock.translated(0, 3), dock_h * 0.5, dock_h * 0.5);
+    }
+    p.setPen(dark_theme ? Qt::NoPen : QPen(QColor(224, 226, 230), 1.0));
+    p.setBrush(tok.dock_bg);
+    p.drawRoundedRect(dock, dock_h * 0.5, dock_h * 0.5);
 
-        QFont gf = font();
-        gf.setPixelSize(18);
-        gf.setWeight(QFont::Bold);
-        p.setFont(gf);
-        p.setPen(b.primary || hovered ? tok.accent_secondary : tok.text_primary);
-        p.drawText(circle, Qt::AlignCenter, b.glyph);
+    const int focused_idx = selected_dock_action >= 0 ? selected_dock_action : hovered_dock_idx;
+    for (int i = 0; i < static_cast<int>(labels.size()); ++i) {
+        const QRectF button(dock.left() + pad_x + i * (icon_d + spacing),
+                            dock.top() + (dock_h - icon_d) * 0.5, icon_d, icon_d);
+        const bool is_focused = (focused_idx == i);
 
-        QFont lf = font();
-        lf.setPixelSize(11);
-        p.setFont(lf);
-        p.setPen(tok.text_secondary);
-        p.drawText(QRectF(x - 10, y + btn_d + 4, btn_d + 20, 16), Qt::AlignCenter, b.label);
+        if (is_focused) {
+            p.setPen(Qt::NoPen);
+            p.setBrush(tok.dock_focus_fill);
+            p.drawEllipse(button.adjusted(-3, -3, 3, 3));
 
-        ui_targets.push_back({circle.adjusted(-6, -4, 6, 20), -1, b.action});
-        x += btn_d + spacing;
+            const QRectF ring_rect = button.adjusted(-3.5, -3.5, 3.5, 3.5);
+            const QLinearGradient ring = MakeSwitch2FocusGradient(ring_rect, focus_phase);
+            p.setBrush(Qt::NoBrush);
+            p.setPen(QPen(QBrush(ring), std::max<qreal>(2.5, dock_h * 0.026)));
+            p.drawEllipse(ring_rect);
+        }
+
+        PaintSwitch2DockIcon(p, button, i, tok);
+        ui_targets.push_back({button.adjusted(-4, -4, 4, 4), i, QStringLiteral("switch2_dock")});
     }
 
-    // Bottom separator + Switch controller legend
-    p.setPen(QPen(tok.border, 1));
-    p.drawLine(36, height() - 34, width() - 36, height() - 34);
-    QFont hf = font();
-    hf.setPixelSize(12);
-    p.setFont(hf);
-    p.setPen(tok.text_secondary);
-    p.drawText(QRectF(36, height() - 32, width() - 72, 26), Qt::AlignVCenter | Qt::AlignRight,
-               tr("A / Enter: Start    B / Esc: Back    X: Options    Y: Style    L / R: Filter    "
-                  "+ / T: Theme    − / F: Favorite"));
+    if (focused_idx >= 0 && focused_idx < static_cast<int>(labels.size())) {
+        const QRectF focused_btn(dock.left() + pad_x + focused_idx * (icon_d + spacing),
+                                 dock.top() + (dock_h - icon_d) * 0.5, icon_d, icon_d);
+        const int label_px = std::clamp(static_cast<int>(height() * 0.022), 13, 22);
+        QFont lf = font();
+        lf.setPixelSize(label_px);
+        lf.setWeight(QFont::DemiBold);
+        p.setFont(lf);
+        p.setPen(tok.accent_text);
+
+        const QString& text = labels[focused_idx];
+        const qreal tw = p.fontMetrics().horizontalAdvance(text) + 16.0;
+        const qreal lx = std::clamp(focused_btn.center().x() - tw * 0.5, 24.0,
+                                    std::max(24.0, width() - tw - 24.0));
+        p.drawText(QRectF(lx, dock.bottom() + 8.0, tw, label_px + 10.0), Qt::AlignCenter, text);
+    }
+}
+
+void QtHomeMenuDialog::PaintFooter(QPainter& p) {
+    const auto tok = ThemeTokens(dark_theme);
+    const qreal left_x = width() * 0.042;
+    const qreal footer_y = height() * 0.922;
+
+    // Bottom-left Switch 2 handheld/controller status icon + 4 player LED dots
+    const qreal led_size = std::clamp(height() * 0.0055, 3.5, 6.0);
+    const qreal led_gap = led_size * 0.65;
+    const qreal console_h = std::clamp(height() * 0.032, 20.0, 34.0);
+    const qreal console_w = console_h * 1.85;
+    const qreal led_x = left_x;
+    const qreal led_top = footer_y + (console_h - (4 * led_size + 3 * led_gap)) * 0.5;
+    for (int i = 0; i < 4; ++i) {
+        p.setPen(Qt::NoPen);
+        p.setBrush(i == 0 ? QColor(76, 217, 100) : tok.grey_icon);
+        p.drawRect(QRectF(led_x, led_top + i * (led_size + led_gap), led_size, led_size));
+    }
+
+    const qreal cx = led_x + led_size + 8.0;
+    const QRectF body(cx, footer_y, console_w, console_h);
+    p.setPen(QPen(tok.text_primary, 1.6));
+    p.setBrush(Qt::NoBrush);
+    p.drawRoundedRect(body, console_h * 0.22, console_h * 0.22);
+    const qreal jc_w = console_w * 0.22;
+    p.drawLine(QPointF(body.left() + jc_w, body.top()),
+               QPointF(body.left() + jc_w, body.bottom()));
+    p.drawLine(QPointF(body.right() - jc_w, body.top()),
+               QPointF(body.right() - jc_w, body.bottom()));
+
+    // Bottom-right circular button badges matching Switch 2 HOME Menu
+    const int footer_px = std::clamp(static_cast<int>(height() * 0.021), 13, 21);
+    QFont ff = font();
+    ff.setPixelSize(footer_px);
+    ff.setWeight(QFont::Medium);
+    p.setFont(ff);
+
+    const qreal pill_r = footer_px * 0.62;
+    const qreal cy = footer_y + console_h * 0.5;
+    qreal cursor_right = width() * 0.958;
+
+    auto draw_footer_action = [&](const QString& btn_glyph, const QString& label,
+                                  const QString& action_name) {
+        const qreal label_w = p.fontMetrics().horizontalAdvance(label);
+        const qreal total_w = pill_r * 2.0 + 8.0 + label_w;
+        const qreal start_x = cursor_right - total_w;
+        PaintButtonPill(p, QPointF(start_x + pill_r, cy), pill_r, btn_glyph, tok);
+        p.setPen(tok.text_primary);
+        p.drawText(QRectF(start_x + pill_r * 2.0 + 8.0, cy - footer_px * 0.75, label_w + 4.0,
+                          footer_px * 1.5),
+                   Qt::AlignLeft | Qt::AlignVCenter, label);
+        ui_targets.push_back({QRectF(start_x - 6, cy - pill_r - 6, total_w + 12, pill_r * 2 + 12),
+                              -1, action_name});
+        cursor_right = start_x - 28.0;
+    };
+
+    if (selected_dock_action >= 0) {
+        draw_footer_action(QStringLiteral("A"), tr("OK"), QStringLiteral("footer_ok"));
+        draw_footer_action(QStringLiteral("B"), tr("Back"), QStringLiteral("footer_back"));
+    } else if (!filtered_indices.empty()) {
+        draw_footer_action(QStringLiteral("A"), tr("OK"), QStringLiteral("start"));
+        draw_footer_action(QStringLiteral("+"), tr("Options"), QStringLiteral("sheet"));
+    } else {
+        draw_footer_action(QStringLiteral("B"), tr("Close"), QStringLiteral("exit"));
+    }
 }
 
 void QtHomeMenuDialog::PaintGameSheet(QPainter& p) {
-    const auto tok = TokensForTheme(theme);
+    const auto tok = ThemeTokens(dark_theme);
     const auto& entry = all_entries[filtered_indices[selected_idx]];
 
     p.save();
     p.setOpacity(sheet_anim);
-    p.fillRect(rect(), QColor(4, 9, 18, 185));
+    p.fillRect(rect(), tok.modal_scrim);
 
     const double sheet_w = std::min(680.0, width() - 80.0);
     const double sheet_h = 370.0;
-    const double slide = (1.0 - sheet_anim) * 28.0;
+    const double slide = (1.0 - sheet_anim) * 24.0;
     const QRectF card((width() - sheet_w) * 0.5, (height() - sheet_h) * 0.5 + slide, sheet_w,
                       sheet_h);
 
-    p.setPen(QPen(tok.accent, 1.8));
+    p.setPen(QPen(tok.border, 1.5));
     p.setBrush(tok.surface);
     p.drawRoundedRect(card, 18, 18);
 
-    const QPixmap art = GetArtForEntry(entry, 168, style != FlowStyle::Home);
-    const double art_w = 154.0;
-    const double art_h = style == FlowStyle::Home ? 154.0 : 206.0;
-    p.drawPixmap(QRectF(card.left() + 26, card.top() + 26, art_w, art_h), art, art.rect());
+    const QPixmap art = GetArtForEntry(entry, 154);
+    p.drawPixmap(QRectF(card.left() + 26, card.top() + 26, 154, 154), art, art.rect());
 
     const double info_x = card.left() + 202;
     const double info_w = card.right() - info_x - 26;
@@ -1303,7 +1504,7 @@ void QtHomeMenuDialog::PaintGameSheet(QPainter& p) {
     tf.setWeight(QFont::Bold);
     p.setFont(tf);
     p.setPen(tok.text_primary);
-    p.drawText(QRectF(info_x, card.top() + 24, info_w, 56),
+    p.drawText(QRectF(info_x, card.top() + 24, info_w - 28, 56),
                Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap, entry.title);
 
     QFont mf = font();
@@ -1332,19 +1533,16 @@ void QtHomeMenuDialog::PaintGameSheet(QPainter& p) {
         ry += 26;
     }
 
-    // Action buttons inside sheet
     struct SheetBtn {
         QString label;
         QString action;
-        bool primary = false;
     };
     const std::array<SheetBtn, HomeMenuNavigation::SheetActionCount> actions{{
-        {tr("Start Game"), QStringLiteral("sheet_launch"), true},
-        {entry.is_favorite ? tr("Unfavorite") : tr("Favorite"), QStringLiteral("sheet_favorite"),
-         false},
-        {tr("Save Folder"), QStringLiteral("sheet_saves"), false},
-        {tr("Mod Folder"), QStringLiteral("sheet_mods"), false},
-        {tr("Properties"), QStringLiteral("sheet_props"), false},
+        {tr("Start Game"), QStringLiteral("sheet_launch")},
+        {entry.is_favorite ? tr("Unfavorite") : tr("Favorite"), QStringLiteral("sheet_favorite")},
+        {tr("Save Folder"), QStringLiteral("sheet_saves")},
+        {tr("Mod Folder"), QStringLiteral("sheet_mods")},
+        {tr("Properties"), QStringLiteral("sheet_props")},
     }};
     double bx = card.left() + 26;
     const double by = card.bottom() - 64;
@@ -1354,10 +1552,14 @@ void QtHomeMenuDialog::PaintGameSheet(QPainter& p) {
         const QRectF br(bx, by, bw, 38);
         const bool selected = action_index++ == selected_sheet_action;
         const bool hov = hovered_action == a.action;
-        p.setPen(QPen(selected ? tok.accent_secondary : (hov ? tok.accent : tok.border),
-                      selected ? 2.4 : (a.primary || hov ? 1.8 : 1.0)));
-        p.setBrush(selected ? QColor(tok.accent.red(), tok.accent.green(), tok.accent.blue(), 64)
-                            : (hov ? tok.surface_alt : tok.bg_top));
+        if (selected) {
+            const QLinearGradient ring = MakeSwitch2FocusGradient(br, focus_phase);
+            p.setPen(QPen(QBrush(ring), 2.6));
+            p.setBrush(tok.surface_alt);
+        } else {
+            p.setPen(QPen(hov ? tok.accent_text : tok.border, hov ? 1.8 : 1.0));
+            p.setBrush(hov ? tok.surface_alt : tok.bg);
+        }
         p.drawRoundedRect(br, 10, 10);
         p.setPen(tok.text_primary);
         p.drawText(br, Qt::AlignCenter, a.label);
@@ -1376,30 +1578,281 @@ void QtHomeMenuDialog::PaintGameSheet(QPainter& p) {
     p.restore();
 }
 
-void QtHomeMenuDialog::PaintEmptyState(QPainter& p) {
-    const auto tok = TokensForTheme(theme);
+void QtHomeMenuDialog::PaintScreenshotsAlbum(QPainter& p) {
+    const auto tok = ThemeTokens(dark_theme);
+    p.save();
+    p.fillRect(rect(), tok.bg);
+
+    const qreal margin_x = width() * 0.045;
+    const QRectF header_rect(margin_x, 22, width() - margin_x * 2.0, 48);
+
+    // Album icon + heading
+    PaintSwitch2DockIcon(p, QRectF(header_rect.left(), header_rect.top() + 4, 40, 40), 4, tok);
+    QFont hf = font();
+    hf.setPixelSize(24);
+    hf.setWeight(QFont::DemiBold);
+    p.setFont(hf);
+    p.setPen(tok.text_primary);
+    p.drawText(QRectF(header_rect.left() + 50, header_rect.top(), 240, 48),
+               Qt::AlignLeft | Qt::AlignVCenter, tr("Album"));
+
+    QFont subf = font();
+    subf.setPixelSize(14);
+    p.setFont(subf);
+    p.setPen(tok.text_secondary);
+    const QString count_text = screenshots.empty()
+                                   ? tr("No screenshots")
+                                   : tr("%1 screenshot(s)").arg(screenshots.size());
+    p.drawText(QRectF(header_rect.left() + 145, header_rect.top() + 2, 260, 46),
+               Qt::AlignLeft | Qt::AlignVCenter, count_text);
+
+    // Top-right Open Folder & Close buttons
+    const QRectF close_btn(header_rect.right() - 36, header_rect.top() + 6, 36, 36);
+    const bool close_hov = hovered_action == QStringLiteral("album_close");
+    p.setPen(QPen(close_hov ? tok.accent_text : tok.border, 1.4));
+    p.setBrush(tok.surface);
+    p.drawEllipse(close_btn);
+    p.setPen(tok.text_primary);
+    p.drawText(close_btn, Qt::AlignCenter, QStringLiteral("✕"));
+    ui_targets.push_back({close_btn, -1, QStringLiteral("album_close")});
+
+    const QString folder_lbl = tr("Open Screenshots Folder");
+    const qreal folder_w = p.fontMetrics().horizontalAdvance(folder_lbl) + 30.0;
+    const QRectF folder_btn(close_btn.left() - folder_w - 14.0, header_rect.top() + 6, folder_w,
+                            36);
+    const bool folder_hov = hovered_action == QStringLiteral("album_open_folder");
+    p.setPen(QPen(folder_hov ? tok.accent_text : tok.border, 1.4));
+    p.setBrush(folder_hov ? tok.surface_alt : tok.surface);
+    p.drawRoundedRect(folder_btn, 18, 18);
+    p.setPen(tok.text_primary);
+    p.drawText(folder_btn, Qt::AlignCenter, folder_lbl);
+    ui_targets.push_back({folder_btn, -1, QStringLiteral("album_open_folder")});
+
+    p.setPen(QPen(tok.border, 1));
+    p.drawLine(QPointF(margin_x, 82), QPointF(width() - margin_x, 82));
+
+    const QRectF body_rect(margin_x, 96, width() - margin_x * 2.0, height() - 166);
+
+    if (screenshots.empty()) {
+        QFont ef = font();
+        ef.setPixelSize(20);
+        ef.setWeight(QFont::DemiBold);
+        p.setFont(ef);
+        p.setPen(tok.text_primary);
+        p.drawText(body_rect.adjusted(0, -40, 0, -40), Qt::AlignCenter,
+                   tr("No Veshiru screenshots found."));
+
+        QFont pf = font();
+        pf.setPixelSize(13);
+        p.setFont(pf);
+        p.setPen(tok.text_secondary);
+        p.drawText(body_rect.adjusted(0, 18, 0, 18), Qt::AlignCenter,
+                   tr("Screenshots folder: %1").arg(ScreenshotsDirPath()));
+    } else if (album_viewer_open) {
+        const auto& shot = screenshots[selected_album_idx];
+        const QPixmap full = GetScreenshotFull(shot.file_path);
+        const QRectF img_box = body_rect.adjusted(36, 8, -36, -54);
+        if (!full.isNull()) {
+            const QSizeF scaled =
+                QSizeF(full.size()).scaled(img_box.size(), Qt::KeepAspectRatio);
+            const QRectF dst(img_box.center().x() - scaled.width() * 0.5,
+                             img_box.center().y() - scaled.height() * 0.5, scaled.width(),
+                             scaled.height());
+            p.drawPixmap(dst, full, full.rect());
+        }
+
+        QFont cap_f = font();
+        cap_f.setPixelSize(15);
+        cap_f.setWeight(QFont::DemiBold);
+        p.setFont(cap_f);
+        p.setPen(tok.text_primary);
+        p.drawText(QRectF(body_rect.left(), body_rect.bottom() - 40, body_rect.width(), 32),
+                   Qt::AlignCenter,
+                   tr("%1  ·  %2  (%3 / %4)")
+                       .arg(shot.title, shot.date_text)
+                       .arg(selected_album_idx + 1)
+                       .arg(screenshots.size()));
+
+        if (selected_album_idx > 0) {
+            const QRectF prev_btn(body_rect.left(), body_rect.center().y() - 24, 42, 42);
+            p.setPen(QPen(tok.border, 1));
+            p.setBrush(tok.surface);
+            p.drawEllipse(prev_btn);
+            p.setPen(tok.text_primary);
+            p.drawText(prev_btn, Qt::AlignCenter, QStringLiteral("◀"));
+            ui_targets.push_back({prev_btn, -1, QStringLiteral("album_prev")});
+        }
+        if (selected_album_idx + 1 < static_cast<int>(screenshots.size())) {
+            const QRectF next_btn(body_rect.right() - 42, body_rect.center().y() - 24, 42, 42);
+            p.setPen(QPen(tok.border, 1));
+            p.setBrush(tok.surface);
+            p.drawEllipse(next_btn);
+            p.setPen(tok.text_primary);
+            p.drawText(next_btn, Qt::AlignCenter, QStringLiteral("▶"));
+            ui_targets.push_back({next_btn, -1, QStringLiteral("album_next")});
+        }
+    } else {
+        const int cols = std::max(2, std::min(4, (width() - 120) / 240));
+        const qreal gap = 18.0;
+        const qreal card_w = (body_rect.width() - (cols - 1) * gap) / cols;
+        const qreal thumb_h = card_w * (9.0 / 16.0);
+        const qreal card_h = thumb_h + 44.0;
+
+        p.save();
+        p.setClipRect(body_rect);
+        for (int i = 0; i < static_cast<int>(screenshots.size()); ++i) {
+            const int r = i / cols;
+            const int c = i % cols;
+            const double y = body_rect.top() + (r - album_scroll_row) * (card_h + gap);
+            if (y + card_h < body_rect.top() || y > body_rect.bottom()) {
+                continue;
+            }
+            const QRectF card(body_rect.left() + c * (card_w + gap), y, card_w, card_h);
+            const bool selected = (i == selected_album_idx);
+
+            p.setPen(Qt::NoPen);
+            p.setBrush(tok.surface);
+            p.drawRoundedRect(card, 12, 12);
+
+            const QRectF thumb_rect(card.left() + 6, card.top() + 6, card_w - 12, thumb_h - 6);
+            const QPixmap thumb = GetScreenshotThumbnail(screenshots[i].file_path,
+                                                         static_cast<int>(thumb_rect.width()),
+                                                         static_cast<int>(thumb_rect.height()));
+            if (!thumb.isNull()) {
+                p.drawPixmap(thumb_rect, thumb, thumb.rect());
+            }
+
+            QFont tf = font();
+            tf.setPixelSize(12);
+            tf.setWeight(QFont::DemiBold);
+            p.setFont(tf);
+            p.setPen(tok.text_primary);
+            p.drawText(QRectF(card.left() + 10, thumb_rect.bottom() + 4, card_w - 20, 18),
+                       Qt::AlignLeft | Qt::AlignVCenter,
+                       p.fontMetrics().elidedText(screenshots[i].title, Qt::ElideRight,
+                                                  static_cast<int>(card_w - 20)));
+
+            QFont df = font();
+            df.setPixelSize(11);
+            p.setFont(df);
+            p.setPen(tok.text_secondary);
+            p.drawText(QRectF(card.left() + 10, thumb_rect.bottom() + 21, card_w - 20, 16),
+                       Qt::AlignLeft | Qt::AlignVCenter, screenshots[i].date_text);
+
+            if (selected) {
+                const QLinearGradient ring = MakeSwitch2FocusGradient(card, focus_phase);
+                p.setBrush(Qt::NoBrush);
+                p.setPen(QPen(QBrush(ring), 3.0));
+                p.drawRoundedRect(card.adjusted(-2, -2, 2, 2), 14, 14);
+            } else {
+                p.setBrush(Qt::NoBrush);
+                p.setPen(QPen(tok.border, 1.0));
+                p.drawRoundedRect(card, 12, 12);
+            }
+
+            ui_targets.push_back({card, i, QStringLiteral("album_item")});
+        }
+        p.restore();
+    }
+
+    // Album footer bar
+    const qreal footer_y = height() - 44.0;
+    QFont ff = font();
+    ff.setPixelSize(14);
+    ff.setWeight(QFont::Medium);
+    p.setFont(ff);
+    p.setPen(tok.text_secondary);
+    const QString hint = album_viewer_open
+                             ? tr("Left / Right: Browse    X: Open Folder    B / Esc: Back to Grid")
+                             : tr("A / Enter: View    X: Open Folder    B / Esc: Back");
+    p.drawText(QRectF(margin_x, footer_y, width() - margin_x * 2.0, 26),
+               Qt::AlignRight | Qt::AlignVCenter, hint);
+    p.restore();
+}
+
+void QtHomeMenuDialog::PaintNoticeOverlay(QPainter& p) {
+    const auto tok = ThemeTokens(dark_theme);
+    p.save();
+    p.fillRect(rect(), tok.modal_scrim);
+
+    const double w = std::min(520.0, width() - 80.0);
+    const double h = 230.0;
+    const QRectF card((width() - w) * 0.5, (height() - h) * 0.5, w, h);
+
+    p.setPen(QPen(tok.border, 1.5));
+    p.setBrush(tok.surface);
+    p.drawRoundedRect(card, 18, 18);
+
+    if (notice_dock_idx >= 0) {
+        PaintSwitch2DockIcon(p, QRectF(card.left() + 24, card.top() + 22, 42, 42),
+                             notice_dock_idx, tok);
+    }
+
     QFont tf = font();
-    tf.setPixelSize(22);
-    tf.setWeight(QFont::DemiBold);
+    tf.setPixelSize(20);
+    tf.setWeight(QFont::Bold);
     p.setFont(tf);
     p.setPen(tok.text_primary);
-    p.drawText(rect().adjusted(48, -40, -48, -40), Qt::AlignCenter,
-               category == FilterCategory::All
-                   ? tr("No games found in your library.\nAdd a game directory in Veshiru to see "
-                        "titles here.")
-                   : tr("No titles match this category filter.\nPress L / R or click a tab above "
-                        "to switch filters."));
+    p.drawText(QRectF(card.left() + 78, card.top() + 24, w - 104, 38),
+               Qt::AlignLeft | Qt::AlignVCenter, notice_title);
+
+    QFont bf = font();
+    bf.setPixelSize(14);
+    p.setFont(bf);
+    p.setPen(tok.text_secondary);
+    p.drawText(QRectF(card.left() + 28, card.top() + 78, w - 56, 80),
+               Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap, notice_body);
+
+    const bool has_configure = (notice_dock_idx == 6);
+    if (has_configure) {
+        const QRectF cfg_btn(card.right() - 280, card.bottom() - 56, 148, 36);
+        const QRectF ok_btn(card.right() - 120, card.bottom() - 56, 94, 36);
+        p.setPen(QPen(tok.border, 1.2));
+        p.setBrush(tok.bg);
+        p.drawRoundedRect(cfg_btn, 10, 10);
+        p.setPen(tok.text_primary);
+        p.drawText(cfg_btn, Qt::AlignCenter, tr("Configure Input"));
+        ui_targets.push_back({cfg_btn, -1, QStringLiteral("notice_configure")});
+
+        const QLinearGradient ring = MakeSwitch2FocusGradient(ok_btn, focus_phase);
+        p.setPen(QPen(QBrush(ring), 2.4));
+        p.setBrush(tok.surface_alt);
+        p.drawRoundedRect(ok_btn, 10, 10);
+        p.setPen(tok.text_primary);
+        p.drawText(ok_btn, Qt::AlignCenter, tr("OK"));
+        ui_targets.push_back({ok_btn, -1, QStringLiteral("notice_close")});
+    } else {
+        const QRectF ok_btn(card.right() - 128, card.bottom() - 56, 102, 36);
+        const QLinearGradient ring = MakeSwitch2FocusGradient(ok_btn, focus_phase);
+        p.setPen(QPen(QBrush(ring), 2.4));
+        p.setBrush(tok.surface_alt);
+        p.drawRoundedRect(ok_btn, 10, 10);
+        p.setPen(tok.text_primary);
+        p.drawText(ok_btn, Qt::AlignCenter, tr("OK"));
+        ui_targets.push_back({ok_btn, -1, QStringLiteral("notice_close")});
+    }
+
+    p.restore();
 }
 
 void QtHomeMenuDialog::keyPressEvent(QKeyEvent* event) {
     switch (event->key()) {
     case Qt::Key_Escape:
     case Qt::Key_Backspace:
-        if (sheet_open) {
+        if (notice_open) {
+            notice_open = false;
+            update();
+        } else if (album_open) {
+            if (album_viewer_open) {
+                album_viewer_open = false;
+            } else {
+                album_open = false;
+            }
+            update();
+        } else if (sheet_open) {
             sheet_open = false;
             update();
-        } else if (presentation == Presentation::Switch2 && selected_dock_action >= 0 &&
-                   !filtered_indices.empty()) {
+        } else if (selected_dock_action >= 0 && !filtered_indices.empty()) {
             selected_dock_action = -1;
             update();
         } else {
@@ -1426,14 +1879,16 @@ void QtHomeMenuDialog::keyPressEvent(QKeyEvent* event) {
         MoveSelection(0, 1);
         return;
     case Qt::Key_Home:
-        if (!filtered_indices.empty() && !sheet_open) {
+        if (!filtered_indices.empty() && !sheet_open && !album_open && !notice_open) {
+            selected_dock_action = -1;
             selected_idx = 0;
-            target_scroll_pos = 0.0;
+            target_scroll_px = 0.0;
             update();
         }
         return;
     case Qt::Key_End:
-        if (!filtered_indices.empty() && !sheet_open) {
+        if (!filtered_indices.empty() && !sheet_open && !album_open && !notice_open) {
+            selected_dock_action = -1;
             selected_idx = static_cast<int>(filtered_indices.size()) - 1;
             ClampSelection();
             update();
@@ -1442,44 +1897,54 @@ void QtHomeMenuDialog::keyPressEvent(QKeyEvent* event) {
     case Qt::Key_Return:
     case Qt::Key_Enter:
     case Qt::Key_Space:
-        if (sheet_open) {
+        if (notice_open) {
+            notice_open = false;
+            update();
+        } else if (album_open) {
+            if (!album_viewer_open && !screenshots.empty()) {
+                OpenScreenshotInViewer(selected_album_idx);
+            }
+        } else if (sheet_open) {
             ActivateSheetAction(selected_sheet_action);
-        } else if (presentation == Presentation::Switch2 && selected_dock_action >= 0) {
-            ActivateSwitch2DockAction();
+        } else if (selected_dock_action >= 0) {
+            ActivateSwitch2DockAction(selected_dock_action);
         } else {
             LaunchSelected();
         }
         return;
     case Qt::Key_X:
+    case Qt::Key_Plus:
     case Qt::Key_I:
     case Qt::Key_Menu:
-        if (!filtered_indices.empty()) {
+        if (album_open) {
+            OpenScreenshotsFolder();
+        } else if (!notice_open && !filtered_indices.empty()) {
             sheet_open = !sheet_open;
             selected_sheet_action = 0;
             update();
         }
         return;
-    case Qt::Key_Y:
-    case Qt::Key_Tab:
-        if (presentation == Presentation::Nx2Flow) {
-            CycleStyle();
-        }
-        return;
     case Qt::Key_T:
-        if (presentation == Presentation::Nx2Flow) {
-            CycleTheme();
+        if (!album_open && !notice_open) {
+            ToggleTheme();
         }
         return;
     case Qt::Key_F:
-        ToggleFavoriteSelected();
+        if (!album_open && !notice_open) {
+            ToggleFavoriteSelected();
+        }
         return;
     case Qt::Key_BracketLeft:
     case Qt::Key_PageUp:
-        CycleCategory(-1);
+        if (!album_open && !notice_open) {
+            CycleCategory(-1);
+        }
         return;
     case Qt::Key_BracketRight:
     case Qt::Key_PageDown:
-        CycleCategory(1);
+        if (!album_open && !notice_open) {
+            CycleCategory(1);
+        }
         return;
     default:
         QDialog::keyPressEvent(event);
@@ -1489,32 +1954,80 @@ void QtHomeMenuDialog::keyPressEvent(QKeyEvent* event) {
 void QtHomeMenuDialog::mousePressEvent(QMouseEvent* event) {
     const QPointF pos = event->position();
 
-    // Check UI targets in reverse paint order (sheet buttons first when open)
     for (auto it = ui_targets.rbegin(); it != ui_targets.rend(); ++it) {
         if (!it->rect.contains(pos)) {
             continue;
         }
         const QString& act = it->action;
-        if (sheet_open && !act.startsWith(QStringLiteral("sheet_"))) {
+        if (notice_open && !act.startsWith(QStringLiteral("notice_"))) {
             continue;
+        }
+        if (album_open && !notice_open && !act.startsWith(QStringLiteral("album_"))) {
+            continue;
+        }
+        if (sheet_open && !notice_open && !album_open &&
+            !act.startsWith(QStringLiteral("sheet_"))) {
+            continue;
+        }
+
+        if (act == QStringLiteral("notice_close")) {
+            notice_open = false;
+            update();
+            return;
+        }
+        if (act == QStringLiteral("notice_configure")) {
+            notice_open = false;
+            update();
+            emit ConfigureEmulatorRequested();
+            return;
+        }
+        if (act == QStringLiteral("album_close")) {
+            if (album_viewer_open) {
+                album_viewer_open = false;
+            } else {
+                album_open = false;
+            }
+            update();
+            return;
+        }
+        if (act == QStringLiteral("album_open_folder")) {
+            OpenScreenshotsFolder();
+            return;
+        }
+        if (act == QStringLiteral("album_prev")) {
+            OpenScreenshotInViewer(selected_album_idx - 1);
+            return;
+        }
+        if (act == QStringLiteral("album_next")) {
+            OpenScreenshotInViewer(selected_album_idx + 1);
+            return;
+        }
+        if (act == QStringLiteral("album_item") && it->index >= 0) {
+            OpenScreenshotInViewer(it->index);
+            return;
         }
         if (act == QStringLiteral("switch2_dock") && it->index >= 0 &&
             it->index < HomeMenuNavigation::Switch2DockActionCount) {
             selected_dock_action = it->index;
-            ActivateSwitch2DockAction();
-            update();
+            last_dock_action = it->index;
+            ActivateSwitch2DockAction(it->index);
             return;
         }
         if (act == QStringLiteral("profile")) {
-            CycleUserProfile();
+            CycleUserProfile(it->index);
             return;
         }
-        if (act == QStringLiteral("style")) {
-            CycleStyle();
+        if (act == QStringLiteral("footer_ok")) {
+            if (selected_dock_action >= 0) {
+                ActivateSwitch2DockAction(selected_dock_action);
+            }
             return;
         }
-        if (act == QStringLiteral("theme")) {
-            CycleTheme();
+        if (act == QStringLiteral("footer_back")) {
+            if (selected_dock_action >= 0 && !filtered_indices.empty()) {
+                selected_dock_action = -1;
+                update();
+            }
             return;
         }
         if (act == QStringLiteral("start")) {
@@ -1549,22 +2062,20 @@ void QtHomeMenuDialog::mousePressEvent(QMouseEvent* event) {
             update();
             return;
         }
-        if (act == QStringLiteral("settings")) {
-            emit ConfigureEmulatorRequested();
-            return;
-        }
         if (act == QStringLiteral("exit")) {
             reject();
             return;
         }
-        if (act.startsWith(QStringLiteral("cat_")) && it->index >= 0 && it->index < 4) {
-            category = static_cast<FilterCategory>(it->index);
-            sheet_open = false;
-            RebuildFilteredEntries(SelectedPath());
-            return;
-        }
     }
 
+    if (notice_open) {
+        notice_open = false;
+        update();
+        return;
+    }
+    if (album_open) {
+        return;
+    }
     if (sheet_open) {
         sheet_open = false;
         update();
@@ -1599,14 +2110,29 @@ void QtHomeMenuDialog::mouseMoveEvent(QMouseEvent* event) {
     const QPointF pos = event->position();
     QString next_action;
     int next_tile = -1;
+    int next_dock = -1;
 
     for (auto it = ui_targets.rbegin(); it != ui_targets.rend(); ++it) {
-        if (it->rect.contains(pos)) {
-            next_action = it->action;
-            break;
+        if (!it->rect.contains(pos)) {
+            continue;
         }
+        if (notice_open && !it->action.startsWith(QStringLiteral("notice_"))) {
+            continue;
+        }
+        if (album_open && !notice_open && !it->action.startsWith(QStringLiteral("album_"))) {
+            continue;
+        }
+        if (sheet_open && !notice_open && !album_open &&
+            !it->action.startsWith(QStringLiteral("sheet_"))) {
+            continue;
+        }
+        next_action = it->action;
+        if (it->action == QStringLiteral("switch2_dock")) {
+            next_dock = it->index;
+        }
+        break;
     }
-    if (next_action.isEmpty() && !sheet_open) {
+    if (next_action.isEmpty() && !sheet_open && !album_open && !notice_open) {
         for (auto it = tile_targets.rbegin(); it != tile_targets.rend(); ++it) {
             if (it->rect.contains(pos)) {
                 next_tile = it->index;
@@ -1614,9 +2140,11 @@ void QtHomeMenuDialog::mouseMoveEvent(QMouseEvent* event) {
             }
         }
     }
-    if (next_action != hovered_action || next_tile != hovered_tile_idx) {
+    if (next_action != hovered_action || next_tile != hovered_tile_idx ||
+        next_dock != hovered_dock_idx) {
         hovered_action = next_action;
         hovered_tile_idx = next_tile;
+        hovered_dock_idx = next_dock;
         setCursor((!hovered_action.isEmpty() || hovered_tile_idx >= 0) ? Qt::PointingHandCursor
                                                                        : Qt::ArrowCursor);
         update();
@@ -1624,12 +2152,13 @@ void QtHomeMenuDialog::mouseMoveEvent(QMouseEvent* event) {
 }
 
 void QtHomeMenuDialog::mouseDoubleClickEvent(QMouseEvent* event) {
-    if (sheet_open) {
+    if (sheet_open || album_open || notice_open) {
         return;
     }
     const QPointF pos = event->position();
     for (auto it = tile_targets.rbegin(); it != tile_targets.rend(); ++it) {
         if (it->rect.contains(pos)) {
+            selected_dock_action = -1;
             selected_idx = it->index;
             ClampSelection();
             LaunchSelected();
@@ -1639,19 +2168,33 @@ void QtHomeMenuDialog::mouseDoubleClickEvent(QMouseEvent* event) {
 }
 
 void QtHomeMenuDialog::wheelEvent(QWheelEvent* event) {
-    if (sheet_open || filtered_indices.empty()) {
+    if (sheet_open || notice_open) {
         return;
     }
     const int delta = event->angleDelta().y() != 0 ? event->angleDelta().y() : event->angleDelta().x();
-    if (delta > 0) {
-        MoveSelection(style == FlowStyle::Grid ? 0 : -1, style == FlowStyle::Grid ? -1 : 0);
-    } else if (delta < 0) {
-        MoveSelection(style == FlowStyle::Grid ? 0 : 1, style == FlowStyle::Grid ? 1 : 0);
+    if (delta == 0) {
+        return;
     }
+    if (album_open) {
+        if (album_viewer_open) {
+            MoveSelection(delta > 0 ? -1 : 1, 0);
+        } else {
+            MoveSelection(0, delta > 0 ? -1 : 1);
+        }
+        return;
+    }
+    if (filtered_indices.empty()) {
+        return;
+    }
+    selected_dock_action = -1;
+    MoveSelection(delta > 0 ? -1 : 1, 0);
 }
 
 void QtHomeMenuDialog::resizeEvent(QResizeEvent* event) {
     QDialog::resizeEvent(event);
     art_cache.clear();
+    album_thumb_cache.clear();
+    target_scroll_px = ComputeTargetScrollPx();
+    scroll_px = target_scroll_px;
     update();
 }

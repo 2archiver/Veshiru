@@ -88,9 +88,9 @@ WhatsNewDialog::WhatsNewDialog(QWidget* parent) : QDialog(parent) {
                          tr("A deep-navy interface with electric-blue accents and cyan highlights "
                             "carried consistently through the game grid, search bar, loading "
                             "screen, and applets. Older themes remain in Configure > General > UI.")));
-    body->addWidget(Item(QStringLiteral("sliders"), tr("Satsuma game icons & nx2-flow Home Menu"),
+    body->addWidget(Item(QStringLiteral("sliders"), tr("Satsuma game icons & Switch 2 HOME Menu"),
                          tr("Game icons refresh automatically using Satsuma's artwork handling, "
-                            "and you can enable the optional nx2-flow Switch 1-style Home Menu "
+                            "and you can enable the optional Switch 2-inspired Home Menu "
                             "in Configure > System > Applets.")));
     body->addWidget(Item(QStringLiteral("reset"), tr("Per-game changes are marked"),
                          tr("In a game's Properties, a setting you changed for that game has an "
