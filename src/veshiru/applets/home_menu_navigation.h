@@ -39,7 +39,7 @@ constexpr Action ButtonAction(Settings::NativeButton::Values button) {
 }
 
 constexpr int SheetActionCount = 5;
-constexpr int Switch2DockActionCount = 5;
+constexpr int Switch2DockActionCount = 10;
 
 constexpr int MoveSheetSelection(int selection, int delta) {
     return std::clamp(selection + delta, 0, SheetActionCount - 1);

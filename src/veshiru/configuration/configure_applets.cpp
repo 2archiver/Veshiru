@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-#include <QComboBox>
 #include <QLabel>
 #include "common/settings.h"
 #include "core/core.h"
-#include "qt_common/config/uisettings.h"
 #include "ui_configure_applets.h"
 #include "veshiru/configuration/configuration_shared.h"
 #include "veshiru/configuration/configure_applets.h"
@@ -33,16 +31,13 @@ void ConfigureApplets::changeEvent(QEvent* event) {
 
 void ConfigureApplets::RetranslateUI() {
     ui->retranslateUi(this);
-    if (custom_home_style == nullptr) {
+    if (home_hint == nullptr) {
         return;
     }
-    custom_home_label->setText(tr("Custom HOME Menu style"));
-    custom_home_style->setItemText(0, tr("nx2-flow"));
-    custom_home_style->setItemText(1, tr("Switch 2-inspired"));
     home_hint->setText(
-        tr("Set HOME Menu to Custom frontend and choose a style above, or launch either "
-           "directly from Tools > Launch Applet. Custom menus do not need firmware or keys; "
-           "games may still require them."));
+        tr("Set HOME Menu to Custom frontend to use Veshiru's Switch 2-inspired HOME Menu, or "
+           "launch it directly from Tools > Launch Applet. Custom menus do not need firmware or "
+           "keys; games may still require them."));
 }
 
 void ConfigureApplets::Setup(const ConfigurationShared::Builder& builder) {
@@ -85,14 +80,6 @@ void ConfigureApplets::Setup(const ConfigurationShared::Builder& builder) {
         library_applets_layout.addWidget(widget);
     }
 
-    custom_home_label = new QLabel(this);
-    custom_home_style = new QComboBox(this);
-    custom_home_style->addItem(QString{});
-    custom_home_style->addItem(QString{});
-    custom_home_label->setBuddy(custom_home_style);
-    library_applets_layout.addWidget(custom_home_label);
-    library_applets_layout.addWidget(custom_home_style);
-
     home_hint = new QLabel(this);
     home_hint->setWordWrap(true);
     home_hint->setObjectName(QStringLiteral("AppletsHint"));
@@ -100,15 +87,11 @@ void ConfigureApplets::Setup(const ConfigurationShared::Builder& builder) {
     RetranslateUI();
 }
 
-void ConfigureApplets::SetConfiguration() {
-    const u32 style = UISettings::values.custom_home_menu_style.GetValue();
-    custom_home_style->setCurrentIndex(style <= 1 ? static_cast<int>(style) : 0);
-}
+void ConfigureApplets::SetConfiguration() {}
 
 void ConfigureApplets::ApplyConfiguration() {
     const bool powered_on = system.IsPoweredOn();
     for (const auto& func : apply_funcs) {
         func(powered_on);
     }
-    UISettings::values.custom_home_menu_style = static_cast<u32>(custom_home_style->currentIndex());
 }

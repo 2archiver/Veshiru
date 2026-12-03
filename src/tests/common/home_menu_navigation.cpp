@@ -5,7 +5,7 @@
 
 #include "veshiru/applets/home_menu_navigation.h"
 
-TEST_CASE("nx2-flow maps additional Switch controls", "[home-menu][controller]") {
+TEST_CASE("HOME Menu maps additional Switch controls", "[home-menu][controller]") {
     using HomeMenuNavigation::Action;
     using HomeMenuNavigation::ButtonAction;
     CHECK(ButtonAction(Settings::NativeButton::X) == Action::Options);
@@ -18,7 +18,7 @@ TEST_CASE("nx2-flow maps additional Switch controls", "[home-menu][controller]")
     CHECK(ButtonAction(Settings::NativeButton::B) == Action::None);
 }
 
-TEST_CASE("nx2-flow sheet navigation stays within its actions", "[home-menu][controller]") {
+TEST_CASE("HOME Menu sheet navigation stays within its actions", "[home-menu][controller]") {
     using HomeMenuNavigation::MoveSheetSelection;
     CHECK(MoveSheetSelection(0, -1) == 0);
     CHECK(MoveSheetSelection(0, 1) == 1);
@@ -27,11 +27,11 @@ TEST_CASE("nx2-flow sheet navigation stays within its actions", "[home-menu][con
     CHECK(MoveSheetSelection(4, -1) == 3);
 }
 
-TEST_CASE("Switch 2-inspired HOME dock navigation stays within its actions",
-          "[home-menu][controller]") {
+TEST_CASE("Switch 2 HOME dock navigation stays within its actions", "[home-menu][controller]") {
     using HomeMenuNavigation::MoveSwitch2DockSelection;
     CHECK(MoveSwitch2DockSelection(0, -1) == 0);
     CHECK(MoveSwitch2DockSelection(0, 1) == 1);
-    CHECK(MoveSwitch2DockSelection(4, 1) == 4);
-    CHECK(MoveSwitch2DockSelection(4, -1) == 3);
+    CHECK(MoveSwitch2DockSelection(8, 1) == 9);
+    CHECK(MoveSwitch2DockSelection(9, 1) == 9);
+    CHECK(MoveSwitch2DockSelection(9, -1) == 8);
 }

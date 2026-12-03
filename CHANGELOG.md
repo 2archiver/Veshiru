@@ -8,6 +8,20 @@ go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them into a version
 
 ## [Unreleased]
 
+## [3.8.2] - 2026-12-03
+
+### Changed
+
+- Archived the nx2-flow Switch 1-style HOME Menu option (`Tools > Launch Applet` and
+  `Configure > System > Applets`), making the Switch 2-inspired HOME Menu the custom HOME frontend.
+- Redesigned the custom HOME Menu (`QtHomeMenuDialog`) to match the Switch 2 HOME Menu layout
+  across both Dark and Light themes: user profile badges, status cluster, clean square game tiles
+  with empty placeholder slots, iridescent gradient focus ring, floating game-card title,
+  bottom handheld/player LED and `(+) Options  (A) OK` footer, and the 10-icon Switch 2 dock pill.
+- Pressing System Settings in the Switch 2 HOME Menu dock toggles Light and Dark themes live
+  (`UISettings::values.switch2_home_dark_theme`), and pressing Album opens Veshiru's Screenshots
+  Album viewer (`ScreenshotsDir`) with grid browsing, full-screen preview, and folder access.
+
 ## [3.8.1] - 2026-12-02
 
 ### Added
