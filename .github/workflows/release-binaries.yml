@@ -228,10 +228,13 @@ jobs:
           set -euo pipefail
           build_tag="$RELEASE_TAG"
           flags="-DWIN32 -D_WINDOWS -DNOMINMAX -flto=thin"
+          pgo_build=OFF
           if [ -n '${{ matrix.profile }}' ]; then
             flags+=" -fprofile-use=$(cygpath -m "$PWD/${{ matrix.profile }}")"
             flags+=" -Wno-error=profile-instr-out-of-date -Wno-error=profile-instr-unprofiled"
             flags+=" -Wno-error=backend-plugin"
+            # The title of this build says veshiru-pgo, so it is recognisable next to the plain one.
+            pgo_build=ON
           fi
           cmake -S . -B build/release -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
@@ -246,6 +249,7 @@ jobs:
             -DENABLE_UPDATE_CHECKER=ON \
             "-DVESHIRU_BUILD_TAG=${build_tag}" \
             -DVESHIRU_BUILD_PLATFORM=${{ matrix.platform }} \
+            "-DVESHIRU_PGO_BUILD=${pgo_build}" \
             -DUSE_DISCORD_PRESENCE=ON \
             -DENABLE_RENHDRUM=ON \
             "-DRENHDRUM_DLL=$RENHDRUM_DLL" \

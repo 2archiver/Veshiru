@@ -45,6 +45,8 @@ All external toolchain and dependency downloads in CI are cryptographically veri
 
 `windows-x86_64-pgo` compiles `veshiru.exe` and `veshiru-cmd.exe` (`veshiru-updater.exe` explicitly strips PGO flags to stay lightweight and self-contained) with `-flto=thin -fprofile-use=veshiru-windows.profdata`.
 
+The profile build configures with `-DVESHIRU_PGO_BUILD=ON`, so it names itself `veshiru-pgo` in the window title and the About dialog, and its startup log line ends with `| PGO`. The plain build keeps the `Veshiru` name. `VESHIRU_PGO_BUILD=AUTO` (the default) also detects a `*-pgo` `VESHIRU_BUILD_PLATFORM` or `-fprofile-use` in the compiler flags, so a local profile build is named the same way.
+
 `veshiru-windows.profdata` is an LLVM v13 indexed IR profile (`clang-cl` MSVC ABI, `?`-mangled C++ symbols and `D:\a\Veshiru\Veshiru\` normalized internal-linkage paths) merged with balanced session weights across Switch 1 and Switch 2 gameplay workloads (`77,537` symbols, `23,103` active hot functions covering `Core`, `Vulkan`, `VideoCommon`, `Shader`, `Dynarmic`, `AudioCore`, NUP zstd streaming and Qt UI paths).
 
 ### Retraining a multi-game PGO profile

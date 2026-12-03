@@ -187,9 +187,9 @@ static void RemoveCachedContents() {
 }
 
 void LogStartupInfo() {
-    LOG_INFO(Frontend, "Veshiru Version: {} | Commit: {} | Built: {} | {} | Qt {}",
+    LOG_INFO(Frontend, "Veshiru Version: {} | Commit: {} | Built: {} | {} | Qt {}{}",
              Common::g_build_version, Common::g_scm_rev, Common::g_build_date,
-             Common::g_compiler_id, qVersion());
+             Common::g_compiler_id, qVersion(), Common::g_is_pgo_build ? " | PGO" : "");
 #ifdef ARCHITECTURE_x86_64
     const std::string_view cpu = Common::g_cpu_caps.cpu_string;
 #else

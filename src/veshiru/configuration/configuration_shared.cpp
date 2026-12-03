@@ -47,6 +47,11 @@ void FitToScreen(QWidget* dialog, const QSize& preferred) {
     if (dialog->parentWidget() != nullptr) {
         screen = dialog->parentWidget()->screen();
     }
+    if (screen == nullptr) {
+        // Qt lists no screen for the dialog or its parent: use the preferred size as it is.
+        dialog->resize(preferred);
+        return;
+    }
     const QSize available = screen->availableGeometry().size() * 9 / 10;
     dialog->resize(std::min(preferred.width(), available.width()),
                    std::min(preferred.height(), available.height()));

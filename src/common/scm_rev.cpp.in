@@ -22,6 +22,7 @@
 #define TITLE_BAR_FORMAT_IDLE "@TITLE_BAR_FORMAT_IDLE@"
 #define TITLE_BAR_FORMAT_RUNNING "@TITLE_BAR_FORMAT_RUNNING@"
 #define IS_DEV_BUILD @IS_DEV_BUILD@
+#define IS_PGO_BUILD @IS_PGO_BUILD@
 #define COMPILER_ID "@CXX_COMPILER@"
 #define BUILD_AUTO_UPDATE_WEBSITE "@BUILD_AUTO_UPDATE_WEBSITE@"
 #define BUILD_AUTO_UPDATE_API_PATH "@BUILD_AUTO_UPDATE_API_PATH@"
@@ -50,6 +51,7 @@ constexpr const char g_compiler_id[] = COMPILER_ID;
 
 constexpr const bool g_is_dev_build = IS_DEV_BUILD;
 constexpr const bool g_is_nightly_build = IS_NIGHTLY_BUILD;
+constexpr const bool g_is_pgo_build = IS_PGO_BUILD;
 
 constexpr const char g_build_auto_update_website[] = BUILD_AUTO_UPDATE_WEBSITE;
 constexpr const char g_build_auto_update_api_path[] = BUILD_AUTO_UPDATE_API_PATH;

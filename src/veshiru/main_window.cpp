@@ -1583,8 +1583,16 @@ void MainWindow::InitializeHotkeys() {
 }
 
 void MainWindow::SetDefaultUIGeometry() {
+    const QScreen* primary_screen = QGuiApplication::primaryScreen();
+    if (primary_screen == nullptr) {
+        // Qt lists no screen: a session without a display, or one that is not attached yet.
+        // Keep the size the interface file gave the window instead of reading through a null screen.
+        LOG_WARNING(Frontend, "Qt reports no screens; keeping the default window geometry");
+        return;
+    }
+
     // geometry: 53% of the window contents are in the upper screen half, 47% in the lower half
-    const QRect screenRect = QGuiApplication::primaryScreen()->geometry();
+    const QRect screenRect = primary_screen->geometry();
 
     const int w = screenRect.width() * 2 / 3;
     const int h = screenRect.height() * 2 / 3;
@@ -3985,6 +3993,9 @@ void MainWindow::ToggleFullscreen() {
 // We're going to return the screen that the given window has the most pixels on
 static QScreen* GuessCurrentScreen(QWidget* window) {
     const QList<QScreen*> screens = QGuiApplication::screens();
+    if (screens.isEmpty()) {
+        return nullptr;
+    }
     return *std::max_element(
         screens.cbegin(), screens.cend(), [window](const QScreen* left, const QScreen* right) {
             const QSize left_size = left->geometry().intersected(window->geometry()).size();
@@ -4008,9 +4019,12 @@ void MainWindow::ShowFullscreen() {
         }
         window->hide();
         window->setWindowFlags(window->windowFlags() | Qt::FramelessWindowHint);
-        const auto screen_geometry = GuessCurrentScreen(window)->geometry();
-        window->setGeometry(screen_geometry.x(), screen_geometry.y(), screen_geometry.width(),
-                            screen_geometry.height() + 1);
+        // No screen to cover: leave the window where it is rather than size it to nothing.
+        if (const QScreen* screen = GuessCurrentScreen(window)) {
+            const auto screen_geometry = screen->geometry();
+            window->setGeometry(screen_geometry.x(), screen_geometry.y(), screen_geometry.width(),
+                                screen_geometry.height() + 1);
+        }
         window->raise();
         window->showNormal();
     };
@@ -6495,7 +6509,10 @@ static QPalette VeshiruPalette() {
 }
 
 void MainWindow::UpdateMenuIcons() {
-    const std::array<std::pair<QAction*, const char*>, 57> icons{{
+    // The size comes from the list itself. A fixed count that is not lowered when an entry is
+    // removed leaves a null action at the end, and setting an icon on it ends the application on
+    // launch.
+    const std::pair<QAction*, const char*> icons[] = {
         {ui->action_Install_File_NAND, "download"},
         {ui->action_Load_File, "file"},
         {ui->action_Load_Folder, "folder"},
@@ -6552,7 +6569,7 @@ void MainWindow::UpdateMenuIcons() {
         {ui->action_Whats_New, "sparkles"},
         {ui->action_About, "info"},
         {ui->action_Eden_Dependencies, "list"},
-    }};
+    };
     for (const auto& [action, name] : icons) {
         action->setIcon(MenuIcon(name));
     }
