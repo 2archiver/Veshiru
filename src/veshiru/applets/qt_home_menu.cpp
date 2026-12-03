@@ -9,7 +9,6 @@
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
-#include <QFile>
 #include <QFileInfo>
 #include <QFontMetrics>
 #include <QKeyEvent>
@@ -961,8 +960,10 @@ void QtHomeMenuDialog::LoadScreenshots() {
 
 void QtHomeMenuDialog::OpenScreenshotsFolder() {
     const QString dir_path = ScreenshotsDirPath();
-    Common::FS::CreateDirs(dir_path.toStdString());
-    QDesktopServices::openUrl(QUrl::fromLocalFile(dir_path));
+    if (!dir_path.isEmpty()) {
+        Q_UNUSED(QDir().mkpath(dir_path));
+        QDesktopServices::openUrl(QUrl::fromLocalFile(dir_path));
+    }
 }
 
 void QtHomeMenuDialog::OpenScreenshotInViewer(int index) {
