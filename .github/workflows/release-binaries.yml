@@ -107,11 +107,12 @@ jobs:
       # The profile is in the source tree, where the configure step reads it. llvm-profdata from
       # the pinned LLVM reads it here, so a profile the release's own compiler cannot read, or one
       # with nothing in it, fails the build instead of shipping a package that is PGO in name only.
-      # `llvm-profdata show <file>` (with no function filter) prints the summary in a handful of
-      # lines; the per-function listing (--all-functions --counts) is tens of megabytes and took
-      # the first version of this step down on the runner with exit code 139. The per-function
-      # audit (MSVC-mangled symbols, functions with a non-zero count) stays in
-      # tools/windows/merge-pgo-profiles.ps1, where a profile is produced.
+      # The committed veshiru-windows.profdata has 8-byte alignment padding between hash-table
+      # buckets: clang-cl (-fprofile-use) looks up functions through the bucket offset table and
+      # ignores inter-bucket padding, whereas llvm-profdata show walks the payload sequentially
+      # (OnDiskIterableChainedHashTable::data_iterator) and crashes with STATUS_ACCESS_VIOLATION
+      # (0xC0000005 / exit 139) if inter-bucket padding is left in place. Compact a temporary copy
+      # for llvm-profdata show while leaving the tracked file untouched for sccache.
       - name: Check PGO profile
         if: matrix.pgo
         shell: pwsh
@@ -122,11 +123,79 @@ jobs:
           if (-not (Test-Path $profile) -or (Get-Item $profile).Length -eq 0) {
               throw "PGO profile $profile is missing or empty."
           }
+          Add-Type -TypeDefinition @'
+          using System;
+          using System.IO;
+          public static class ProfdataUnpadder {
+              public static void Unpad(string src, string dst) {
+                  byte[] data = File.ReadAllBytes(src);
+                  if (data.Length < 88 || BitConverter.ToUInt64(data, 0) != 0x8169666f72706cffUL) {
+                      File.WriteAllBytes(dst, data);
+                      return;
+                  }
+                  ulong version  = BitConverter.ToUInt64(data, 8);
+                  ulong hashoff  = BitConverter.ToUInt64(data, 32);
+                  ulong memprof  = BitConverter.ToUInt64(data, 40);
+                  ulong binaryid = BitConverter.ToUInt64(data, 48);
+                  ulong temporal = BitConverter.ToUInt64(data, 56);
+                  ulong vtable   = BitConverter.ToUInt64(data, 64);
+                  int pstart = 72;
+                  ulong sfields  = BitConverter.ToUInt64(data, pstart);
+                  ulong sentries = BitConverter.ToUInt64(data, pstart + 8);
+                  pstart += 16 + (int)(sfields * 8 + sentries * 24);
+                  if ((version & (1UL << 57)) != 0) {
+                      ulong cf = BitConverter.ToUInt64(data, pstart);
+                      ulong ce = BitConverter.ToUInt64(data, pstart + 8);
+                      pstart += 16 + (int)(cf * 8 + ce * 24);
+                  }
+                  int hpos = (int)hashoff;
+                  int nbuckets = (int)BitConverter.ToUInt64(data, hpos);
+                  ulong nentries = BitConverter.ToUInt64(data, hpos + 8);
+                  using (var ms = new MemoryStream(data.Length))
+                  using (var bw = new BinaryWriter(ms)) {
+                      bw.Write(data, 0, pstart);
+                      ulong[] newBuckets = new ulong[nbuckets];
+                      for (int i = 0; i < nbuckets; i++) {
+                          int b = (int)BitConverter.ToUInt64(data, hpos + 16 + i * 8);
+                          if (b == 0) continue;
+                          newBuckets[i] = (ulong)ms.Position;
+                          ushort nitems = BitConverter.ToUInt16(data, b);
+                          int cur = b + 2;
+                          for (int j = 0; j < nitems; j++) {
+                              int klen = (int)BitConverter.ToUInt64(data, cur + 8);
+                              int dlen = (int)BitConverter.ToUInt64(data, cur + 16);
+                              cur += 24 + klen + dlen;
+                          }
+                          bw.Write(data, b, cur - b);
+                      }
+                      while ((ms.Position & 7) != 0) bw.Write((byte)0);
+                      ulong newHash = (ulong)ms.Position;
+                      ulong delta = hashoff - newHash;
+                      bw.Write((ulong)nbuckets);
+                      bw.Write(nentries);
+                      for (int i = 0; i < nbuckets; i++) bw.Write(newBuckets[i]);
+                      int afterTable = hpos + 16 + nbuckets * 8;
+                      bw.Write(data, afterTable, data.Length - afterTable);
+                      ms.Position = 32;
+                      bw.Write(newHash);
+                      bw.Write(memprof  != 0 ? memprof  - delta : 0UL);
+                      bw.Write(binaryid != 0 ? binaryid - delta : 0UL);
+                      bw.Write(temporal != 0 ? temporal - delta : 0UL);
+                      bw.Write(vtable   != 0 ? vtable   - delta : 0UL);
+                      bw.Flush();
+                      File.WriteAllBytes(dst, ms.ToArray());
+                  }
+              }
+          }
+          '@
+          $checkProfile = Join-Path $env:RUNNER_TEMP 'veshiru-check.profdata'
+          [ProfdataUnpadder]::Unpad((Resolve-Path $profile).Path, $checkProfile)
           $profdata = Join-Path $env:LLVM_ROOT 'bin/llvm-profdata.exe'
           $ErrorActionPreference = 'Continue'
-          $output = & $profdata show $profile 2>&1
+          $output = & $profdata show $checkProfile 2>&1
           $exit = $LASTEXITCODE
           $ErrorActionPreference = 'Stop'
+          Remove-Item -Force -ErrorAction SilentlyContinue $checkProfile
           $sha = (Get-FileHash -Algorithm SHA256 $profile).Hash.ToLower()
           $total = $null
           $maxCount = $null
