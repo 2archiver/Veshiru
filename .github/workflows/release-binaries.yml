@@ -107,9 +107,10 @@ jobs:
       # The profile is in the source tree, where the configure step reads it. llvm-profdata from
       # the pinned LLVM reads it here, so a profile the release's own compiler cannot read, or one
       # with nothing in it, fails the build instead of shipping a package that is PGO in name only.
-      # --summary is a handful of lines: the per-function listing (--all-functions --counts) is tens
-      # of megabytes and took the first version of this step down on the runner with exit code 139.
-      # The per-function audit (MSVC-mangled symbols, functions with a non-zero count) stays in
+      # `llvm-profdata show <file>` (with no function filter) prints the summary in a handful of
+      # lines; the per-function listing (--all-functions --counts) is tens of megabytes and took
+      # the first version of this step down on the runner with exit code 139. The per-function
+      # audit (MSVC-mangled symbols, functions with a non-zero count) stays in
       # tools/windows/merge-pgo-profiles.ps1, where a profile is produced.
       - name: Check PGO profile
         if: matrix.pgo
@@ -123,7 +124,7 @@ jobs:
           }
           $profdata = Join-Path $env:LLVM_ROOT 'bin/llvm-profdata.exe'
           $ErrorActionPreference = 'Continue'
-          $output = & $profdata show --summary $profile 2>&1
+          $output = & $profdata show $profile 2>&1
           $exit = $LASTEXITCODE
           $ErrorActionPreference = 'Stop'
           $sha = (Get-FileHash -Algorithm SHA256 $profile).Hash.ToLower()
@@ -152,7 +153,11 @@ jobs:
               $report += '```'
           }
           $report | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          $firstLine = ($output | Select-Object -First 1 | ForEach-Object { $_.ToString().Trim() })
           $facts = "sha256 $sha; llvm-profdata exit code $exit; total functions $total; maximum function count $maxCount"
+          if ($exit -ne 0 -and $firstLine) {
+              $facts = "$facts; output: $firstLine"
+          }
           Write-Host "Profile ${profile}: $facts"
           # Annotations as well as the summary: they show in the job's checks and are readable
           # through the API, so the outcome of the check does not depend on opening the log.
@@ -161,7 +166,7 @@ jobs:
               throw "llvm-profdata could not read $profile (exit code $exit)."
           }
           if ($null -eq $total -or $null -eq $maxCount) {
-              Write-Warning "llvm-profdata show --summary printed no counts this step recognizes ($facts); the profile was read but not audited."
+              Write-Warning "llvm-profdata show printed no counts this step recognizes ($facts); the profile was read but not audited."
           } elseif ($total -le 0 -or $maxCount -le 0) {
               Write-Host "::error title=PGO profile::$facts"
               throw "PGO profile $profile has $total functions and a maximum function count of $maxCount."
