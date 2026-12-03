@@ -152,18 +152,25 @@ jobs:
               $report += '```'
           }
           $report | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
-          Write-Host "Profile ${profile}: sha256 $sha, llvm-profdata exit code $exit, total functions $total, maximum function count $maxCount"
+          $facts = "sha256 $sha; llvm-profdata exit code $exit; total functions $total; maximum function count $maxCount"
+          Write-Host "Profile ${profile}: $facts"
+          # Annotations as well as the summary: they show in the job's checks and are readable
+          # through the API, so the outcome of the check does not depend on opening the log.
           if ($exit -ne 0) {
+              Write-Host "::error title=PGO profile::$facts"
               throw "llvm-profdata could not read $profile (exit code $exit)."
           }
           if ($null -eq $total -or $null -eq $maxCount) {
-              Write-Warning 'llvm-profdata show --summary printed no counts this step recognizes; the profile was read but not audited.'
+              Write-Warning "llvm-profdata show --summary printed no counts this step recognizes ($facts); the profile was read but not audited."
           } elseif ($total -le 0 -or $maxCount -le 0) {
+              Write-Host "::error title=PGO profile::$facts"
               throw "PGO profile $profile has $total functions and a maximum function count of $maxCount."
           } elseif ($total -lt 50000) {
               # The profile in the tree has 77,537 functions. A retrain that lands far below that
               # is not a balanced multi-game profile, but it is the maintainer's call, so it warns.
-              Write-Warning "PGO profile has $total functions: under the release floor of 50000."
+              Write-Warning "PGO profile has $total functions: under the release floor of 50000. $facts"
+          } else {
+              Write-Host "::notice title=PGO profile::$facts"
           }
 
       - name: Install Qt on Windows

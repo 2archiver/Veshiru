@@ -62,9 +62,9 @@ go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them into a version
   the pinned LLVM before it configures, and fails when the tool cannot read the profile or reports
   no functions or a maximum function count of zero. It warns under 50,000 functions (the committed
   profile has 77,537), and writes the SHA-256, the tool's exit code and the counts to the job
-  summary. The first version of this step listed every function (`--all-functions --counts`, tens
-  of megabytes) and crashed on the runner with exit code 139, which held up the 3.9.0 release
-  until it was replaced; the per-function audit stays in
+  summary and to a check annotation. The first version of this step listed every function
+  (`--all-functions --counts`, tens of megabytes) and crashed on the runner with exit code 139,
+  which held up the 3.9.0 release until it was replaced; the per-function audit stays in
   `tools/windows/merge-pgo-profiles.ps1`. The YAML was parsed; the step is exercised only by the
   release workflow, whose job summary records what it read.
 - `tools/windows/merge-pgo-profiles.ps1` prints the merged profile's SHA-256 and warns under the
