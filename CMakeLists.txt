@@ -253,6 +253,42 @@ if (VESHIRU_PGO_GENERATE)
     endif()
 endif()
 
+# The indexed profile the build is optimized with (-fprofile-use). The release workflow passes it
+# through CMAKE_C_FLAGS/CMAKE_CXX_FLAGS; this option gives a local build the same flags, so a
+# local profile build is optimized the way the published one is (docs/CI.md).
+set(VESHIRU_PGO_USE "" CACHE FILEPATH
+    "LLVM IR PGO profile to optimize with (-fprofile-use); empty builds without a profile")
+if (VESHIRU_PGO_USE AND VESHIRU_PGO_GENERATE)
+    message(FATAL_ERROR
+        "VESHIRU_PGO_USE and VESHIRU_PGO_GENERATE are exclusive: a build either records a profile "
+        "or is optimized with one.")
+endif()
+if (VESHIRU_PGO_USE)
+    if (CXX_CLANG_CL OR CXX_CLANG)
+        if (NOT EXISTS "${VESHIRU_PGO_USE}")
+            message(FATAL_ERROR "VESHIRU_PGO_USE: no profile at ${VESHIRU_PGO_USE}")
+        endif()
+        get_filename_component(_veshiru_pgo_profile "${VESHIRU_PGO_USE}" ABSOLUTE)
+        file(TO_CMAKE_PATH "${_veshiru_pgo_profile}" _veshiru_pgo_profile)
+        add_compile_options(
+            "$<$<COMPILE_LANGUAGE:C,CXX>:-fprofile-use=${_veshiru_pgo_profile}>"
+            # A profile older than the source only warns: functions changed since training lose
+            # their profile data and are optimized as in the plain ThinLTO build.
+            "$<$<COMPILE_LANGUAGE:C,CXX>:-Wno-error=profile-instr-out-of-date>"
+            "$<$<COMPILE_LANGUAGE:C,CXX>:-Wno-error=profile-instr-unprofiled>")
+        if (CXX_CLANG_CL)
+            # clang-cl's backend plugin warning is an error under ENABLE_WERROR for a profile build.
+            add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:-Wno-error=backend-plugin>")
+        endif()
+    else()
+        message(WARNING "VESHIRU_PGO_USE requires Clang or clang-cl; ignoring.")
+        # Cleared, so VESHIRU_PGO_BUILD=AUTO does not name a build that has no profile in use.
+        set(VESHIRU_PGO_USE "" CACHE FILEPATH
+            "LLVM IR PGO profile to optimize with (-fprofile-use); empty builds without a profile"
+            FORCE)
+    endif()
+endif()
+
 # Disable Warnings as Errors for MSVC
 if (MSVC AND NOT CXX_CLANG)
     # This was dripping into spirv, being overriden, and causing cl flag override warning

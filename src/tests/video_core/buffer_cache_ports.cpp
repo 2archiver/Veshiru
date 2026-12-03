@@ -102,8 +102,11 @@ struct Runtime {
     }
     void FreeDeferredStagingBuffer(Staging&) {}
     void CopyBuffer(Buffer* dst, Buffer& src, std::span<const VideoCommon::BufferCopy> copies,
-                    bool) {
+                    bool barrier) {
         ++download_calls;
+        if (barrier) {
+            ++barriered_download_calls;
+        }
         for (const auto& copy : copies) {
             REQUIRE(copy.src_offset + copy.size <= src.bytes.size());
             REQUIRE(copy.dst_offset + copy.size <= dst->bytes.size());
@@ -188,7 +191,9 @@ struct Runtime {
         ++host_read_barriers;
         Finish();
     }
-    void PreCopyBarrier() {}
+    void PreCopyBarrier() {
+        ++pre_copy_barriers;
+    }
     void PostCopyBarrier() {
         ++post_copy_barriers;
     }
@@ -204,6 +209,7 @@ struct Runtime {
     u32 alignment{256};
     u32 allocations{}, downloads{}, download_calls{}, uploads{}, finishes{}, waits{};
     u32 join_copies{}, post_copy_barriers{}, last_compute_ssbo_size{};
+    u32 pre_copy_barriers{}, barriered_download_calls{};
     u32 host_read_barriers{}, host_read_waits{}, queued_host_reads{};
     u64 download_bytes{}, upload_bytes{}, join_copy_bytes{}, waited_tick{};
     u64 submitted_tick{}, completed_tick{};
@@ -1369,6 +1375,47 @@ TEST_CASE("Read downloads stay GPU-modified until the reading thread writes them
     REQUIRE(f.cache->GetFlushArea(0x20800, 4)->preemtive);
     f.cache->FinishReadDownloads(0x20000, 0x2000);
     REQUIRE(f.runtime.host_read_waits == 1);
+}
+
+TEST_CASE("The fence thread writes only the read downloads the host GPU has run",
+          "[buffer_ports]") {
+    Fixture f;
+    const auto id = Access::Add(*f.cache, 0x20000, 0x10000);
+    std::ranges::fill(Access::Get(*f.cache, id).bytes, 0x12);
+    Access::Dirty(*f.cache, 0x20000, 0x1000);
+    f.cache->DownloadMemoryForRead(0x20000, 0x1000);
+    REQUIRE(VideoCore::g_read_downloads == 1);
+    REQUIRE(f.runtime.host_read_waits == 0);
+
+    // The fence thread pops a released fence's flushes with a cache lock held. A read whose
+    // download the host GPU has not run is left for its reader or a later pop: waiting for it
+    // there would wait for the GPU back thread, which may be waiting for the same lock.
+    VideoCore::AsyncReadback::t_finished_reads_only = true;
+    f.cache->FinishReadDownloads(0x20000, 0x1000);
+    VideoCore::AsyncReadback::t_finished_reads_only = false;
+    REQUIRE(f.runtime.host_read_waits == 0);
+    REQUIRE(VideoCore::g_read_downloads == 1);
+    REQUIRE(Access::Pending(*f.cache, 0x20000, 0x1000));
+    REQUIRE(f.bytes[0x10000] == 0);
+
+    // Its reader still waits for it, and writes the bytes.
+    f.cache->FinishReadDownloads(0x20000, 0x1000);
+    REQUIRE(f.runtime.host_read_waits == 1);
+    REQUIRE(VideoCore::g_read_downloads == 0);
+    REQUIRE(f.bytes[0x10000] == 0x12);
+    REQUIRE_FALSE(Access::Pending(*f.cache, 0x20000, 0x1000));
+
+    // A download the host GPU has run is written by the fence thread without a wait.
+    Access::Dirty(*f.cache, 0x20000, 0x1000);
+    f.cache->DownloadMemoryForRead(0x20000, 0x1000);
+    REQUIRE(VideoCore::g_read_downloads == 1);
+    f.runtime.Complete(f.runtime.submitted_tick);
+    VideoCore::AsyncReadback::t_finished_reads_only = true;
+    f.cache->FinishReadDownloads(0x20000, 0x1000);
+    VideoCore::AsyncReadback::t_finished_reads_only = false;
+    REQUIRE(f.runtime.host_read_waits == 1);
+    REQUIRE(VideoCore::g_read_downloads == 0);
+    REQUIRE(f.bytes[0x10000] == 0x12);
 }
 
 TEST_CASE("Read downloads keep CPU writes made while they were on their way", "[buffer_ports]") {
@@ -2893,6 +2940,49 @@ TEST_CASE("A command list page's copy holds the CPU's bytes the buffer had not t
     std::memset(f.bytes + 0x8000, 9, 0x20);
     REQUIRE(f.CopyHolds(ListPageFixture::Page, 9));
     REQUIRE(f.CopyHolds(ListPageFixture::Page + 0x100, 5));
+}
+
+TEST_CASE("A batch of command list page copies takes one barrier pair", "[buffer_ports]") {
+    constexpr std::array<DAddr, 4> Pages{
+        ListPageFixture::Page, ListPageFixture::Page + 0x1000, ListPageFixture::Page + 0x2000,
+        ListPageFixture::Page + 0x3000};
+    ListPageFixture f;
+    // List page copies are collected for Switch 2 titles only.
+    struct AmpereScope {
+        AmpereScope() : previous{Tegra::g_nx2_ampere.exchange(true)} {}
+        ~AmpereScope() {
+            Tegra::g_nx2_ampere.store(previous);
+        }
+        bool previous;
+    } ampere;
+    for (const DAddr page : Pages) {
+        Tegra::Nx2MarkCommandListPage(page);
+    }
+    f.runtime.download_calls = 0;
+    f.runtime.barriered_download_calls = 0;
+    f.runtime.pre_copy_barriers = 0;
+    f.runtime.post_copy_barriers = 0;
+
+    // One dispatch writes four list pages. Their copies read distinct pages into distinct
+    // staging buffers, so the batch needs a barrier pair around it, not one around each copy.
+    f.Dispatch(ListPageFixture::Page, 0x4000, 4);
+    REQUIRE(f.runtime.download_calls == Pages.size());
+    REQUIRE(f.runtime.barriered_download_calls == 0);
+    REQUIRE(f.runtime.pre_copy_barriers == 1);
+    REQUIRE(f.runtime.post_copy_barriers == 1);
+    for (const DAddr page : Pages) {
+        REQUIRE(f.CopyHolds(page, 4));
+    }
+
+    // The next batch is a batch of its own: its own pair, and copies that still hold the bytes.
+    f.Dispatch(ListPageFixture::Page, 0x4000, 6);
+    REQUIRE(f.runtime.download_calls == 2 * Pages.size());
+    REQUIRE(f.runtime.barriered_download_calls == 0);
+    REQUIRE(f.runtime.pre_copy_barriers == 2);
+    REQUIRE(f.runtime.post_copy_barriers == 2);
+    for (const DAddr page : Pages) {
+        REQUIRE(f.CopyHolds(page, 6));
+    }
 }
 
 TEST_CASE("A DMA copy names the destination ranges whose GPU-written bytes guest memory lacks",

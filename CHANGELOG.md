@@ -8,6 +8,69 @@ go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them into a version
 
 ## [Unreleased]
 
+## [3.9.0] - 2026-12-03
+
+### Changed
+
+- A render pass's closing barriers now carry only the accesses and stages of each attachment's
+  aspect: a color attachment's barrier no longer lists depth/stencil accesses, a depth attachment's
+  no longer lists color accesses, a depth-only pass no longer waits on color output and a
+  color-only pass no longer waits on the fragment tests. From Eglantine-Community/Eglantine
+  `7bce7bfb3` (NX2 performance passes 1-3), as
+  `src/video_core/renderer_vulkan/end_renderpass_barriers.h`, which `Scheduler::EndRenderPass` now
+  uses instead of building the barriers inline. One deliberate difference: the depth/stencil
+  barrier keeps the shader-write access that commit drops, so a compute shader that later writes a
+  depth image as a storage image is still ordered behind the pass. Verified by
+  `src/tests/video_core/end_renderpass_barriers.cpp`, built with g++ 12.2 and clang 22.1.8
+  (`-Wall -Wextra -Werror`) and run under Catch2 3.13.0. `vk_scheduler.cpp` itself was not compiled
+  here, and no game was run.
+- Command list page copies take one barrier pair per batch instead of one before and after every
+  4 KiB page copy: a dispatch that copies about 56 list pages ran about 112 pipeline barriers
+  (zortos293/Lichii `e981517df`, #2797). The batch's pages and their staging copies do not
+  overlap, so one `PreCopyBarrier` before them and one `PostCopyBarrier` after keep the same
+  ordering against the work around them. A test in
+  `src/tests/video_core/buffer_cache_ports.cpp` covers it; it has not been built or run yet.
+- A uniform buffer slot whose bytes change on every bind is read from guest memory straight into
+  the stream allocation instead of through a 4 KiB scratch copy (zortos293/Lichii `4aa0ca5d9`,
+  #2886). The last bind of a cooldown, and every bind while `EDEN_NX2_UBO_KEEP_VERIFY` is on, still
+  take the snapshot that keeps and their verification compare against. Verified by
+  `src/tests/video_core/uniform_stream_reuse.cpp`, built and run as above, including the new
+  direct-upload case.
+- Batched constant buffer uploads skip the per-word instance-loop and fast-draw classification
+  (zortos293/Lichii `4be1cfa52`, #2883). The batched path only carries `CB_DATA[i]`, which is
+  never an instance loop method and is always a fast draw parameter, so both classifications gave
+  the same answer for every word it handles. Not compiled here: `maxwell_3d.h` needs the whole
+  project.
+- The fence thread no longer waits for a read download the host GPU has not run while it pops a
+  released fence's flushes with a cache lock held (zortos293/Lichii `9701b9ca2`, #2536). Waiting
+  there waited for the GPU back thread, which may be waiting for the same lock. The read is left
+  for its reader or a later pop. A test in `src/tests/video_core/buffer_cache_ports.cpp` covers
+  it; it has not been built or run yet.
+- `veshiru-windows.profdata` is unchanged: 3.9.0 ships the profile 3.8.3 shipped. No instrumented
+  run was possible where this was written.
+
+### Added
+
+- `VESHIRU_PGO_USE=<profile>` applies the PGO profile with the flags the release workflow passes
+  through `CMAKE_C_FLAGS`/`CMAKE_CXX_FLAGS`, so a local profile build is optimized the way the
+  published one is, and `VESHIRU_PGO_BUILD=AUTO` names it `veshiru-pgo`. A missing profile is a
+  configure error, a non-Clang compiler warns and builds without one, and `VESHIRU_PGO_USE` with
+  `VESHIRU_PGO_GENERATE` is refused. Verified by configuring with cmake 4.5.1 and clang 22.1.8:
+  the flags reach the compiler and each of those three paths behaves as described. The
+  `clang-cl`-only `-Wno-error=backend-plugin` was checked for presence, not by a `clang-cl` build.
+- The release workflow reads `veshiru-windows.profdata` with `llvm-profdata` from the pinned LLVM
+  before it configures, and fails when it cannot be summarized, has no MSVC-mangled symbols, or has
+  no function with a non-zero count. It warns under 50,000 functions or 15,000 with a non-zero
+  count (the committed profile has 77,537 and 23,103), and writes the SHA-256 and the counts to the
+  job summary. The YAML was parsed and the parsing of `llvm-profdata show` output was exercised on
+  a sample; the workflow was not run.
+- `tools/windows/merge-pgo-profiles.ps1` prints the merged profile's SHA-256 and warns under the
+  same floors (`-MinTotalFunctions`, `-MinHotFunctions`; `-StrictCoverage` makes both errors).
+- `tools/windows/pgo-train.ps1` runs the documented retraining steps in one go: instrumented
+  build, one launch per named session with `LLVM_PROFILE_FILE` set for it, then the merge. Neither
+  this script nor the merge script was executed where it was written (no PowerShell, no
+  `llvm-profdata`).
+
 ## [3.8.3] - 2026-12-03
 
 ### Fixed

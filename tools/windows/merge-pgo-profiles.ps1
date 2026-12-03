@@ -24,6 +24,8 @@ param(
     [string]$LlvmProfdata = "",
     [int64]$BaseWeight = 100,
     [int64]$MaxWeight = 10000,
+    [int64]$MinTotalFunctions = 50000,
+    [int64]$MinHotFunctions = 15000,
     [switch]$StrictCoverage
 )
 
@@ -34,6 +36,9 @@ if ($BaseWeight -lt 1) {
 }
 if ($MaxWeight -lt $BaseWeight) {
     throw "MaxWeight ($MaxWeight) must be >= BaseWeight ($BaseWeight)."
+}
+if ($MinTotalFunctions -lt 0 -or $MinHotFunctions -lt 0) {
+    throw "MinTotalFunctions and MinHotFunctions must be >= 0."
 }
 
 if ([string]::IsNullOrWhiteSpace($LlvmProfdata)) {
@@ -213,7 +218,23 @@ try {
         }
     }
 
-    Write-Host "`nMerged $($SessionProfdata.Count) PGO session(s) into $Output"
+    # A session that ended early (a crash, a closed window) merges into a profile that still has
+    # MSVC symbols but few functions with counts. The release workflow checks the same floors
+    # against the committed profile, so a retrain that lands under them is caught here first.
+    if ($FinalStats.TotalFunctions -lt $MinTotalFunctions -or $FinalStats.HotFunctions -lt $MinHotFunctions) {
+        $Msg = "Merged PGO profile has $($FinalStats.TotalFunctions) functions, $($FinalStats.HotFunctions) " +
+               "with a non-zero count: under the floors ($MinTotalFunctions / $MinHotFunctions). " +
+               "Record more workloads before shipping it."
+        if ($StrictCoverage) {
+            throw $Msg
+        } else {
+            Write-Warning $Msg
+        }
+    }
+
+    $Hash = (Get-FileHash -Algorithm SHA256 $Output).Hash.ToLower()
+    Write-Host "`nSHA-256: $Hash"
+    Write-Host "Merged $($SessionProfdata.Count) PGO session(s) into $Output"
 } finally {
     Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $TempDir
 }
