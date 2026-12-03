@@ -66,7 +66,9 @@ A missing profile is a configure error, a non-Clang compiler warns and builds wi
 
 ### What the release workflow checks
 
-Before it configures, the `windows-x86_64-pgo` job reads the profile with `llvm-profdata` from the pinned LLVM and writes its SHA-256 and counts to the job summary. It fails when the profile cannot be summarized, has no MSVC-mangled symbols, or has no function with a non-zero count; it warns when the profile is under the release floors (`50,000` functions, `15,000` with a non-zero count). A profile that is unreadable or empty therefore fails the build instead of shipping a package that is PGO in name only.
+Before it configures, the `windows-x86_64-pgo` job reads the profile with `llvm-profdata show --summary` from the pinned LLVM and writes its SHA-256, the tool's exit code and the counts to the job summary and to a check annotation. It fails when `llvm-profdata` cannot read the profile, or reports no functions or a maximum function count of zero; it warns under `50,000` functions (the committed profile has `77,537`). A profile that is unreadable or empty therefore fails the build instead of shipping a package that is PGO in name only.
+
+The check reads the summary only. The per-function listing (`--all-functions --counts`, tens of megabytes for this profile) crashed the first version of the step on the runner with exit code 139, so the per-function audit (MSVC-mangled symbols, functions with a non-zero count) is done by `tools/windows/merge-pgo-profiles.ps1` where a profile is produced.
 
 ### Retraining a multi-game PGO profile
 
