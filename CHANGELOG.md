@@ -58,12 +58,15 @@ go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them into a version
   `VESHIRU_PGO_GENERATE` is refused. Verified by configuring with cmake 4.5.1 and clang 22.1.8:
   the flags reach the compiler and each of those three paths behaves as described. The
   `clang-cl`-only `-Wno-error=backend-plugin` was checked for presence, not by a `clang-cl` build.
-- The release workflow reads `veshiru-windows.profdata` with `llvm-profdata` from the pinned LLVM
-  before it configures, and fails when it cannot be summarized, has no MSVC-mangled symbols, or has
-  no function with a non-zero count. It warns under 50,000 functions or 15,000 with a non-zero
-  count (the committed profile has 77,537 and 23,103), and writes the SHA-256 and the counts to the
-  job summary. The YAML was parsed and the parsing of `llvm-profdata show` output was exercised on
-  a sample; the workflow was not run.
+- The release workflow reads `veshiru-windows.profdata` with `llvm-profdata show --summary` from
+  the pinned LLVM before it configures, and fails when the tool cannot read the profile or reports
+  no functions or a maximum function count of zero. It warns under 50,000 functions (the committed
+  profile has 77,537), and writes the SHA-256, the tool's exit code and the counts to the job
+  summary. The first version of this step listed every function (`--all-functions --counts`, tens
+  of megabytes) and crashed on the runner with exit code 139, which held up the 3.9.0 release
+  until it was replaced; the per-function audit stays in
+  `tools/windows/merge-pgo-profiles.ps1`. The YAML was parsed; the step is exercised only by the
+  release workflow, whose job summary records what it read.
 - `tools/windows/merge-pgo-profiles.ps1` prints the merged profile's SHA-256 and warns under the
   same floors (`-MinTotalFunctions`, `-MinHotFunctions`; `-StrictCoverage` makes both errors).
 - `tools/windows/pgo-train.ps1` runs the documented retraining steps in one go: instrumented
