@@ -341,6 +341,11 @@ public:
     /// (RecordEarlyDownloads). Those the host GPU has run land in guest memory.
     void NoteWorkRecorded(bool dispatch);
 
+    /// Records early downloads for any GPU-written readback pages queued since the last dispatch
+    /// (e.g. from graphics draws, DMA copies, or image-to-buffer downloads) before a fence or
+    /// command flush submits the open command buffer. Returns true when copies were recorded.
+    bool FlushEarlyDownloads();
+
     std::optional<VideoCore::RasterizerDownloadArea> GetFlushArea(DAddr device_addr, u64 size);
 
     /// The core consumed the read traps of these pages for a read the texture cache answered:
@@ -1178,7 +1183,7 @@ private:
         bool queued{};       ///< Present in early_pages awaiting RecordEarlyDownloads
     };
     /// Reads of a page's writes in a row before its writes get early downloads.
-    static constexpr u16 EarlyAfterReads = 2;
+    static constexpr u16 EarlyAfterReads = 1;
     /// Writes in a row without a read that stop them. A page the guest reads every few frames
     /// keeps them: Ocarina of Time reads each of its read-back pages every 5 to 40 frames, and
     /// several dispatches write it in between.

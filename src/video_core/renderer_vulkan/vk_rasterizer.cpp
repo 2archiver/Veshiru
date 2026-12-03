@@ -3788,8 +3788,20 @@ bool RasterizerVulkan::UsesNvidiaDlss() const {
 }
 
 bool RasterizerVulkan::SupportsGameDlssNetwork() const {
-    // Compute pipelines are created 32 threads wide where the device can be told to.
-    return device.IsGuestWarpSizeSupported(VK_SHADER_STAGE_COMPUTE_BIT);
+    // Compute pipelines are created 32 threads wide where the device can be told to. Running the
+    // guest's HMMA-heavy neural network also requires hardware cooperative matrix support
+    // (VK_KHR_cooperative_matrix); emulating hundreds of HMMA.16816 dispatches in software on
+    // non-tensor GPUs (e.g. GTX 1650) burns milliseconds per frame. EDEN_NX2_FORCE_GAME_DLSS=1
+    // keeps software emulation available for shader testing.
+    static const bool force_game_dlss = [] {
+        const char* value = std::getenv("EDEN_NX2_FORCE_GAME_DLSS");
+        return value != nullptr && value[0] != '\0' && value[0] != '0';
+    }();
+    if (!device.IsGuestWarpSizeSupported(VK_SHADER_STAGE_COMPUTE_BIT)) {
+        return false;
+    }
+    return force_game_dlss || device.IsCooperativeHmmaSupported() ||
+           device.IsCooperativeHmma16x16x16Supported();
 }
 
 std::optional<VideoCore::GameDlssProbe> RasterizerVulkan::ProbeGameDlssOutput(
@@ -4035,6 +4047,9 @@ bool AccelerateDMA::BufferCopy(GPUVAddr src_address, GPUVAddr dest_address, u64 
     buffer_cache.Nx2CollectListCopies(true);
     boost::container::small_vector<std::pair<DAddr, size_t>, 4> gpu_written;
     const bool copied = buffer_cache.DMACopy(src_address, dest_address, amount, &gpu_written);
+    if (copied) {
+        (void)buffer_cache.FlushEarlyDownloads();
+    }
     if (buffer_cache.Nx2CopyListPages(scheduler.CurrentTick())) {
         scheduler.Flush();
     }
@@ -4077,6 +4092,7 @@ bool AccelerateDMA::DmaBufferImageCopy(const Tegra::DMA::ImageCopy& copy_info,
         }
         texture_cache.DownloadImageIntoBuffer(image, buffer->Handle(), offset, copy_span,
                                               buffer_operand.address, buffer_size);
+        (void)buffer_cache.FlushEarlyDownloads();
     }
     return true;
 }

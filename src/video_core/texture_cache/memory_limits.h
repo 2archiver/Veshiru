@@ -76,6 +76,37 @@ struct NativeBufferGcThresholds {
     };
 }
 
+/// Effective device-local memory footprint for VRAM tier classification. On discrete GPUs,
+/// `heap_size_bytes` is the raw device-local heap size (e.g. ~3935 MiB on a 4 GB GTX 1650 before
+/// the 457 MiB driver reserve reduces `device_access_bytes` to ~3478 MiB).
+[[nodiscard]] constexpr u64 ResolveDiscreteVramFootprint(u64 device_access_bytes,
+                                                         u64 heap_size_bytes,
+                                                         bool is_integrated) {
+    if (!is_integrated && heap_size_bytes != 0) {
+        return heap_size_bytes;
+    }
+    return device_access_bytes;
+}
+
+/// Stream buffer size in bytes scaled by VRAM tier (64 MiB on <= 4.5 GiB discrete GPUs so 64 MiB
+/// of BAR/VRAM stays available for textures and buffers; 128 MiB on larger GPUs).
+[[nodiscard]] constexpr u64 ResolveStreamBufferBytes(u64 vram_footprint_bytes, bool is_integrated) {
+    if (!is_integrated && vram_footprint_bytes > 0 && vram_footprint_bytes <= (u64{9} << 29)) {
+        return 64_MiB;
+    }
+    return 128_MiB;
+}
+
+/// Idle upload staging buffers retained per power-of-two size level up to 32 MiB (1 on <= 4.5 GiB
+/// discrete GPUs to halve pinned upload cache overhead; 2 on larger GPUs).
+[[nodiscard]] constexpr size_t ResolveUploadStagingKeepCount(u64 vram_footprint_bytes,
+                                                             bool is_integrated) {
+    if (!is_integrated && vram_footprint_bytes > 0 && vram_footprint_bytes <= (u64{9} << 29)) {
+        return 1;
+    }
+    return 2;
+}
+
 /// Decoded RGBA8 byte ceiling for trimmed oversized GPU-decoded ASTC texture arrays.
 [[nodiscard]] constexpr u64 ResolveTrimmedAstcArrayLimit(u64 device_local_memory) {
     if (device_local_memory > 0 && device_local_memory < 5_GiB) {

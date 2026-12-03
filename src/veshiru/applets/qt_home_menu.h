@@ -20,6 +20,7 @@ namespace Core {
 class System;
 }
 
+struct SDL_AudioStream;
 class ControllerNavigation;
 class GameListModel;
 class QKeyEvent;
@@ -98,6 +99,7 @@ private:
         QPixmap avatar;
     };
 
+    void PlayCue(bool confirm);
     void ReloadEntries();
     QString SelectedPath() const;
     void RebuildFilteredEntries(const QString& previous_path);
@@ -130,6 +132,7 @@ private:
     void PaintScreenshotsAlbum(QPainter& p);
     void PaintNoticeOverlay(QPainter& p);
 
+    SDL_AudioStream* cue_stream = nullptr;
     Core::System& system;
     GameListModel* model = nullptr;
     ControllerNavigation* controller_navigation = nullptr;

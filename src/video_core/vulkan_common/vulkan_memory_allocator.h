@@ -171,6 +171,13 @@ namespace Vulkan {
                                  bool transient = false,
                                  AllocationKind kind = AllocationKind::Other) const;
 
+        /// TryCreateImage within the current device-local memory budget only: never strips
+        /// VMA_ALLOCATION_CREATE_WITHIN_BUDGET_BIT, spills into host RAM, or logs over-budget
+        /// warnings on failure so scratch pools (e.g. TranscodeAstcToBcn) can drain cached/in-flight
+        /// intermediates first.
+        vk::Image TryCreateWithinBudgetImage(const VkImageCreateInfo &ci, bool dedicated = false,
+                                             AllocationKind kind = AllocationKind::Other) const;
+
         /// A sparse resident image with nothing bound (reads return zero, writes are dropped), or
         /// a null image when the device can't make one.
         /// aliased: its sparse blocks may share memory (VK_IMAGE_CREATE_SPARSE_ALIASED_BIT).
@@ -203,6 +210,10 @@ namespace Vulkan {
         /// texture cache collects aggressively when it grows.
         u32 FailedImages() const noexcept {
             return failed_images.load(std::memory_order_relaxed);
+        }
+
+        u32 SparseSpills() const noexcept {
+            return sparse_spill_count.load(std::memory_order_relaxed);
         }
 
         vk::Buffer CreateBuffer(const VkBufferCreateInfo &ci, MemoryUsage usage) const;
@@ -256,6 +267,7 @@ namespace Vulkan {
         VkDeviceSize buffer_image_granularity;            ///< Adjacent buffer/image granularity
         u32 valid_memory_types{~0u};
         mutable std::atomic<u32> failed_images{0};
+        mutable std::atomic<u32> sparse_spill_count{0};
         AllocationSpills* spills{};
         bool device_strict{};
         /// Sparse tiles that device-local memory had no room for (AllocateSparseMemory).

@@ -234,7 +234,7 @@ struct Values {
     Setting<Settings::GameListMode> game_list_mode{linkage, Settings::GameListMode::TreeView, "game_list_mode", Category::UiGameList};
     Setting<bool> show_game_name{linkage, true, "show_game_name", Category::UiGameList};
     Setting<u32> icon_migration_version{linkage, 0, "icon_migration_version", Category::UiGameList};
-    Setting<bool> switch2_home_dark_theme{linkage, true, "switch2_home_dark_theme",
+    Setting<bool> switch2_home_dark_theme{linkage, false, "switch2_home_dark_theme",
                                           Category::UiGameList};
 
     std::atomic_bool is_game_list_reload_pending{false};

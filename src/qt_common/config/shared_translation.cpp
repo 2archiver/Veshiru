@@ -455,6 +455,11 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
            tr("Enables GPU vendor-specific pipeline cache.\nThis option can improve shader loading "
               "time significantly in cases where the Vulkan driver does not store pipeline cache "
               "files internally."));
+    INSERT(Settings, nup_cache_mib, tr("NUP decompression cache"),
+           tr("RAM buffer for decompressed zstd files of a game packed as a NUP (0 = Auto: "
+              "1536 MiB on hosts with at least 16 GiB RAM, 512 MiB otherwise).\n"
+              "Larger values (~4096 MiB) help games that stream small slices from large "
+              "compressed archives."));
     INSERT(Settings, precache_shaders, tr("Precache shaders before game start:"),
            tr("Builds shaders on the loading screen, on every CPU thread, so they don't stutter "
               "the first time the game uses them: the compute shaders found in the game files. "

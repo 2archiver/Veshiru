@@ -19,6 +19,7 @@
 #include "video_core/nx2_stutter_trace.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_staging_buffer_pool.h"
+#include "video_core/texture_cache/memory_limits.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 
@@ -31,17 +32,6 @@ using namespace Common::Literals;
 constexpr VkDeviceSize MAX_ALIGNMENT = 256;
 
 // Stream buffer size in bytes
-// *NIX drivers are more sensitive to increased buffers for streaming.
-// Windows ones however, can intake bigger buffers and generally do not OOM.
-// - GTX 960 on Windows will not OOM with 256mib
-// - GT 1030 on ^NIX will OOM with 256mib
-#if defined(__FreeBSD__)
-constexpr VkDeviceSize MAX_STREAM_BUFFER_SIZE = 128_MiB;
-#else
-// 128 MiB on Windows too: 256 MiB sat mostly unused in device memory on Switch 2 titles.
-constexpr VkDeviceSize MAX_STREAM_BUFFER_SIZE = 128_MiB;
-#endif
-
 // Unused space after the end of the stream buffer. Constant buffers are bound from it and the
 // shaders declare each one at its full 64 KiB, so Metal checks 64 KiB from the binding offset
 // against the end of the buffer ("argument c3[0] ... has space for 26624 bytes, but argument has a
@@ -49,6 +39,10 @@ constexpr VkDeviceSize MAX_STREAM_BUFFER_SIZE = 128_MiB;
 constexpr VkDeviceSize STREAM_BUFFER_TAIL = 64_KiB;
 
 size_t GetStreamBufferSize(const Device& device) {
+    const VkDeviceSize tier_stream_size = VideoCommon::TextureCacheMemory::ResolveStreamBufferBytes(
+        VideoCommon::TextureCacheMemory::ResolveDiscreteVramFootprint(
+            device.GetDeviceLocalMemory(), device.GetDeviceLocalHeapSize(), device.IsIntegrated()),
+        device.IsIntegrated());
     if (!device.HasDebuggingToolAttached()) {
         if (device.IsIntegrated()) {
             // An integrated GPU's device-local host-visible heap can be no bigger than the stream
@@ -59,11 +53,11 @@ size_t GetStreamBufferSize(const Device& device) {
                 device, [&heap_size](size_t, VkMemoryHeap& heap) {
                     heap_size = (std::max)(heap_size, heap.size);
                 });
-            if (heap_size != 0 && heap_size <= MAX_STREAM_BUFFER_SIZE) {
+            if (heap_size != 0 && heap_size <= tier_stream_size) {
                 return Common::AlignUp(heap_size * 3 / 4, MAX_ALIGNMENT);
             }
         }
-        return MAX_STREAM_BUFFER_SIZE;
+        return static_cast<size_t>(tier_stream_size);
     }
 
     VkDeviceSize size{0};
@@ -77,13 +71,13 @@ size_t GetStreamBufferSize(const Device& device) {
         // If rebar is not supported, cut the max heap size to 40%. This will allow 2 captures to be
         // loaded at the same time in RenderDoc. If rebar is supported, this shouldn't be an issue
         // as the heap will be much larger.
-        if (size <= MAX_STREAM_BUFFER_SIZE) {
+        if (size <= tier_stream_size) {
             size = size * 40 / 100;
         }
     } else {
-        size = MAX_STREAM_BUFFER_SIZE;
+        size = tier_stream_size;
     }
-    return (std::min)(Common::AlignUp(size, MAX_ALIGNMENT), MAX_STREAM_BUFFER_SIZE);
+    return static_cast<size_t>((std::min)(Common::AlignUp(size, MAX_ALIGNMENT), tier_stream_size));
 }
 } // Anonymous namespace
 
@@ -387,17 +381,21 @@ void StagingBufferPool::ReleaseLevel(StagingBuffersCache& cache, size_t log2) {
     auto& ticks = staging.free_ticks;
     const size_t old_size = entries.size();
 
-    // Keep two idle upload buffers per level up to 32 MiB (under 128 MiB in all). Each level is
-    // swept every 64 frames, so after a pause each upload over 8 MiB (past the stream buffer's
-    // regions) got a new dedicated allocation, written to for the first time (16 MiB on an
-    // RTX 4080, idle system: 0.4 ms to create, 1.2 ms more for the first write).
+    // Keep idle upload buffers per level up to 32 MiB (2 on 6+ GiB GPUs, 1 on <= 4.5 GiB discrete
+    // GPUs so 4 GB cards halve pinned upload staging overhead). Each level is swept every 64
+    // frames, so after a pause each upload over 8 MiB (past the stream buffer's regions) would
+    // otherwise get a new dedicated allocation, written to for the first time.
     constexpr size_t KeepMaxLog2 = 25;
-    constexpr size_t KeepPerLevel = 2;
+    const size_t keep_per_level = VideoCommon::TextureCacheMemory::ResolveUploadStagingKeepCount(
+        VideoCommon::TextureCacheMemory::ResolveDiscreteVramFootprint(
+            device.GetDeviceLocalMemory(), device.GetDeviceLocalHeapSize(), device.IsIntegrated()),
+        device.IsIntegrated());
     if (&cache == &upload_cache && log2 <= KeepMaxLog2) {
         size_t idle = 0;
         size_t out = 0;
         for (size_t i = 0; i < entries.size(); ++i) {
-            if (!entries[i].deferred && scheduler.IsFree(entries[i].tick) && ++idle > KeepPerLevel) {
+            if (!entries[i].deferred && scheduler.IsFree(entries[i].tick) &&
+                ++idle > keep_per_level) {
                 continue;
             }
             if (out != i) {

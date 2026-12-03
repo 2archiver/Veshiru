@@ -363,10 +363,15 @@ enum class SparseTilesMode {
 }
 
 // The most device memory one SparseLayers image binds: 768 MiB, 384 MiB on GPUs with less than
-// 7 GiB (title 1's BC6H arrays are 85 MB a layer).
+// 7 GiB, and 192 MiB on GPUs under 5 GiB so terrain/lightmap arrays leave room for active races.
 [[nodiscard]] VkDeviceSize SparseLayersCap(const Device& device) {
-    return device.GetDeviceLocalMemory() < (u64{7} << 30) ? (VkDeviceSize{384} << 20)
-                                                           : (VkDeviceSize{768} << 20);
+    const u64 vram = !device.IsIntegrated() && device.GetDeviceLocalHeapSize() != 0
+                         ? device.GetDeviceLocalHeapSize()
+                         : device.GetDeviceLocalMemory();
+    if (vram > 0 && vram < (u64{5} << 30)) {
+        return VkDeviceSize{192} << 20;
+    }
+    return vram < (u64{7} << 30) ? (VkDeviceSize{384} << 20) : (VkDeviceSize{768} << 20);
 }
 
 // The host format of a huge ASTC array or of ASTC with uneven block mips: the GPU decoder's RGBA8
@@ -3009,9 +3014,11 @@ namespace {
 // Finished decode images wait for the next texture of their shape, scaled by VRAM size so 4 GB
 // cards don't keep 256 MiB of idle RGBA8 scratch images pinned between loads.
 u64 MaxFreeTranscodeBytesFor(const Device& device) {
-    const u64 vram = device.GetDeviceLocalMemory();
+    const u64 vram = !device.IsIntegrated() && device.GetDeviceLocalHeapSize() != 0
+                         ? device.GetDeviceLocalHeapSize()
+                         : device.GetDeviceLocalMemory();
     if (vram > 0 && vram < (u64{5} << 30)) {
-        return u64{64} << 20;
+        return u64{32} << 20;
     }
     if (vram > 0 && vram < (u64{7} << 30)) {
         return u64{128} << 20;
@@ -3022,9 +3029,11 @@ u64 MaxFreeTranscodeBytesFor(const Device& device) {
 // Cap total in-flight RGBA8 decode scratch so a long course-load frame never piles up gigabytes
 // of simultaneous temporary images before the GPU catches up.
 u64 MaxInFlightTranscodeBytesFor(const Device& device) {
-    const u64 vram = device.GetDeviceLocalMemory();
+    const u64 vram = !device.IsIntegrated() && device.GetDeviceLocalHeapSize() != 0
+                         ? device.GetDeviceLocalHeapSize()
+                         : device.GetDeviceLocalMemory();
     if (vram > 0 && vram < (u64{5} << 30)) {
-        return u64{128} << 20;
+        return u64{64} << 20;
     }
     if (vram > 0 && vram < (u64{7} << 30)) {
         return u64{256} << 20;
@@ -3036,7 +3045,9 @@ u64 MaxInFlightTranscodeBytesFor(const Device& device) {
 // 90-layer 1365x1365 array = ~993 MiB RGBA8 + 248 MiB BC3 staging) stream a few layers at a time
 // instead of blowing past 4-8 GiB VRAM budgets.
 u64 MaxDecodeChunkBytesFor(const Device& device) {
-    const u64 vram = device.GetDeviceLocalMemory();
+    const u64 vram = !device.IsIntegrated() && device.GetDeviceLocalHeapSize() != 0
+                         ? device.GetDeviceLocalHeapSize()
+                         : device.GetDeviceLocalMemory();
     if (vram > 0 && vram < (u64{5} << 30)) {
         return u64{32} << 20;
     }
@@ -5462,7 +5473,10 @@ void TextureCacheRuntime::TranscodeAstcToBcn(
             .pQueueFamilyIndices = nullptr,
             .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
         };
-        vk::Image decode = memory_allocator.TryCreateImage(decode_ci, true);
+        // Probe within the current device-local budget first so cached `free_transcodes` and
+        // already-submitted `pending_transcodes` are recycled or freed BEFORE spilling dedicated
+        // RGBA8 decode intermediates over budget or into PCIe host RAM.
+        vk::Image decode = memory_allocator.TryCreateWithinBudgetImage(decode_ci, true);
         if (!decode && (!free_transcodes.empty() || !pending_transcodes.empty())) {
             // Drain already-submitted decode intermediates (strictly older than the current tick so
             // `map`'s staging buffer is never recycled before this texture's decode reads it).
@@ -5477,11 +5491,27 @@ void TextureCacheRuntime::TranscodeAstcToBcn(
                 scheduler.Wait(wait_tick);
                 RecycleFinishedTranscodes();
             }
-            free_transcodes.clear();
-            device.FlushPendingMemoryFrees();
+            const auto after_wait = std::ranges::min_element(
+                free_transcodes, [&](const PendingTranscode& a, const PendingTranscode& b) {
+                    const bool fits_a = fits(a), fits_b = fits(b);
+                    if (fits_a != fits_b) {
+                        return fits_a;
+                    }
+                    return u64{a.width} * a.height < u64{b.width} * b.height;
+                });
+            if (after_wait != free_transcodes.end() && fits(*after_wait)) {
+                pending = std::move(*after_wait);
+                free_transcodes.erase(after_wait);
+            } else {
+                free_transcodes.clear();
+                device.FlushPendingMemoryFrees();
+                decode = memory_allocator.TryCreateWithinBudgetImage(decode_ci, true);
+            }
+        }
+        if (!pending.image && !decode) {
             decode = memory_allocator.TryCreateImage(decode_ci, true);
         }
-        if (!decode) {
+        if (!pending.image && !decode) {
             static u32 logged{};
             if (logged++ < 32) {
                 LOG_ERROR(Render_Vulkan,
@@ -5493,21 +5523,23 @@ void TextureCacheRuntime::TranscodeAstcToBcn(
             TransitionImageLayout(image);
             return;
         }
-        pending = PendingTranscode{
-            .tick = 0,
-            .image = std::move(decode),
-            .views = {},
-            .width = scratch_width,
-            .height = scratch_height,
-            .levels = levels,
-            .layers = chunk_layers,
-            .unused_frames = 0,
-            .last_use = 0,
-            .layer_views = {},
-        };
-        for (u32 level = 0; level < levels; ++level) {
-            pending.views.push_back(
-                MakeStorageView(device.GetLogical(), level, *pending.image, DecodeFormat));
+        if (!pending.image) {
+            pending = PendingTranscode{
+                .tick = 0,
+                .image = std::move(decode),
+                .views = {},
+                .width = scratch_width,
+                .height = scratch_height,
+                .levels = levels,
+                .layers = chunk_layers,
+                .unused_frames = 0,
+                .last_use = 0,
+                .layer_views = {},
+            };
+            for (u32 level = 0; level < levels; ++level) {
+                pending.views.push_back(
+                    MakeStorageView(device.GetLogical(), level, *pending.image, DecodeFormat));
+            }
         }
     }
     if (chunked && pending.layer_views.empty()) {
@@ -5526,7 +5558,10 @@ void TextureCacheRuntime::TranscodeAstcToBcn(
                      Settings::GetAstcRecompression() != Settings::AstcRecompression::Bc1;
     const u64 block_bytes = bc3 ? 16 : 8;
     const bool low_vram =
-        device.GetDeviceLocalMemory() > 0 && device.GetDeviceLocalMemory() < (u64{5} << 30);
+        (!device.IsIntegrated() && device.GetDeviceLocalHeapSize() != 0
+             ? device.GetDeviceLocalHeapSize() < (u64{5} << 30)
+             : (device.GetDeviceLocalMemory() > 0 &&
+                device.GetDeviceLocalMemory() < (u64{5} << 30)));
     boost::container::small_vector<u32, 16> chunk_layer_indices;
     if (chunked) {
         chunk_layer_indices.resize(chunk_layers);

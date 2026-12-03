@@ -979,15 +979,21 @@ void TextureCache<P>::TickFrame() {
     // An image that could not be made at all: the driver is out of memory whatever the counts
     // say, so collect as at the critical threshold.
     bool out_of_memory = false;
+    bool sparse_spilled = false;
     if constexpr (requires { runtime.FailedImages(); }) {
         const u32 failed = runtime.FailedImages();
         out_of_memory = failed != seen_failed_images;
         seen_failed_images = failed;
     }
+    if constexpr (requires { runtime.SparseSpills(); }) {
+        const u32 spills = runtime.SparseSpills();
+        sparse_spilled = spills != seen_sparse_spills;
+        seen_sparse_spills = spills;
+    }
     DeleteSupersededImages();
     RetireStaleTargets();
-    if (out_of_memory || total_used_memory > minimum_memory) {
-        RunGarbageCollector(out_of_memory);
+    if (out_of_memory || sparse_spilled || total_used_memory > minimum_memory) {
+        RunGarbageCollector(out_of_memory || sparse_spilled);
     }
     if (out_of_memory) {
         // Textures left out for lack of memory are made again on their next read, once a frame

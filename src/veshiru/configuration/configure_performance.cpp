@@ -465,7 +465,11 @@ ConfigureRam::ConfigureRam(const Core::System& system_, const ConfigurationShare
     auto* const general_layout = new QVBoxLayout(general);
     for (auto* const setting :
          Settings::values.linkage.by_category[Settings::Category::RendererMemory]) {
-        ConfigurationShared::Widget* const widget = builder.BuildWidget(setting, apply_funcs);
+        ConfigurationShared::Widget* const widget =
+            setting == &Settings::values.nup_cache_mib
+                ? builder.BuildWidget(setting, apply_funcs, nullptr,
+                                      ConfigurationShared::RequestType::SpinBox, tr(" MiB"))
+                : builder.BuildWidget(setting, apply_funcs);
         if (widget == nullptr) {
             continue;
         }

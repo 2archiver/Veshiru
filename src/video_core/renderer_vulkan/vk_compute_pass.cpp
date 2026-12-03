@@ -810,20 +810,46 @@ void ASTCDecoderPass::AssembleInto(const VideoCommon::ImageInfo& info, u32 skip,
         cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                        vk::PIPELINE_STAGE_GRAPHICS_COMPUTE, 0, image_barrier);
     });
-    // Each decode ends with a submit to the host GPU. Measured here
-    // (count and time per 5 s); EDEN_NX2_ASTC_FLUSH=0 waits for the host GPU to go idle instead.
+    // Coalesce standalone ASTC GPU decodes into the open command buffer instead of calling
+    // vkQueueSubmit after every texture (e.g. 24-87 submits per course load). Only flush early
+    // when cumulative staging in the open tick reaches 32 MiB / 32 textures (so staging buffers
+    // recycle promptly on 4 GB cards) or when EDEN_NX2_ASTC_BATCH=0 / EDEN_NX2_ASTC_FLUSH=0.
     static const bool flush_only = [] {
         const char* value = std::getenv("EDEN_NX2_ASTC_FLUSH");
+        return value == nullptr || value[0] != '0';
+    }();
+    static const bool batch_decodes = [] {
+        const char* value = std::getenv("EDEN_NX2_ASTC_BATCH");
         return value == nullptr || value[0] != '0';
     }();
     if (!target.wait) {
         return;
     }
+    const u64 current_tick = scheduler.CurrentTick();
+    if (unsubmitted_decode_tick != current_tick) {
+        unsubmitted_decode_tick = current_tick;
+        unsubmitted_decode_bytes = 0;
+        unsubmitted_decodes = 0;
+    }
+    const u64 staged_bytes =
+        !target.layers.empty() ? u64{input_layer_stride} * target.layers.size() : u64{input_size};
+    unsubmitted_decode_bytes += staged_bytes;
+    ++unsubmitted_decodes;
+    constexpr u64 MaxBatchedDecodeBytes = u64{32} << 20;
+    constexpr u32 MaxBatchedDecodeCount = 32;
+    const bool should_submit = !flush_only || !batch_decodes ||
+                               unsubmitted_decode_bytes >= MaxBatchedDecodeBytes ||
+                               unsubmitted_decodes >= MaxBatchedDecodeCount;
     const auto start = std::chrono::steady_clock::now();
-    if (flush_only) {
-        scheduler.Flush();
-    } else {
-        scheduler.Finish();
+    if (should_submit) {
+        if (flush_only) {
+            scheduler.Flush();
+        } else {
+            scheduler.Finish();
+        }
+        unsubmitted_decode_tick = scheduler.CurrentTick();
+        unsubmitted_decode_bytes = 0;
+        unsubmitted_decodes = 0;
     }
     const auto end = std::chrono::steady_clock::now();
     static u32 decodes{};
@@ -835,7 +861,7 @@ void ASTCDecoderPass::AssembleInto(const VideoCommon::ImageInfo& info, u32 skip,
         LOG_INFO(Render_Vulkan, "ASTC GPU decodes: {} in {} ms, {} ms waiting ({})", decodes,
                  std::chrono::duration_cast<std::chrono::milliseconds>(end - window_start).count(),
                  std::chrono::duration_cast<std::chrono::milliseconds>(waited).count(),
-                 flush_only ? "flush" : "finish");
+                 !flush_only ? "finish" : (batch_decodes ? "batched" : "flush"));
         decodes = 0;
         waited = {};
         window_start = end;

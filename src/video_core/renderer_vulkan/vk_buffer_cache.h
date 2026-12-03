@@ -158,6 +158,8 @@ public:
 
     u64 GetDeviceLocalMemory() const;
 
+    u64 GetDeviceMemoryFootprint() const;
+
     u64 GetDeviceMemoryUsage() const;
 
     bool CanReportMemoryUsage() const;

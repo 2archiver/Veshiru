@@ -83,8 +83,9 @@ public:
 
     /// Zstd members larger than half of `memory_cache_cap` are decompressed to a temporary file
     /// in `spill_dir` (the cache directory by default) instead of being held in memory.
+    /// `explicit_cache_cap` distinguishes a user-selected 512 MiB from the auto default.
     explicit NupContainer(VirtualFile file_, std::size_t memory_cache_cap = DefaultCacheCap,
-                          std::filesystem::path spill_dir_ = {});
+                          std::filesystem::path spill_dir_ = {}, bool explicit_cache_cap = false);
     ~NupContainer();
 
     Loader::ResultStatus GetStatus() const {

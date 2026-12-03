@@ -460,10 +460,11 @@ private:
                     // and small assets): reuse a thread-local ZSTD_DCtx for a one-shot decode
                     // instead of allocating and freeing a ~128 KiB streaming context per file.
                     if (extent_size <= DecodeInputChunk) {
-                        thread_local std::vector<u8> oneshot_in(DecodeInputChunk);
+                        thread_local auto oneshot_in =
+                            std::make_unique_for_overwrite<u8[]>(DecodeInputChunk);
                         thread_local std::unique_ptr<ZSTD_DCtx, decltype(&ZSTD_freeDCtx)>
                             oneshot_dctx{nullptr, &ZSTD_freeDCtx};
-                        if (backing->Read(oneshot_in.data(), static_cast<std::size_t>(extent_size),
+                        if (backing->Read(oneshot_in.get(), static_cast<std::size_t>(extent_size),
                                           static_cast<std::size_t>(extent_offset)) != extent_size) {
                             return fail("short read of the compressed data");
                         }
@@ -476,7 +477,7 @@ private:
                                                    ZSTD_WINDOWLOG_MAX);
                             const std::size_t result = ZSTD_decompressDCtx(
                                 oneshot_dctx.get(), member.data.get(),
-                                static_cast<std::size_t>(uncompressed_size), oneshot_in.data(),
+                                static_cast<std::size_t>(uncompressed_size), oneshot_in.get(),
                                 static_cast<std::size_t>(extent_size));
                             if (!ZSTD_isError(result) && result == uncompressed_size) {
                                 member.consumed = extent_size;
@@ -654,19 +655,20 @@ std::vector<u64> NupContainer::PeekAddonTitleIds(const VirtualFile& file) {
 }
 
 NupContainer::NupContainer(VirtualFile file_, std::size_t memory_cache_cap,
-                           std::filesystem::path spill_dir_)
+                           std::filesystem::path spill_dir_, bool explicit_cache_cap)
     : file(std::move(file_)), cache(std::make_shared<NupDecompressCache>()) {
     const char* fallback = std::getenv("EDEN_NUP_DAMAGED_FALLBACK");
     damaged_fallback = fallback == nullptr || std::string_view{fallback} != "0";
     cache->cap = memory_cache_cap;
-    if (memory_cache_cap == DefaultCacheCap) {
+    if (explicit_cache_cap || memory_cache_cap == DefaultCacheCap) {
         constexpr u64 MiB = 1024ULL * 1024ULL;
         const u64 host_ram_mib = Common::GetMemInfo().TotalPhysicalMemory / MiB;
         const u64 max_cache_mib =
             host_ram_mib >= 256 ? std::clamp<u64>(host_ram_mib / 4, 64, 8192) : 2048;
         // On ample-RAM hosts (>= 16 GiB), keep up to 1.5 GiB of decompressed NUP members in
         // memory by default so MKW/DKB course transitions avoid repeated Zstd decompression spikes.
-        if (host_ram_mib >= 16 * 1024) {
+        if (!explicit_cache_cap && memory_cache_cap == DefaultCacheCap &&
+            host_ram_mib >= 16 * 1024) {
             cache->cap = static_cast<std::size_t>(std::min<u64>(1536, max_cache_mib) * MiB);
         }
         const char* value = std::getenv("VESHIRU_NUP_CACHE_MIB");
