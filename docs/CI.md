@@ -45,13 +45,32 @@ All external toolchain and dependency downloads in CI are cryptographically veri
 
 `windows-x86_64-pgo` compiles `veshiru.exe` and `veshiru-cmd.exe` (`veshiru-updater.exe` explicitly strips PGO flags to stay lightweight and self-contained) with `-flto=thin -fprofile-use=veshiru-windows.profdata`.
 
-The profile build configures with `-DVESHIRU_PGO_BUILD=ON`, so it names itself `veshiru-pgo` in the window title and the About dialog, and its startup log line ends with `| PGO`. The plain build keeps the `Veshiru` name. `VESHIRU_PGO_BUILD=AUTO` (the default) also detects a `*-pgo` `VESHIRU_BUILD_PLATFORM` or `-fprofile-use` in the compiler flags, so a local profile build is named the same way.
+The profile build configures with `-DVESHIRU_PGO_BUILD=ON`, so it names itself `veshiru-pgo` in the window title and the About dialog, and its startup log line ends with `| PGO`. The plain build keeps the `Veshiru` name. `VESHIRU_PGO_BUILD=AUTO` (the default) also detects a `*-pgo` `VESHIRU_BUILD_PLATFORM`, `VESHIRU_PGO_USE`, or `-fprofile-use` in the compiler flags, so a local profile build is named the same way.
 
 `veshiru-windows.profdata` is an LLVM v13 indexed IR profile (`clang-cl` MSVC ABI, `?`-mangled C++ symbols and `D:\a\Veshiru\Veshiru\` normalized internal-linkage paths) merged with balanced session weights across Switch 1 and Switch 2 gameplay workloads (`77,537` symbols, `23,103` active hot functions covering `Core`, `Vulkan`, `VideoCommon`, `Shader`, `Dynarmic`, `AudioCore`, NUP zstd streaming and Qt UI paths).
 
+### Building with the profile locally
+
+`VESHIRU_PGO_USE` applies the profile with the same flags the release workflow passes through `CMAKE_C_FLAGS`/`CMAKE_CXX_FLAGS` (`-fprofile-use=<profile>`, `-Wno-error=profile-instr-out-of-date`, `-Wno-error=profile-instr-unprofiled`, and `-Wno-error=backend-plugin` under `clang-cl`), so a local profile build is optimized the way the published one is:
+
+```powershell
+cmake -S . -B C:/lx/build -G Ninja -DCMAKE_BUILD_TYPE=Release `
+  "-DVESHIRU_PGO_USE=$PWD/veshiru-windows.profdata" `
+  "-DCMAKE_C_COMPILER=$env:LLVM_ROOT/bin/clang-cl.exe" `
+  "-DCMAKE_CXX_COMPILER=$env:LLVM_ROOT/bin/clang-cl.exe" `
+  "-DCMAKE_LINKER=$env:LLVM_ROOT/bin/lld-link.exe" `
+  "-DCMAKE_AR=$env:LLVM_ROOT/bin/llvm-lib.exe"
+```
+
+A missing profile is a configure error, a non-Clang compiler warns and builds without one, and `VESHIRU_PGO_USE` with `VESHIRU_PGO_GENERATE` is refused: a build either records a profile or is optimized with one. `veshiru-updater.exe` keeps its `-fno-profile-instr-use -fno-profile-instr-generate` override.
+
+### What the release workflow checks
+
+Before it configures, the `windows-x86_64-pgo` job reads the profile with `llvm-profdata` from the pinned LLVM and writes its SHA-256 and counts to the job summary. It fails when the profile cannot be summarized, has no MSVC-mangled symbols, or has no function with a non-zero count; it warns when the profile is under the release floors (`50,000` functions, `15,000` with a non-zero count). A profile that is unreadable or empty therefore fails the build instead of shipping a package that is PGO in name only.
+
 ### Retraining a multi-game PGO profile
 
-Use the same LLVM major/minor version installed by `tools/windows/install-llvm.ps1` (LLVM 22.1.8):
+Use the same LLVM major/minor version installed by `tools/windows/install-llvm.ps1` (LLVM 22.1.8). `tools/windows/pgo-train.ps1` runs the steps below in one go (`pwsh ./tools/windows/pgo-train.ps1 -Session MarioKartWorld,OcarinaOfTime,Library`); the manual steps are:
 
 1. Configure an instrumented Release build using the built-in `VESHIRU_PGO_GENERATE` CMake option:
    ```powershell
@@ -74,4 +93,5 @@ Use the same LLVM major/minor version installed by `tools/windows/install-llvm.p
    ```powershell
    pwsh ./tools/windows/merge-pgo-profiles.ps1 -ProfileRoot build/pgo-raw -Output veshiru-windows.profdata
    ```
+   The merge prints the result's SHA-256 and warns when a subsystem has no symbols or when the result is under the release floors (`-MinTotalFunctions`, `-MinHotFunctions`); `-StrictCoverage` turns both into errors.
 4. Commit the updated `veshiru-windows.profdata` at the repository root.

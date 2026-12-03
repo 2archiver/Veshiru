@@ -950,10 +950,15 @@ std::optional<u64> BufferCache<P>::FinishReadDownloads(DAddr device_addr, u64 si
         std::unique_lock lock{mutex};
         // The newest one over the range: those before it are written first.
         std::optional<u64> tick;
+        const bool finished_only = VideoCore::AsyncReadback::t_finished_reads_only;
         for (const ReadDownload& download : read_downloads) {
             // EDEN_NX2_READ_CHECK: a check alone is waited for too, as its read's download.
             if (download.write_ranges.Intersects(device_addr, size) ||
                 (download.check && download.check->own.Intersects(device_addr, size))) {
+                // The fence thread holds a cache lock: it writes only what the host GPU has run.
+                if (finished_only && !runtime.IsFree(download.tick)) {
+                    continue;
+                }
                 tick = download.tick;
             }
         }
@@ -2871,7 +2876,8 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
             // EDEN_NX2_UBOREUSE=0 turns it off.
             if (VideoCommon::UniformStreamReuseEnabled()) {
                 streamed = VideoCommon::BindSmallUniformReusing(
-                    runtime, device_memory, stage, index, binding_index, device_addr, size);
+                    runtime, device_memory, stage, index, binding_index, device_addr, size,
+                    ubo_keep_verify);
                 if (streamed) {
                     uniform_keep.clean[stage] |= 1u << index;
                     uniform_keep.ranges[stage][index] = {device_addr, size};
@@ -3764,7 +3770,14 @@ bool BufferCache<P>::Nx2CopyListPages(u64 tick) {
                 .size = end - begin,
             };
             buffer.MarkUsage(copy.src_offset, copy.size);
-            runtime.CopyBuffer(staging.buffer, buffer, std::span{&copy, 1}, true);
+            // One barrier pair for the batch: its pages and their staging copies don't overlap.
+            // Each copy used to bring its own graphics/compute/transfer barrier before and after
+            // it; a dispatch that copies about 56 list pages ran about 112 of them (zortos293/Lichii
+            // e981517df, #2797).
+            if (!recorded) {
+                runtime.PreCopyBarrier();
+            }
+            runtime.CopyBuffer(staging.buffer, buffer, std::span{&copy, 1}, false);
             recorded = true;
             std::scoped_lock lock{nx2_list_mutex};
             Nx2ListPage& entry = nx2_list_pages[page];
@@ -3781,6 +3794,9 @@ bool BufferCache<P>::Nx2CopyListPages(u64 tick) {
                 entry.copy_begin = static_cast<u32>(begin - page);
                 entry.copy_end = static_cast<u32>(end - page);
             }
+        }
+        if (recorded) {
+            runtime.PostCopyBarrier();
         }
         nx2_list_copy_requests.clear();
         std::erase_if(nx2_retired_list_copies, [this](auto& retired) {

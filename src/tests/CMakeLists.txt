@@ -20,6 +20,7 @@ add_executable(tests
     video_core/superseded_images.cpp
     video_core/ampere_stage_buffer_output.cpp
     video_core/pipeline_layout_cache.cpp
+    video_core/end_renderpass_barriers.cpp
     video_core/vulkan_overlay_filter.cpp
     video_core/open_frame_gen_weights.cpp
     video_core/open_frame_gen_policy.cpp

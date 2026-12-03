@@ -95,14 +95,6 @@ jobs:
         with:
           persist-credentials: false
 
-      # The profile is in the source tree, where the configure step reads it.
-      - name: Check PGO profile
-        if: matrix.pgo
-        shell: bash
-        run: |
-          set -euo pipefail
-          test -s "${{ matrix.profile }}"
-
       - name: Set up MSVC
         uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
 
@@ -111,6 +103,50 @@ jobs:
       - name: Install LLVM on Windows
         shell: pwsh
         run: ./tools/windows/install-llvm.ps1
+
+      # The profile is in the source tree, where the configure step reads it. llvm-profdata from
+      # the pinned LLVM reads it here, so a profile the release's own compiler cannot read, or one
+      # that lost its hot functions, fails the build instead of shipping a package that is PGO in
+      # name only. The counts and the profile's hash go to the job summary, where a release can
+      # cite them.
+      - name: Check PGO profile
+        if: matrix.pgo
+        shell: bash
+        run: |
+          set -euo pipefail
+          profile="${{ matrix.profile }}"
+          test -s "$profile"
+          profdata="$LLVM_ROOT/bin/llvm-profdata.exe"
+          show="$("$profdata" show --all-functions --counts "$profile")"
+          total=$(awk '/^Total functions:/ {print $3}' <<< "$show")
+          if [[ ! "$total" =~ ^[0-9]+$ ]]; then
+            # An llvm-profdata that prints no summary line: count the functions it listed.
+            total=$(grep -c '^[[:space:]]*Function count:' <<< "$show" || true)
+          fi
+          hot=$(awk '/^[[:space:]]*Function count:/ && $3 + 0 > 0 {n++} END {print n + 0}' <<< "$show")
+          msvc=$(grep -c '^[[:space:]]*?' <<< "$show" || true)
+          sha=$(sha256sum "$profile" | cut -d' ' -f1)
+          echo "Profile $profile: sha256 $sha, $total functions, $hot with a non-zero count, $msvc MSVC-mangled symbols"
+          {
+            echo "### PGO profile"
+            echo
+            echo "- File: \`$profile\`"
+            echo "- SHA-256: \`$sha\`"
+            echo "- Functions: $total"
+            echo "- Functions with a non-zero count: $hot"
+            echo "- MSVC-mangled symbols: $msvc"
+          } >> "$GITHUB_STEP_SUMMARY"
+          # Hard failures: a profile this LLVM cannot summarize, one without MSVC-ABI symbols
+          # (clang-cl is the only compiler that wrote it), or one with nothing hot in it.
+          [[ "$total" =~ ^[0-9]+$ && "$total" -gt 0 ]] || { echo "Profile has no functions" >&2; exit 1; }
+          [[ "$msvc" -gt 0 ]] || { echo "Profile has no MSVC-mangled symbols" >&2; exit 1; }
+          [[ "$hot" -gt 0 ]] || { echo "Profile has no function with a non-zero count" >&2; exit 1; }
+          # Soft floors: the profile in the tree has 77,537 functions and 23,103 with a non-zero
+          # count. A retrain that lands far below that is not a balanced multi-game profile, but
+          # it is the maintainer's call, so it warns.
+          if [[ "$total" -lt 50000 || "$hot" -lt 15000 ]]; then
+            echo "::warning::PGO profile is below the release floors (50000 functions, 15000 with a non-zero count): $total / $hot"
+          fi
 
       - name: Install Qt on Windows
         uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4
