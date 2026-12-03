@@ -62,12 +62,13 @@ go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them into a version
   the pinned LLVM before it configures, and fails when the tool cannot read the profile or reports
   no functions or a maximum function count of zero. It warns under 50,000 functions (the committed
   profile has 77,537), and writes the SHA-256, the tool's exit code and the counts to the job
-  summary and to a check annotation. The first version of this step listed every function
-  (`--all-functions --counts`, tens of megabytes) and crashed on the runner with exit code 139,
-  and the second passed a non-existent `--summary` flag (`llvm-profdata show` prints the summary
-  by default when no function filter is given); the per-function audit stays in
-  `tools/windows/merge-pgo-profiles.ps1`. The YAML was parsed; the step is exercised only by the
-  release workflow, whose job summary and check annotation record what it read.
+  summary and to a check annotation. Because the committed `veshiru-windows.profdata` has 8-byte
+  alignment padding between hash-table buckets (`clang-cl -fprofile-use` looks up buckets by
+  offset and ignores inter-bucket padding, whereas `llvm-profdata show` walks the payload
+  sequentially via `OnDiskIterableChainedHashTable::data_iterator` and crashes with
+  `STATUS_ACCESS_VIOLATION` / exit code 139 if inter-bucket padding is present), the step compacts
+  a temporary copy before running `llvm-profdata show` while keeping the tracked file untouched
+  for `sccache`; the per-function audit stays in `tools/windows/merge-pgo-profiles.ps1`.
 - `tools/windows/merge-pgo-profiles.ps1` prints the merged profile's SHA-256 and warns under the
   same floors (`-MinTotalFunctions`, `-MinHotFunctions`; `-StrictCoverage` makes both errors).
 - `tools/windows/pgo-train.ps1` runs the documented retraining steps in one go: instrumented
