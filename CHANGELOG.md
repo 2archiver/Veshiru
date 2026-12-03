@@ -8,6 +8,36 @@ go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them into a version
 
 ## [Unreleased]
 
+## [3.8.3] - 2026-12-03
+
+### Fixed
+
+- Veshiru opens again. `MainWindow::UpdateMenuIcons` set an icon on a null action on every launch:
+  the list of menu icons was a fixed-size array of 57 entries, and #49 removed the
+  `action_Launch_Nx2Flow` entry without lowering the count, so the last element was
+  `{nullptr, nullptr}` and the loop called `QAction::setIcon` on it. The process ended with an
+  access violation inside `Qt6Gui.dll` before the window was shown. The size of the list now comes
+  from its entries, so removing one cannot leave a null action behind.
+- Located from the 3.8.2 crash log: the fault is a read at address `0x8` in `Qt6Gui.dll+0x4148e6`,
+  which is `QAction::setIcon`; its first instruction reads `this->d_ptr`, at offset 8 of the
+  action, with a null action. The three `veshiru.exe` frames above it are `UpdateMenuIcons`,
+  `UpdateUITheme` and the `MainWindow` constructor. Verified by compiling the function against
+  stand-ins: the 3.8.2 code sets an icon on one null action, the new code on none. Not yet run on
+  the Windows machine that reported the crash.
+- The start-up path no longer assumes that Qt lists a screen. `MainWindow::SetDefaultUIGeometry`
+  read the geometry of the primary screen without checking it, and the borderless fullscreen path,
+  the Configure dialog sizing, the software keyboard and the overlay dialog read a screen the same
+  way; each now falls back to a usable value and the window keeps its default size. Qt 6.8.3
+  tolerates a session without a screen when it creates a window, so these were the only such reads
+  left in the start-up path. Verified against null and present screens on the host.
+
+### Changed
+
+- A build that uses a PGO profile now names itself `veshiru-pgo` in the window title and the About
+  dialog, and its startup log line ends with `| PGO`, so the profile build can be told apart from
+  the plain one. The release workflow configures its profile build with `-DVESHIRU_PGO_BUILD=ON`;
+  `VESHIRU_PGO_BUILD=AUTO` (the default) detects `-fprofile-use` or a `*-pgo` build platform.
+
 ## [3.8.2] - 2026-12-03
 
 ### Changed

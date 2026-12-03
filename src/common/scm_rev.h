@@ -37,6 +37,8 @@ extern const char g_compiler_id[];
 
 extern const bool g_is_dev_build;
 extern const bool g_is_nightly_build;
+/// The build uses a PGO profile and names itself veshiru-pgo in the window title.
+extern const bool g_is_pgo_build;
 
 extern const char g_build_auto_update_website[];
 extern const char g_build_auto_update_api_path[];

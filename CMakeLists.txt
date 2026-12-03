@@ -78,6 +78,8 @@ option(ENABLE_QT_TRANSLATION "Enable translations for the Qt frontend" OFF)
 option(ENABLE_UPDATE_CHECKER "Enable update checker (for Qt and Android)" OFF)
 set(VESHIRU_BUILD_TAG "" CACHE STRING "Published build-N release tag; empty for local builds")
 set(VESHIRU_BUILD_PLATFORM "" CACHE STRING "Release asset platform and variant, such as linux-x86_64-pgo")
+set(VESHIRU_PGO_BUILD "AUTO" CACHE STRING
+    "Name the build veshiru-pgo in its title: ON, OFF, or AUTO to detect a *-pgo build platform or -fprofile-use")
 cmake_dependent_option(VESHIRU_USE_QT_MULTIMEDIA "Use QtMultimedia for Camera"  OFF "NOT VESHIRU_USE_BUNDLED_QT" OFF)
 cmake_dependent_option(VESHIRU_USE_QT_WEB_ENGINE "Use QtWebEngine for web applet implementation" OFF "NOT VESHIRU_USE_BUNDLED_QT" OFF)
 set(VESHIRU_QT_MIRROR "" CACHE STRING "What mirror to use for downloading the bundled Qt libraries")

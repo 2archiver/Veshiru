@@ -164,7 +164,9 @@ void OverlayDialog::MoveAndResizeWindow() {
     const auto height = static_cast<float>(parentWidget()->height());
 
     // High DPI
-    const float dpi_scale = screen()->logicalDotsPerInch() / 96.0f;
+    const QScreen* current_screen = screen();
+    const float dpi_scale =
+        current_screen != nullptr ? current_screen->logicalDotsPerInch() / 96.0f : 1.0f;
 
     const auto title_text_font_size = BASE_TITLE_FONT_SIZE * (height / BASE_HEIGHT) / dpi_scale;
     const auto body_text_font_size =

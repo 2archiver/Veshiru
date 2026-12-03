@@ -576,7 +576,9 @@ void QtSoftwareKeyboardDialog::MoveAndResizeWindow(QPoint pos, QSize size) {
     QDialog::resize(size);
 
     // High DPI
-    const float dpi_scale = screen()->logicalDotsPerInch() / 96.0f;
+    const QScreen* current_screen = screen();
+    const float dpi_scale =
+        current_screen != nullptr ? current_screen->logicalDotsPerInch() / 96.0f : 1.0f;
 
     RescaleKeyboardElements(size.width(), size.height(), dpi_scale);
 }

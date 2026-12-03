@@ -51,6 +51,24 @@ else()
     set(REPO_NAME "Veshiru")
 endif()
 
+# A build that uses a PGO profile names itself veshiru-pgo, so the window title and the About
+# dialog show which of the two release builds is running. AUTO reads it from the release platform
+# or from -fprofile-use in the compiler flags; CI passes ON for the profile build.
+set(IS_PGO_BUILD false)
+if (VESHIRU_PGO_BUILD STREQUAL "AUTO" OR VESHIRU_PGO_BUILD STREQUAL "")
+    set(_veshiru_profile_flags
+        "${CMAKE_C_FLAGS} ${CMAKE_CXX_FLAGS} ${CMAKE_C_FLAGS_RELEASE} ${CMAKE_CXX_FLAGS_RELEASE} ${CMAKE_C_FLAGS_RELWITHDEBINFO} ${CMAKE_CXX_FLAGS_RELWITHDEBINFO}")
+    if (VESHIRU_BUILD_PLATFORM MATCHES "-pgo$" OR _veshiru_profile_flags MATCHES "-fprofile-use")
+        set(IS_PGO_BUILD true)
+    endif()
+elseif (VESHIRU_PGO_BUILD)
+    set(IS_PGO_BUILD true)
+endif()
+
+if (IS_PGO_BUILD)
+    set(REPO_NAME "veshiru-pgo")
+endif()
+
 set(BUILD_ID ${GIT_REFSPEC})
 set(BUILD_FULLNAME "${REPO_NAME} ${BUILD_VERSION} ")
 set(CXX_COMPILER "${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}")

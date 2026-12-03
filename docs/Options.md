@@ -60,6 +60,7 @@ These options control executables and build flavors.
 - `ENABLE_UPDATE_CHECKER` (OFF) Enable update checking functionality
   - `VESHIRU_BUILD_TAG` (empty) Published stable `vX.Y.Z` tag. Builds without it never check for updates.
   - `VESHIRU_BUILD_PLATFORM` (empty) Release asset platform and variant, such as `windows-x86_64-pgo`. CI sets this from its build matrix.
+  - `VESHIRU_PGO_BUILD` (AUTO) Name the build `veshiru-pgo` in its window title and About dialog: `ON`, `OFF`, or `AUTO` to detect a `*-pgo` build platform or `-fprofile-use` in the compiler flags.
 - `VESHIRU_DISABLE_LLVM` (OFF) Do not attempt to link to the LLVM demangler
   - Really only useful for CI or distribution builds
 
