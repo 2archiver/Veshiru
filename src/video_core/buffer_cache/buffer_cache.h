@@ -1102,11 +1102,11 @@ void BufferCache<P>::NoteReadBack(DAddr begin, DAddr end, bool gpu_modified) {
                                      std::prev(it)->reads >= EarlyAfterReads;
             if (proven_ring && page + 2 * DEVICE_PAGESIZE >= end) {
                 // Once two adjacent pages are established as recurring GPU-to-CPU readbacks,
-                // pre-arm up to eight unseen frontier pages (+32 KiB) ahead of the cursor so
-                // multi-page Switch 2 cyclic compute/query readback rings schedule early downloads
-                // on first write instead of stalling the guest CPU on every new slot.
+                // pre-arm up to two unseen frontier pages ahead of the cursor so Switch 2 cyclic
+                // compute/query readback rings schedule early downloads on first write instead of
+                // stalling the guest CPU on every new slot.
                 const u64 seed_read = it->last_read;
-                for (u32 step = 1; step <= 8; ++step) {
+                for (u32 step = 1; step <= 2; ++step) {
                     const DAddr next_page = page + step * DEVICE_PAGESIZE;
                     if (next_page < page || read_back_pages.size() >= MaxReadBackPages) {
                         break;

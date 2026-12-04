@@ -1183,7 +1183,7 @@ private:
         bool queued{};       ///< Present in early_pages awaiting RecordEarlyDownloads
     };
     /// Reads of a page's writes in a row before its writes get early downloads.
-    static constexpr u16 EarlyAfterReads = 1;
+    static constexpr u16 EarlyAfterReads = 2;
     /// Writes in a row without a read that stop them. A page the guest reads every few frames
     /// keeps them: Ocarina of Time reads each of its read-back pages every 5 to 40 frames, and
     /// several dispatches write it in between.
