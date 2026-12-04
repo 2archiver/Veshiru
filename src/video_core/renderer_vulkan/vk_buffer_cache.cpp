@@ -23,6 +23,7 @@
 #include "video_core/vulkan_common/vulkan_device.h"
 #include "video_core/vulkan_common/vulkan_memory_allocator.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
+#include "video_core/texture_cache/memory_limits.h"
 #include "video_core/texture_cache/util.h"
 
 namespace Vulkan {
@@ -441,6 +442,11 @@ void BufferCacheRuntime::FreeDeferredStagingBuffer(StagingBufferRef& ref) {
 
 u64 BufferCacheRuntime::GetDeviceLocalMemory() const {
     return device.GetDeviceLocalMemory();
+}
+
+u64 BufferCacheRuntime::GetDeviceMemoryFootprint() const {
+    return VideoCommon::TextureCacheMemory::ResolveDiscreteVramFootprint(
+        device.GetDeviceLocalMemory(), device.GetDeviceLocalHeapSize(), device.IsIntegrated());
 }
 
 u64 BufferCacheRuntime::GetDeviceMemoryUsage() const {

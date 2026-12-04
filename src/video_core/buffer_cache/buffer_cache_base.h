@@ -341,6 +341,11 @@ public:
     /// (RecordEarlyDownloads). Those the host GPU has run land in guest memory.
     void NoteWorkRecorded(bool dispatch);
 
+    /// Records early downloads for any GPU-written readback pages queued since the last dispatch
+    /// (e.g. from graphics draws, DMA copies, or image-to-buffer downloads) before a fence or
+    /// command flush submits the open command buffer. Returns true when copies were recorded.
+    bool FlushEarlyDownloads();
+
     std::optional<VideoCore::RasterizerDownloadArea> GetFlushArea(DAddr device_addr, u64 size);
 
     /// The core consumed the read traps of these pages for a read the texture cache answered:

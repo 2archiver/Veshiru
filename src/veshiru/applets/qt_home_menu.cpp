@@ -7,6 +7,7 @@
 
 #include <QApplication>
 #include <QDateTime>
+#include <QConicalGradient>
 #include <QDesktopServices>
 #include <QDir>
 #include <QFileInfo>
@@ -22,6 +23,7 @@
 #include <QUrl>
 #include <QWheelEvent>
 
+#include <SDL3/SDL.h>
 #include <fmt/format.h>
 
 #include "common/fs/path_util.h"
@@ -85,9 +87,9 @@ Switch2Theme ThemeTokens(bool dark) {
     }
     return {
         .bg = QColor(233, 233, 233),
-        .empty_tile = QColor(246, 246, 246),
+        .empty_tile = QColor(245, 245, 245),
         .empty_tile_border = QColor(222, 224, 228),
-        .dock_bg = QColor(242, 242, 243),
+        .dock_bg = QColor(241, 241, 241),
         .dock_shadow = QColor(0, 0, 0, 22),
         .dock_focus_fill = QColor(255, 255, 255),
         .surface = QColor(248, 248, 250),
@@ -95,8 +97,8 @@ Switch2Theme ThemeTokens(bool dark) {
         .border = QColor(206, 210, 218),
         .text_primary = QColor(34, 36, 40),
         .text_secondary = QColor(102, 107, 116),
-        .accent_text = QColor(44, 122, 214),
-        .grey_icon = QColor(131, 136, 146),
+        .accent_text = QColor(50, 115, 197),
+        .grey_icon = QColor(112, 112, 112),
         .profile_ring = QColor(255, 255, 255),
         .badge_bg = QColor(38, 40, 44),
         .badge_fg = QColor(238, 238, 240),
@@ -438,6 +440,16 @@ QtHomeMenuDialog::QtHomeMenuDialog(Core::System& system_, GameListModel* model_,
     setFocusPolicy(Qt::StrongFocus);
 
     dark_theme = UISettings::values.switch2_home_dark_theme.GetValue();
+    if (SDL_WasInit(SDL_INIT_AUDIO) || SDL_InitSubSystem(SDL_INIT_AUDIO)) {
+        SDL_AudioSpec spec{};
+        spec.format = SDL_AUDIO_F32;
+        spec.channels = 1;
+        spec.freq = 48000;
+        cue_stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
+        if (cue_stream != nullptr) {
+            SDL_ResumeAudioStreamDevice(cue_stream);
+        }
+    }
 
     controller_navigation = new ControllerNavigation(system.HIDCore(), this, true);
     connect(
@@ -478,9 +490,28 @@ QtHomeMenuDialog::QtHomeMenuDialog(Core::System& system_, GameListModel* model_,
 }
 
 QtHomeMenuDialog::~QtHomeMenuDialog() {
+    if (cue_stream != nullptr) {
+        SDL_DestroyAudioStream(cue_stream);
+    }
     if (controller_navigation != nullptr) {
         controller_navigation->UnloadController();
     }
+}
+
+void QtHomeMenuDialog::PlayCue(bool confirm) {
+    if (cue_stream == nullptr) {
+        return;
+    }
+    constexpr int sample_rate = 48000;
+    std::array<float, 2400> samples{};
+    const double frequency = confirm ? 880.0 : 660.0;
+    for (std::size_t i = 0; i < samples.size(); ++i) {
+        const double t = static_cast<double>(i) / sample_rate;
+        const double envelope = std::exp(-t * 90.0) * (1.0 - std::exp(-t * 800.0));
+        samples[i] = static_cast<float>(0.12 * envelope * std::sin(6.283185307 * frequency * t));
+    }
+    SDL_ClearAudioStream(cue_stream);
+    SDL_PutAudioStreamData(cue_stream, samples.data(), static_cast<int>(sizeof(samples)));
 }
 
 void QtHomeMenuDialog::RefreshProfileBadge() {
@@ -663,10 +694,10 @@ double QtHomeMenuDialog::ComputeTargetScrollPx() const {
     if (filtered_indices.empty() || selected_idx <= 0) {
         return 0.0;
     }
-    const double tile_size = std::clamp(std::min(width() * 0.196, height() * 0.368), 116.0, 405.0);
-    const double gap = std::max(7.0, tile_size * 0.035);
+    const double tile_size = std::clamp(std::min(width() * 0.2016, height() * 0.3583), 116.0, 405.0);
+    const double gap = std::max(7.0, tile_size * 0.052);
     const double step = tile_size + gap;
-    const double left_margin = width() * 0.075;
+    const double left_margin = width() * 0.0803;
     const double center_left = width() * 0.5 - tile_size * 0.5;
     return std::max(0.0, left_margin + selected_idx * step - center_left);
 }
@@ -684,6 +715,9 @@ void QtHomeMenuDialog::ClampSelection() {
 }
 
 void QtHomeMenuDialog::MoveSelection(int delta_x, int delta_y) {
+    if (!notice_open) {
+        PlayCue(false);
+    }
     if (notice_open) {
         return;
     }
@@ -1129,9 +1163,9 @@ void QtHomeMenuDialog::PaintSwitch2Home(QPainter& p) {
 
 void QtHomeMenuDialog::PaintTopBar(QPainter& p) {
     const auto tok = ThemeTokens(dark_theme);
-    const qreal avatar_d = std::clamp(height() * 0.068, 40.0, 74.0);
-    const qreal top_y = height() * 0.046;
-    const qreal left_x = width() * 0.042;
+    const qreal avatar_d = std::clamp(height() * 0.085, 40.0, 92.0);
+    const qreal top_y = height() * 0.0633;
+    const qreal left_x = width() * 0.0384;
     const qreal dpr = std::max<qreal>(1.0, devicePixelRatioF());
 
     // Top-left user profile icon(s)
@@ -1176,7 +1210,7 @@ void QtHomeMenuDialog::PaintTopBar(QPainter& p) {
                       1.0, 1.0);
 
     const QRectF bat_fill = bat_rect.adjusted(2.5, 2.5, -2.5, -2.5);
-    p.setBrush(QColor(89, 216, 103));
+    p.setBrush(QColor(44, 230, 75));
     p.drawRoundedRect(bat_fill, 1.5, 1.5);
 
     // Subtle lightning bolt inside battery
@@ -1247,12 +1281,12 @@ void QtHomeMenuDialog::PaintTopBar(QPainter& p) {
 
 void QtHomeMenuDialog::PaintTileRow(QPainter& p) {
     const auto tok = ThemeTokens(dark_theme);
-    const double tile_size = std::clamp(std::min(width() * 0.196, height() * 0.368), 116.0, 405.0);
-    const double gap = std::max(7.0, tile_size * 0.035);
+    const double tile_size = std::clamp(std::min(width() * 0.2016, height() * 0.3583), 116.0, 405.0);
+    const double gap = std::max(7.0, tile_size * 0.052);
     const double step = tile_size + gap;
-    const double row_y = height() * 0.265;
-    const double left_margin = width() * 0.075;
-    const double radius = std::clamp(tile_size * 0.06, 10.0, 24.0);
+    const double row_y = height() * 0.2774;
+    const double left_margin = width() * 0.0803;
+    const double radius = std::clamp(tile_size * 0.078, 10.0, 30.0);
 
     const int game_count = static_cast<int>(filtered_indices.size());
     const int min_slots =
@@ -1317,7 +1351,7 @@ void QtHomeMenuDialog::PaintTileRow(QPainter& p) {
 
             tile_targets.push_back({tile, i, QStringLiteral("tile")});
         } else {
-            p.setPen(dark_theme ? Qt::NoPen : QPen(tok.empty_tile_border, 1.0));
+            p.setPen(Qt::NoPen);
             p.setBrush(tok.empty_tile);
             p.drawRoundedRect(tile, radius, radius);
         }
@@ -1353,20 +1387,15 @@ void QtHomeMenuDialog::PaintSwitch2Dock(QPainter& p) {
         tr("Sleep Mode"),
     }};
 
-    const double dock_h = std::clamp(height() * 0.124, 58.0, 134.0);
-    const double icon_d = dock_h * 0.62;
-    const double spacing = dock_h * 0.23;
-    const double pad_x = dock_h * 0.28;
+    const double dock_h = std::clamp(height() * 0.1293, 58.0, 150.0);
+    const double icon_d = dock_h * 0.79;
+    const double spacing = dock_h * 0.087;
+    const double pad_x = dock_h * 0.10;
     const double dock_w = labels.size() * icon_d + (labels.size() - 1) * spacing + pad_x * 2.0;
-    const double dock_y = height() * 0.710;
+    const double dock_y = height() * 0.7132;
     const QRectF dock((width() - dock_w) * 0.5, dock_y, dock_w, dock_h);
 
-    if (!dark_theme) {
-        p.setPen(Qt::NoPen);
-        p.setBrush(tok.dock_shadow);
-        p.drawRoundedRect(dock.translated(0, 3), dock_h * 0.5, dock_h * 0.5);
-    }
-    p.setPen(dark_theme ? Qt::NoPen : QPen(QColor(224, 226, 230), 1.0));
+    p.setPen(Qt::NoPen);
     p.setBrush(tok.dock_bg);
     p.drawRoundedRect(dock, dock_h * 0.5, dock_h * 0.5);
 
@@ -1382,9 +1411,17 @@ void QtHomeMenuDialog::PaintSwitch2Dock(QPainter& p) {
             p.drawEllipse(button.adjusted(-3, -3, 3, 3));
 
             const QRectF ring_rect = button.adjusted(-3.5, -3.5, 3.5, 3.5);
-            const QLinearGradient ring = MakeSwitch2FocusGradient(ring_rect, focus_phase);
+            QConicalGradient ring(ring_rect.center(), focus_phase * 57.2957795);
+            ring.setColorAt(0.0, QColor(201, 170, 234));
+            ring.setColorAt(0.16, QColor(247, 211, 219));
+            ring.setColorAt(0.32, QColor(233, 183, 223));
+            ring.setColorAt(0.48, QColor(129, 118, 235));
+            ring.setColorAt(0.64, QColor(112, 129, 240));
+            ring.setColorAt(0.78, QColor(202, 250, 245));
+            ring.setColorAt(0.90, QColor(27, 100, 238));
+            ring.setColorAt(1.0, QColor(201, 170, 234));
             p.setBrush(Qt::NoBrush);
-            p.setPen(QPen(QBrush(ring), std::max<qreal>(2.5, dock_h * 0.026)));
+            p.setPen(QPen(QBrush(ring), std::max<qreal>(2.5, dock_h * 0.038)));
             p.drawEllipse(ring_rect);
         }
 
@@ -1412,7 +1449,7 @@ void QtHomeMenuDialog::PaintSwitch2Dock(QPainter& p) {
 
 void QtHomeMenuDialog::PaintFooter(QPainter& p) {
     const auto tok = ThemeTokens(dark_theme);
-    const qreal left_x = width() * 0.042;
+    const qreal left_x = width() * 0.0384;
     const qreal footer_y = height() * 0.922;
 
     // Bottom-left Switch 2 handheld/controller status icon + 4 player LED dots
@@ -1467,7 +1504,7 @@ void QtHomeMenuDialog::PaintFooter(QPainter& p) {
 
     if (selected_dock_action >= 0) {
         draw_footer_action(QStringLiteral("A"), tr("OK"), QStringLiteral("footer_ok"));
-        draw_footer_action(QStringLiteral("B"), tr("Back"), QStringLiteral("footer_back"));
+        draw_footer_action(QStringLiteral("+"), tr("Options"), QStringLiteral("sheet"));
     } else if (!filtered_indices.empty()) {
         draw_footer_action(QStringLiteral("A"), tr("OK"), QStringLiteral("start"));
         draw_footer_action(QStringLiteral("+"), tr("Options"), QStringLiteral("sheet"));
@@ -1840,6 +1877,7 @@ void QtHomeMenuDialog::keyPressEvent(QKeyEvent* event) {
     switch (event->key()) {
     case Qt::Key_Escape:
     case Qt::Key_Backspace:
+        PlayCue(false);
         if (notice_open) {
             notice_open = false;
             update();
@@ -1898,6 +1936,7 @@ void QtHomeMenuDialog::keyPressEvent(QKeyEvent* event) {
     case Qt::Key_Return:
     case Qt::Key_Enter:
     case Qt::Key_Space:
+        PlayCue(true);
         if (notice_open) {
             notice_open = false;
             update();

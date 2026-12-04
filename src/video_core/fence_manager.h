@@ -412,6 +412,9 @@ private:
         }
         {
             std::scoped_lock lock{buffer_cache.mutex};
+            if (buffer_cache.FlushEarlyDownloads()) {
+                flushes.should_flush = true;
+            }
             if (buffer_cache.HasUncommittedFlushes()) {
                 buffer_cache.CommitAsyncFlushes();
                 flushes.should_flush = true;

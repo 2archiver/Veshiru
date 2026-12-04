@@ -8,6 +8,31 @@ go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them into a version
 
 ## [Unreleased]
 
+## [4.0.0] - 2026-12-03
+
+### Changed
+
+- Tightened Vulkan scratch, staging and buffer-cache policies on small discrete GPUs; retry local
+  allocations after pending frees and react to sparse allocation spills. Standalone ASTC decodes
+  are submitted in batches, with `EDEN_NX2_ASTC_BATCH=0` available for comparison.
+- Exposed the NUP decompression cache size under RAM settings. Zero keeps automatic sizing, and
+  the existing environment overrides still take precedence. Adapted to this tree's streaming
+  NUP cache rather than the older whole-extent cache in Eglantine PR 990.
+- Updated the HOME Menu light theme, layout, selection ring and synthesized SDL audio cues. The
+  per-game icon preview now preserves aspect ratio and checks cached and bundled artwork.
+- Avoided diagnostic guest reads by default and require cooperative matrix support for the game
+  DLSS network unless explicitly overridden.
+
+### Verification and limitations
+
+- The VRAM policy, HOME navigation, texture memory, eviction age and sparse spill report tests
+  were compiled with g++ 12 and Catch2 3.8.1 (353 assertions in 21 cases passed). The complete
+  application was not built: the environment lacks the project's Qt, Vulkan and CMake toolchain.
+  No game, GPU timing or visual/audio comparison was run. Performance and rendering changes need
+  validation on the target hardware. Host-spilled memory is not yet included in texture-cache
+  accounting: non-local VMA heaps also contain ordinary staging allocations and cannot safely be
+  treated as spill-only memory.
+
 ## [3.9.0] - 2026-12-03
 
 ### Changed

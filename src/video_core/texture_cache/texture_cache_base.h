@@ -183,6 +183,7 @@ class TextureCache : public VideoCommon::ChannelSetupCaches<TextureCacheChannelI
     u64 retention_budget{};       ///< The lowest driver budget read lately (RetentionBudget)
     u64 logged_critical_memory{}; ///< The critical threshold of the last thresholds line logged
     u32 seen_failed_images{};     ///< Images the allocator could not make, already collected for
+    u32 seen_sparse_spills{};     ///< Sparse tiles spilled out of VRAM, already collected for
     u64 astc_opaque_images{};
     u64 astc_alpha_images{};
     Common::ScratchBuffer<u8> astc_scan_buffer;

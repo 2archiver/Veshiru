@@ -175,6 +175,9 @@ private:
     StagingBufferPool& staging_buffer_pool;
     ComputePassDescriptorQueue& compute_pass_descriptor_queue;
     MemoryAllocator& memory_allocator;
+    u64 unsubmitted_decode_tick{};
+    u64 unsubmitted_decode_bytes{};
+    u32 unsubmitted_decodes{};
 };
 
 /// Compresses an RGBA8 image level to BC1 or BC3 blocks in a buffer (bc_encoder.comp).

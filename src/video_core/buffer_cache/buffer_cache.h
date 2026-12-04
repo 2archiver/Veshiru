@@ -105,7 +105,11 @@ BufferCache<P>::BufferCache(Tegra::MaxwellDeviceMemoryManager& device_memory_, R
     }
 
     const u64 device_local_u64 = runtime.GetDeviceLocalMemory();
-    const auto native_gc = TextureCacheMemory::ResolveNativeBufferGcThresholds(device_local_u64);
+    u64 vram_footprint_u64 = device_local_u64;
+    if constexpr (requires { runtime.GetDeviceMemoryFootprint(); }) {
+        vram_footprint_u64 = runtime.GetDeviceMemoryFootprint();
+    }
+    const auto native_gc = TextureCacheMemory::ResolveNativeBufferGcThresholds(vram_footprint_u64);
     native_gc_expected_bytes = native_gc.expected_bytes;
     native_gc_critical_bytes = native_gc.critical_bytes;
     native_gc_pressure_floor_bytes = native_gc.pressure_floor_bytes;
@@ -134,8 +138,9 @@ BufferCache<P>::~BufferCache() {
 template <class P>
 void BufferCache<P>::RunGarbageCollector(bool aggressive_gc) {
     const StutterTrace::SiteScope site{StutterTrace::Site::BufferCollect};
-    const u64 ticks_to_destroy = aggressive_gc ? 60 : 120;
-    int num_iterations = aggressive_gc ? 64 : 32;
+    const u64 ticks_to_destroy =
+        aggressive_gc ? (native_gc_tight_vram ? 30 : 60) : (native_gc_tight_vram ? 45 : 120);
+    int num_iterations = aggressive_gc ? 64 : (native_gc_tight_vram ? 64 : 32);
     // Their GPU-written data is downloaded first, all with one wait for the GPU: one wait per
     // buffer stalled the GPU thread every frame on title 1 (an 8 GB GPU near its budget, no
     // per-fence downloads keeping the buffers clean), ~2.5% of its time.
@@ -144,11 +149,10 @@ void BufferCache<P>::RunGarbageCollector(bool aggressive_gc) {
         if (num_iterations == 0) {
             return true;
         }
-        --num_iterations;
         // Below the critical threshold, buffers holding GPU-written data stay: evicting one
-        // means downloading it first. The thresholds compare the whole device's use (mostly
-        // textures) with fixed headroom, so on an 8 GB GPU the collector ran every frame once a
-        // title 1 course was loaded, and the downloads were ~2.7% of the GPU thread.
+        // means downloading it first. Do not consume `num_iterations` when skipping un-evictable
+        // GPU-modified buffers in non-aggressive mode, so clean stale buffers behind them are
+        // still collected in the same pass.
         const Buffer& buffer = slot_buffers[buffer_id];
         if (gpu_modified_ranges.Intersects(buffer.CpuAddr(), buffer.SizeBytes())) {
             if (!aggressive_gc) {
@@ -163,6 +167,7 @@ void BufferCache<P>::RunGarbageCollector(bool aggressive_gc) {
                 return false;
             }
         }
+        --num_iterations;
         evicted.push_back(buffer_id);
         return false;
     });
@@ -267,14 +272,20 @@ void BufferCache<P>::TickFrame() {
     }
     if (gpu_memory != nullptr && gpu_memory->UsesNativeTiling()) {
         // Switch 2 titles fill the device with textures (their collector watches the budget).
-        // Under device pressure on 4 GB cards, run only non-aggressive collection to shed stale
-        // clean buffers without stalling the GPU to download live GPU-written working sets; only
-        // escalate to aggressive eviction when buffer memory itself reaches its critical cap.
+        // Under device pressure on 4 GB cards, run non-aggressive collection to shed stale clean
+        // buffers without stalling the GPU on young GPU-written working sets, and escalate to
+        // aggressive eviction when either buffer memory reaches its critical cap or device-wide
+        // pressure persists alongside >512 MiB of resident buffers.
         const bool device_pressure =
-            native_gc_tight_vram && total_used_memory >= critical_memory &&
+            native_gc_tight_vram &&
+            (total_used_memory >= critical_memory || buffer_bytes >= native_gc_expected_bytes) &&
             buffer_bytes >= native_gc_pressure_floor_bytes;
         if (buffer_bytes >= native_gc_expected_bytes || device_pressure) {
-            RunGarbageCollector(buffer_bytes >= native_gc_critical_bytes);
+            const bool aggressive_gc =
+                buffer_bytes >= native_gc_critical_bytes ||
+                (native_gc_tight_vram && total_used_memory >= critical_memory &&
+                 buffer_bytes >= native_gc_expected_bytes);
+            RunGarbageCollector(aggressive_gc);
         }
     } else if (total_used_memory >= minimum_memory) {
         RunGarbageCollector(total_used_memory >= critical_memory);
@@ -1033,6 +1044,24 @@ void BufferCache<P>::NoteWorkRecorded(bool dispatch) {
             runtime.IsFreeNow(read_downloads.front().tick)) {
             WriteCompletedReadDownloads();
         }
+    }
+}
+
+template <class P>
+bool BufferCache<P>::FlushEarlyDownloads() {
+    if constexpr (!IS_OPENGL && USE_MEMORY_MAPS) {
+        if (early_pages.empty()) {
+            return false;
+        }
+        const u32 before = pending_early_downloads;
+        RecordEarlyDownloads();
+        const bool recorded = pending_early_downloads > before;
+        if (pending_early_downloads != 0 && runtime.IsFreeNow(read_downloads.front().tick)) {
+            WriteCompletedReadDownloads();
+        }
+        return recorded;
+    } else {
+        return false;
     }
 }
 

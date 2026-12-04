@@ -1486,8 +1486,10 @@ void MacroEngine::Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, u
                         VideoCore::AsyncReadback::CountBackDmaRead(
                             dirty, VideoCore::AsyncReadback::Now() - write_out_start);
                     }
+                    static const bool mme_dma_dump =
+                        std::getenv("EDEN_NX2_MME_DUMP") != nullptr;
                     static u32 dma_logs{};
-                    if (dma_logs < 400) {
+                    if (mme_dma_dump && dma_logs < 400) {
                         ++dma_logs;
                         std::array<u32, 8> words{};
                         for (u32 i = 0; i < std::min<u32>(value, 8); ++i) words[i] = memory.Read<u32>(source + u64{i} * 4);

@@ -31,6 +31,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QIcon>
+#include <QGraphicsPixmapItem>
 #include <QImage>
 #include <QImageReader>
 #include <QLineEdit>
@@ -48,6 +49,7 @@
 #include <QUrl>
 #include <QtConcurrent/QtConcurrentRun>
 
+#include "common/artwork_cache.h"
 #include "common/fs/fs_util.h"
 #include "common/settings_enums.h"
 #include "common/settings_input.h"
@@ -65,6 +67,7 @@
 #include "qt_common/config/uisettings.h"
 #include "qt_common/qt_common.h"
 #include "qt_common/util/vk.h"
+#include "qt_common/util/boxart.h"
 #include "ui_configure_per_game.h"
 #include "veshiru/configuration/configuration_shared.h"
 #include "veshiru/configuration/configure_applets.h"
@@ -657,22 +660,32 @@ void ConfigurePerGame::LoadConfiguration() {
     nup_icon_modified = false;
     pending_nup_icon.clear();
 
-    scene->clear();
-    if (!is_nup_file && control.second != nullptr) {
-        QPixmap map;
-        const auto bytes = control.second->ReadAllBytes();
-        if (map.loadFromData(bytes.data(), static_cast<u32>(bytes.size()))) {
-            UpdateIconPreview(map);
-        }
-    } else if (loader != nullptr) {
-        std::vector<u8> bytes;
-        if (loader->ReadIcon(bytes) == Loader::ResultStatus::Success) {
-            QPixmap map;
-            if (map.loadFromData(bytes.data(), static_cast<u32>(bytes.size()))) {
-                UpdateIconPreview(map);
-            }
+    QPixmap map(QStringLiteral(":/game_icons/%1.png")
+                    .arg(QStringLiteral("%1").arg(title_id, 16, 16, QLatin1Char{'0'}).toUpper()));
+    if (map.isNull()) {
+        const auto bytes = Common::ArtworkCache::ReadCachedArtwork(title_id);
+        if (!bytes.empty()) {
+            map.loadFromData(bytes.data(), static_cast<u32>(bytes.size()));
         }
     }
+    if (map.isNull() && !is_nup_file && control.second != nullptr) {
+        const auto bytes = control.second->ReadAllBytes();
+        map.loadFromData(bytes.data(), static_cast<u32>(bytes.size()));
+    }
+    if (map.isNull() && loader != nullptr) {
+        std::vector<u8> bytes;
+        if (loader->ReadIcon(bytes) == Loader::ResultStatus::Success && !bytes.empty()) {
+            map.loadFromData(bytes.data(), static_cast<u32>(bytes.size()));
+        }
+    }
+    if (map.isNull()) {
+        const auto slug = QtCommon::Boxart::GetSlug(title_id, ui->display_name->text().toStdString());
+        const auto bytes = QtCommon::Boxart::FindCover(title_id, slug);
+        if (!bytes.empty()) {
+            map.loadFromData(bytes.data(), static_cast<u32>(bytes.size()));
+        }
+    }
+    UpdateIconPreview(map);
 
     ui->display_filename->setText(QString::fromStdString(file->GetName()));
 
@@ -690,8 +703,14 @@ void ConfigurePerGame::UpdateIconPreview(const QPixmap& map) {
     if (map.isNull()) {
         return;
     }
-    scene->addPixmap(map.scaled(ui->icon_view->width(), ui->icon_view->height(),
-                                Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
+    const QSize size = ui->icon_view->viewport()->size();
+    const qreal dpr = ui->icon_view->devicePixelRatioF();
+    QPixmap scaled = map.scaled((size * dpr), Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    scaled.setDevicePixelRatio(dpr);
+    scene->setSceneRect(0, 0, size.width(), size.height());
+    auto* item = scene->addPixmap(scaled);
+    item->setPos((size.width() - scaled.width() / dpr) / 2.0,
+                 (size.height() - scaled.height() / dpr) / 2.0);
 }
 
 void ConfigurePerGame::OnUploadNupIcon() {

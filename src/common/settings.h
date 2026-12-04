@@ -775,6 +775,18 @@ struct Values {
         linkage, true, "use_vulkan_driver_pipeline_cache", Category::RendererAdvanced,
         Specialization::Default};
 
+    // RAM buffer size for decompressed zstd files of a NUP game, in MiB; 0 selects automatic
+    // host-RAM sizing (up to 1536 MiB on >= 16 GiB hosts, 512 MiB below). Read when a NUP boots.
+    Setting<u32, true> nup_cache_mib{linkage,
+                                     0,
+                                     0,
+                                     16384,
+                                     "nup_cache_mib",
+                                     Category::RendererMemory,
+                                     Specialization::Countable,
+                                     true,
+                                     false};
+
     SwitchableSetting<NativeAsyncDraws> native_async_draws{linkage,
                                                            NativeAsyncDraws::Bounded,
                                                            "native_async_draws",

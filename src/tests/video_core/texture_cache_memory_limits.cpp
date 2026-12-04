@@ -107,3 +107,16 @@ TEST_CASE("Integrated and unified GPU memory scales past 2048 MiB UMA carveouts 
     CHECK(TCM::ClampIntegratedGpuBudget(17_GiB, 12_GiB, 17_GiB, 14336, 1_GiB) == 15_GiB);
     CHECK(TCM::ClampIntegratedGpuBudget(13_GiB, 12_GiB, 17_GiB, 16384, 1_GiB) == 13_GiB);
 }
+
+TEST_CASE("Low VRAM staging allocations use the physical discrete heap tier", "[video_core][vram_budget]") {
+    CHECK(TCM::ResolveDiscreteVramFootprint(3478_MiB, 3935_MiB, false) == 3935_MiB);
+    CHECK(TCM::ResolveDiscreteVramFootprint(3478_MiB, 3935_MiB, true) == 3478_MiB);
+    CHECK(TCM::ResolveDiscreteVramFootprint(3478_MiB, 0, false) == 3478_MiB);
+    CHECK(TCM::ResolveStreamBufferBytes(3935_MiB, false) == 64_MiB);
+    CHECK(TCM::ResolveStreamBufferBytes(6_GiB, false) == 128_MiB);
+    CHECK(TCM::ResolveStreamBufferBytes(4_GiB, true) == 128_MiB);
+    CHECK(TCM::ResolveStreamBufferBytes(0, false) == 128_MiB);
+    CHECK(TCM::ResolveUploadStagingKeepCount(3935_MiB, false) == 1);
+    CHECK(TCM::ResolveUploadStagingKeepCount(6_GiB, false) == 2);
+    CHECK(TCM::ResolveUploadStagingKeepCount(4_GiB, true) == 2);
+}

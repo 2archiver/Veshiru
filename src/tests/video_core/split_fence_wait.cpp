@@ -26,6 +26,7 @@ namespace {
 struct Cache {
     std::mutex mutex;
     bool HasUncommittedFlushes() const { return true; }
+    bool FlushEarlyDownloads() { return false; }
     bool HasAsyncFlushWork() const { return true; }
     bool ShouldWaitAsyncFlushes() const { return true; }
     void AccumulateFlushes() {}

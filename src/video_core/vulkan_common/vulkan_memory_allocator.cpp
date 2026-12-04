@@ -297,6 +297,63 @@ vk::Image MemoryAllocator::TryCreateImage(const VkImageCreateInfo &ci, bool dedi
     return image;
 }
 
+vk::Image MemoryAllocator::TryCreateWithinBudgetImage(const VkImageCreateInfo &ci, bool dedicated,
+                                                      AllocationKind kind) const {
+    const VmaAllocationCreateInfo alloc_ci = {
+        .flags = static_cast<VmaAllocationCreateFlags>(
+                     VMA_ALLOCATION_CREATE_WITHIN_BUDGET_BIT |
+                     VMA_ALLOCATION_CREATE_STRATEGY_MIN_MEMORY_BIT) |
+                 (dedicated ? VmaAllocationCreateFlags{VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT}
+                            : VmaAllocationCreateFlags{0}),
+        .usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE,
+        .requiredFlags = device.IsIntegrated()
+                             ? VkMemoryPropertyFlags{0}
+                             : VkMemoryPropertyFlags{VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT},
+        .preferredFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+        .memoryTypeBits = 0,
+        .pool = VK_NULL_HANDLE,
+        .pUserData = nullptr,
+        .priority = 0.f,
+    };
+
+    VkImage handle{};
+    VmaAllocation allocation{};
+    VmaAllocationInfo alloc_info{};
+    VkResult result =
+        !dedicated && CreateImageInSeparatePool(ci, alloc_ci, handle, allocation, alloc_info)
+            ? VK_SUCCESS
+            : vmaCreateImage(allocator, &ci, &alloc_ci, &handle, &allocation, &alloc_info);
+    if (result == VK_ERROR_OUT_OF_DEVICE_MEMORY && device.HasPendingMemoryFrees()) {
+        device.FlushPendingMemoryFrees();
+        result = !dedicated && CreateImageInSeparatePool(ci, alloc_ci, handle, allocation,
+                                                         alloc_info)
+                     ? VK_SUCCESS
+                     : vmaCreateImage(allocator, &ci, &alloc_ci, &handle, &allocation,
+                                      &alloc_info);
+    }
+    if (result == VK_ERROR_OUT_OF_DEVICE_MEMORY || result == VK_ERROR_OUT_OF_HOST_MEMORY ||
+        result == VK_ERROR_FEATURE_NOT_PRESENT) {
+        return vk::Image{};
+    }
+    vk::Check(result);
+
+    if (spills != nullptr) {
+        VkMemoryPropertyFlags property_flags{};
+        vmaGetAllocationMemoryProperties(allocator, allocation, &property_flags);
+        CountSpill(*spills, kind, true, property_flags, alloc_info.size);
+    }
+
+    if (GPU::Logging::IsActive() && Settings::values.gpu_log_memory_tracking.GetValue()) {
+        GPU::Logging::GPULogger::GetInstance().LogMemoryAllocation(
+            reinterpret_cast<uintptr_t>(alloc_info.deviceMemory),
+            static_cast<u64>(alloc_info.size),
+            VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    }
+
+    return vk::Image(handle, ci.usage, *device.GetLogical(), allocator, allocation,
+                     device.GetDispatchLoader());
+}
+
 VkResult MemoryAllocator::AllocateImage(const VkImageCreateInfo &ci, bool dedicated,
                                         bool transient, bool may_fail, AllocationKind kind,
                                         vk::Image &image) const {
@@ -578,6 +635,27 @@ VmaAllocation MemoryAllocator::AllocateSparseMemory(const VkMemoryRequirements &
         }
     }
     VkResult result = vmaAllocateMemory(allocator, &requirements, &alloc_ci, &allocation, &info);
+    if (result == VK_ERROR_OUT_OF_DEVICE_MEMORY && device.HasPendingMemoryFrees()) {
+        // Reclaim background dedicated vkFreeMemory calls (e.g. evicted textures or ASTC decode
+        // scratch) before spilling sparse tiles permanently into PCIe host memory.
+        device.FlushPendingMemoryFrees();
+        if (requirements.size <= Device::SeparatePoolBlockSize / 2 &&
+            vmaFindMemoryTypeIndex(allocator, requirements.memoryTypeBits, &alloc_ci,
+                                   &memory_type) == VK_SUCCESS) {
+            if (const VmaPool pool = device.GetSeparatePool(Device::SeparatePool::SparsePages,
+                                                            memory_type, allocator)) {
+                VmaAllocationCreateInfo pool_ci = alloc_ci;
+                pool_ci.pool = pool;
+                if (vmaAllocateMemory(allocator, &requirements, &pool_ci, &allocation, &info) ==
+                    VK_SUCCESS) {
+                    memory = info.deviceMemory;
+                    offset = info.offset;
+                    return allocation;
+                }
+            }
+        }
+        result = vmaAllocateMemory(allocator, &requirements, &alloc_ci, &allocation, &info);
+    }
     if (result == VK_ERROR_OUT_OF_DEVICE_MEMORY) {
         // MKW can exhaust the local heap mid-atlas on 4 GiB GPUs. Keep the tiles already
         // allocated in this batch and back the remaining ones on a compatible non-local heap.
@@ -606,6 +684,7 @@ VmaAllocation MemoryAllocator::AllocateSparseMemory(const VkMemoryRequirements &
 }
 
 void MemoryAllocator::NoteSparseSpill(VkDeviceSize size, bool placed) const {
+    sparse_spill_count.fetch_add(1, std::memory_order_relaxed);
     const auto now = std::chrono::steady_clock::now().time_since_epoch();
     const s64 now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(now).count();
     std::optional<SparseSpillReport::Report> report;

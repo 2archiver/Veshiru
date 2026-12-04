@@ -120,6 +120,11 @@ public:
         return memory_allocator.FailedImages();
     }
 
+    /// Sparse tiles that spilled out of device-local memory so far (see MemoryAllocator).
+    u32 SparseSpills() const noexcept {
+        return memory_allocator.SparseSpills();
+    }
+
     void LogMemoryStatistics() const;
 
     /// EDEN_NX2_MEM_TRACE: staging buffers, then the process, DXGI and VMA (LogMemoryTrace).

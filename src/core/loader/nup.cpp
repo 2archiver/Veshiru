@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <filesystem>
 #include <string_view>
 
 #include "common/artwork_cache.h"
@@ -30,6 +31,13 @@ namespace Loader {
 namespace {
 
 using FileSys::NupContainer;
+
+std::unique_ptr<NupContainer> OpenNup(const FileSys::VirtualFile& file) {
+    const u32 mib = Settings::values.nup_cache_mib.GetValue();
+    const auto cap = mib == 0 ? NupContainer::DefaultCacheCap
+                              : static_cast<std::size_t>(mib) * 1024 * 1024;
+    return std::make_unique<NupContainer>(file, cap, std::filesystem::path{}, mib != 0);
+}
 
 // NACP stores 16 uncompressed language entries; map BCP-47 tags onto them.
 struct LanguageSlot {
@@ -163,7 +171,7 @@ std::unique_ptr<NupContainer> FindCompanionBase(const FileSys::VirtualFile& upda
         if (!peeked || FileSys::GetBaseTitleID(*peeked) != update_base_id) {
             continue;
         }
-        auto container = std::make_unique<NupContainer>(candidate);
+        auto container = OpenNup(candidate);
         if (container->GetStatus() != ResultStatus::Success) {
             continue;
         }
@@ -181,7 +189,7 @@ std::unique_ptr<NupContainer> FindCompanionBase(const FileSys::VirtualFile& upda
 } // namespace
 
 AppLoader_NUP::AppLoader_NUP(FileSys::VirtualFile file_)
-    : AppLoader(std::move(file_)), nup(std::make_unique<NupContainer>(file)) {
+    : AppLoader(std::move(file_)), nup(OpenNup(file)) {
     if (nup->GetStatus() != ResultStatus::Success) {
         return;
     }
@@ -446,7 +454,7 @@ void AppLoader_NUP::EnsureCompanionAddons() const {
         if (!has_match) {
             continue;
         }
-        auto container = std::make_unique<NupContainer>(candidate);
+        auto container = OpenNup(candidate);
         if (container->GetStatus() == ResultStatus::Success) {
             companion_addon_nups.push_back(std::move(container));
         }
