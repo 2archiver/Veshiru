@@ -103,6 +103,7 @@ add_executable(tests
     video_core/ocarina_camera.cpp
     video_core/vulkan_buffer_oom.cpp
     video_core/nx2_sparse_residency.cpp
+    video_core/nvn_sparse_runs.cpp
     input_common/calibration_lifetime.cpp
     video_core/ampere_logged_numeric.cpp
     video_core/ampere_logged_textures.cpp

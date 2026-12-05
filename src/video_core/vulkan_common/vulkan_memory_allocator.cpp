@@ -601,8 +601,11 @@ vk::Image MemoryAllocator::CreateUnbackedImage(const VkImageCreateInfo &ci, bool
 }
 
 VmaAllocation MemoryAllocator::AllocateSparseMemory(const VkMemoryRequirements &requirements,
-                                                   VkDeviceMemory &memory,
-                                                   VkDeviceSize &offset) const {
+                                                   VkDeviceMemory &memory, VkDeviceSize &offset,
+                                                   bool* spilled, bool prefer_spill) const {
+    if (spilled != nullptr) {
+        *spilled = false;
+    }
     const VmaAllocationCreateInfo alloc_ci{
         .flags = 0,
         .usage = VMA_MEMORY_USAGE_UNKNOWN,
@@ -618,7 +621,7 @@ VmaAllocation MemoryAllocator::AllocateSparseMemory(const VkMemoryRequirements &
     // In a pool of their own (see Device::SeparatePool); anything over half a block, or a pool
     // allocation that fails, takes the default blocks.
     u32 memory_type{};
-    if (requirements.size <= Device::SeparatePoolBlockSize / 2 &&
+    if (!prefer_spill && requirements.size <= Device::SeparatePoolBlockSize / 2 &&
         vmaFindMemoryTypeIndex(allocator, requirements.memoryTypeBits, &alloc_ci, &memory_type) ==
             VK_SUCCESS) {
         if (const VmaPool pool =
@@ -634,8 +637,12 @@ VmaAllocation MemoryAllocator::AllocateSparseMemory(const VkMemoryRequirements &
             }
         }
     }
-    VkResult result = vmaAllocateMemory(allocator, &requirements, &alloc_ci, &allocation, &info);
-    if (result == VK_ERROR_OUT_OF_DEVICE_MEMORY && device.HasPendingMemoryFrees()) {
+    VkResult result = prefer_spill
+                          ? VK_ERROR_OUT_OF_DEVICE_MEMORY
+                          : vmaAllocateMemory(allocator, &requirements, &alloc_ci, &allocation,
+                                              &info);
+    if (result == VK_ERROR_OUT_OF_DEVICE_MEMORY && device.HasPendingMemoryFrees() &&
+        !prefer_spill) {
         // Reclaim background dedicated vkFreeMemory calls (e.g. evicted textures or ASTC decode
         // scratch) before spilling sparse tiles permanently into PCIe host memory.
         device.FlushPendingMemoryFrees();
@@ -658,7 +665,8 @@ VmaAllocation MemoryAllocator::AllocateSparseMemory(const VkMemoryRequirements &
     }
     if (result == VK_ERROR_OUT_OF_DEVICE_MEMORY) {
         // MKW can exhaust the local heap mid-atlas on 4 GiB GPUs. Keep the tiles already
-        // allocated in this batch and back the remaining ones on a compatible non-local heap.
+        // allocated in this batch and back the remaining ones on a compatible non-local heap,
+        // and take that heap straight away when the caller's own budget asked for it.
         VmaAllocationCreateInfo spill = alloc_ci;
         spill.flags = VMA_ALLOCATION_CREATE_WITHIN_BUDGET_BIT;
         spill.requiredFlags = 0;
@@ -672,6 +680,9 @@ VmaAllocation MemoryAllocator::AllocateSparseMemory(const VkMemoryRequirements &
         // VMA interprets a zero mask as unrestricted.
         if (spill.memoryTypeBits != 0) {
             result = vmaAllocateMemory(allocator, &requirements, &spill, &allocation, &info);
+            if (result == VK_SUCCESS && spilled != nullptr) {
+                *spilled = true;
+            }
         }
         NoteSparseSpill(requirements.size, result == VK_SUCCESS);
     }

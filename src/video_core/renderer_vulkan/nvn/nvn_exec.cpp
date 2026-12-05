@@ -34,6 +34,7 @@
 #include "video_core/renderer_vulkan/nvn/nvn_impl.h"
 #include "video_core/renderer_vulkan/nvn/nvn_settings_notice.h"
 #include "video_core/renderer_vulkan/nvn/nvn_sparse.h"
+#include "video_core/renderer_vulkan/nvn/nvn_sparse_runs.h"
 #include "video_core/renderer_vulkan/nvn/nvn_submit_policy.h"
 #include "video_core/renderer_vulkan/nvn/nvn_upload.h"
 #include "video_core/renderer_vulkan/present/filters.h"
@@ -2460,23 +2461,45 @@ void Recorder::SyncSparse(Storage& s, bool will_overwrite) {
         PrepareImages({{&s, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL}});
         track_writes = saved;
         if (s.host.bc_standin) {
-            std::vector<BcChunk> chunks;
-            chunks.reserve(regions.size());
-            for (const auto& region : regions) {
-                chunks.push_back({region.imageSubresource.mipLevel,
-                                  region.imageSubresource.baseArrayLayer, 1,
-                                  region.imageExtent.width, region.imageExtent.height,
-                                  static_cast<u32>(region.imageOffset.x),
-                                  static_cast<u32>(region.imageOffset.y)});
+            // Tiles that touch are one chunk: one scratch fill, encode dispatch and barrier pair
+            // each was the cost of every tile on its own.
+            std::vector<SparseTileRect> rects;
+            rects.reserve(regions.size());
+            for (const VkBufferImageCopy& region : regions) {
+                rects.push_back({region.imageSubresource.mipLevel,
+                                 region.imageSubresource.baseArrayLayer,
+                                 static_cast<u32>(region.imageOffset.x),
+                                 static_cast<u32>(region.imageOffset.y), region.imageExtent.width,
+                                 region.imageExtent.height});
             }
-            size_t next = 0;
+            constexpr SparseTileRunLimits run_limits{SPARSE_RUN_MAX_TEXELS, SPARSE_RUN_MAX_WIDTH,
+                                                     SPARSE_RUN_MAX_HEIGHT, SPARSE_RUN_MAX_RECTS};
+            // A tile larger than a scratch image may be (a 64 KiB tile of a level one texel high
+            // is 16384x1) keeps the one chunk per tile it always had.
+            const SparseTileRuns grouped = SparseTileRectsFit(rects, run_limits)
+                                               ? GroupSparseTileRects(rects, run_limits)
+                                               : OneRunPerRect(rects);
+            std::vector<BcChunk> chunks;
+            chunks.reserve(grouped.runs.size());
+            for (const SparseTileRun& run : grouped.runs) {
+                chunks.push_back({run.level, run.layer, 1, run.width, run.height, run.x, run.y});
+            }
+            size_t run_index = 0;
             if (!RecordBcUpload(s, chunks, true, [&](const BcChunk&, BcScratch& scratch) {
-                    VkBufferImageCopy region = regions[next++];
-                    region.imageSubresource.mipLevel = 0;
-                    region.imageSubresource.baseArrayLayer = 0;
-                    region.imageOffset = {0, 0, 0};
-                    Cmd().CopyBufferToImage(staging.buffer, *scratch.image, VK_IMAGE_LAYOUT_GENERAL,
-                                            region);
+                    const SparseTileRun& run = grouped.runs[run_index++];
+                    for (u32 i = 0; i < run.count; ++i) {
+                        const u32 member = grouped.order[run.first + i];
+                        VkBufferImageCopy region = regions[member];
+                        region.imageSubresource.mipLevel = 0;
+                        region.imageSubresource.baseArrayLayer = 0;
+                        region.imageOffset = {
+                            static_cast<s32>(rects[member].x - run.x),
+                            static_cast<s32>(rects[member].y - run.y),
+                            0,
+                        };
+                        Cmd().CopyBufferToImage(staging.buffer, *scratch.image,
+                                                VK_IMAGE_LAYOUT_GENERAL, region);
+                    }
                 })) {
                 // Prepare cleared the dirty flags; failed uploads must be retried.
                 sparse.MarkAllDirty();

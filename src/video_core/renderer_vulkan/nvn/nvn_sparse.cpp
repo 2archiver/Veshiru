@@ -76,8 +76,18 @@ void CompactSparseImageBinds(std::vector<VkSparseImageMemoryBind>& binds, u32 gr
 
 // ---- SparsePagePool ---------------------------------------------------------------------------
 
-SparsePagePool::SparsePagePool(const MemoryAllocator& allocator, u64 budget_bytes)
-    : allocator_{allocator}, budget_{budget_bytes} {}
+u64 SparsePagePool::SpillCapFromEnvironment() {
+    constexpr u64 MIB = u64{1} << 20;
+    const char* const text = std::getenv("EDEN_NX2_NVN_SPARSE_SPILL_MIB");
+    if (text == nullptr) {
+        return DEFAULT_SPILL_BYTES;
+    }
+    const long long mib = std::strtoll(text, nullptr, 10);
+    return mib <= 0 ? NoSpill : static_cast<u64>(mib) * MIB;
+}
+
+SparsePagePool::SparsePagePool(const MemoryAllocator& allocator, u64 budget_bytes, u64 spill_bytes)
+    : allocator_{allocator}, budget_{budget_bytes}, spill_cap_{spill_bytes} {}
 
 SparsePagePool::~SparsePagePool() {
     for (const Block& block : blocks_) {
@@ -146,9 +156,6 @@ void SparsePagePool::ClearSharedStale(u32 page) {
 }
 
 u32 SparsePagePool::AllocateLocked(u32 memory_type_bits) {
-    if (used_ + PageBytes > budget_) {
-        return NoPage;
-    }
     // A block was allocated for one mask of allowed memory types and the allocator picked one of
     // them (it does not say which): only an image with the same mask is sure to accept it.
     const auto usable = [&](u32 page) {
@@ -159,14 +166,23 @@ u32 SparsePagePool::AllocateLocked(u32 memory_type_bits) {
             const u32 page = free_[i];
             free_[i] = free_.back();
             free_.pop_back();
-            if (blocks_[page / PagesPerBlock].used_pages++ == 0) {
+            Block& reused = blocks_[page / PagesPerBlock];
+            if (reused.used_pages++ == 0) {
                 --empty_blocks_;
             }
-            used_ += PageBytes;
+            (reused.spill ? spilled_ : used_) += PageBytes;
             refs_[page] = 1;
             stale_[page] = 0;
             return page;
         }
+    }
+    // The device budget is the pool's first choice, not its limit: a mapped tile the device has no
+    // room for is bound on a compatible non-device-local heap (slow texels, but the pixels the
+    // guest wrote) instead of reading as zero for the rest of the session. Mario Kart World's
+    // 8192x8192x68 lightmap atlas needed 1364 MiB of the 1365 MiB a 4 GiB card's budget gave it.
+    const bool device_full = used_ + PageBytes > budget_;
+    if (device_full && (spill_cap_ == 0 || spilled_ + PageBytes > spill_cap_)) {
+        return NoPage;
     }
     const VkMemoryRequirements requirements{
         .size = PageBytes * PagesPerBlock,
@@ -174,13 +190,21 @@ u32 SparsePagePool::AllocateLocked(u32 memory_type_bits) {
         .memoryTypeBits = memory_type_bits,
     };
     Block block;
-    block.allocation =
-        allocator_.AllocateSparseMemory(requirements, block.where.memory, block.where.offset);
+    block.allocation = allocator_.AllocateSparseMemory(requirements, block.where.memory,
+                                                       block.where.offset, &block.spill,
+                                                       device_full);
     if (block.allocation == VK_NULL_HANDLE) {
         return NoPage;
     }
     block.type_bits = memory_type_bits;
     block.used_pages = 1;
+    if (block.spill && !std::exchange(spill_logged_, true)) {
+        LOG_WARNING(Render_Vulkan,
+                    "[nvn] sparse pages: the device budget of {} MiB is spent; mapped tiles past "
+                    "it are bound on a non-device-local heap, up to {} MiB "
+                    "(EDEN_NX2_NVN_SPARSE_SPILL_MIB), instead of reading as zero",
+                    budget_ >> 20, spill_cap_ >> 20);
+    }
     const auto vacant = std::ranges::find_if(
         blocks_, [](const Block& candidate) { return candidate.allocation == VK_NULL_HANDLE; });
     const u32 index = static_cast<u32>(vacant - blocks_.begin());
@@ -200,7 +224,7 @@ u32 SparsePagePool::AllocateLocked(u32 memory_type_bits) {
     }
     refs_[first] = 1;
     stale_[first] = 0;
-    used_ += PageBytes;
+    (block.spill ? spilled_ : used_) += PageBytes;
     return first;
 }
 
@@ -221,10 +245,15 @@ void SparsePagePool::Free(u32 page) {
         key_of_.erase(found);
     }
     free_.push_back(page);
-    if (--blocks_[page / PagesPerBlock].used_pages == 0) {
+    Block& block = blocks_[page / PagesPerBlock];
+    if (block.used_pages-- == 1) {
         ++empty_blocks_;
     }
-    used_ -= PageBytes;
+    if (block.spill) {
+        spilled_ -= PageBytes;
+    } else {
+        used_ -= PageBytes;
+    }
     ++free_generation_;
 }
 
@@ -259,7 +288,12 @@ SparsePagePool::Where SparsePagePool::Get(u32 page) const {
 
 u64 SparsePagePool::UsedBytes() const {
     std::scoped_lock lock{mutex_};
-    return used_;
+    return used_ + spilled_;
+}
+
+u64 SparsePagePool::SpillBytes() const {
+    std::scoped_lock lock{mutex_};
+    return spilled_;
 }
 
 u64 SparsePagePool::ReservedBytes() const {
@@ -271,7 +305,8 @@ u64 SparsePagePool::ReservedBytes() const {
 
 bool SparsePagePool::HasRoom() const {
     std::scoped_lock lock{mutex_};
-    return used_ + PageBytes <= budget_;
+    return used_ + PageBytes <= budget_ ||
+           (spill_cap_ != 0 && spilled_ + PageBytes <= spill_cap_);
 }
 
 // ---- SparseBacking ----------------------------------------------------------------------------
@@ -814,11 +849,12 @@ bool SparseBacking::Prepare(Context::Impl& impl, const Storage& s, Uploads& uplo
                     exhausted = true;
                     if (!std::exchange(starved_logged_, true)) {
                         LOG_WARNING(Render_Vulkan,
-                                    "[nvn] sparse texture {}x{}x{}: out of device memory for tiles "
-                                    "({} MiB of {} MiB in use); they read as zero until memory is "
-                                    "free",
+                                    "[nvn] sparse texture {}x{}x{}: out of memory for tiles "
+                                    "({} MiB of {} MiB in use, {} MiB of it on a non-device-local "
+                                    "heap); they read as zero until memory is free",
                                     s.extent.width, s.extent.height, layout_.layers,
-                                    pool_->UsedBytes() >> 20, pool_->BudgetBytes() >> 20);
+                                    pool_->UsedBytes() >> 20, pool_->BudgetBytes() >> 20,
+                                    pool_->SpillBytes() >> 20);
                     }
                     keep.push_back(id); // tried again at the next use
                     continue;

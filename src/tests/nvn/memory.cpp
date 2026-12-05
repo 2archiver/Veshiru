@@ -2433,7 +2433,9 @@ TEST_CASE("SparsePagePool tracks stale shared pages, IsShared, and full-budget k
     }
     Nvn::Context::Impl impl(*vulkan->device, vulkan->submit_mutex, nullptr,
                             {.background_backing = false});
-    Nvn::SparsePagePool pool(*impl.allocator, Nvn::SparsePagePool::PageBytes);
+    // A device budget of one page, no spill: the budget accounting is what this covers.
+    Nvn::SparsePagePool pool(*impl.allocator, Nvn::SparsePagePool::PageBytes,
+                             Nvn::SparsePagePool::NoSpill);
     const Nvn::SparseAliasKey key_a{0x1000'0000ULL, 0xABCDULL};
     const Nvn::SparseAliasKey key_b{0x2000'0000ULL, 0xABCDULL};
     bool reused = false;
@@ -2468,4 +2470,48 @@ TEST_CASE("SparsePagePool tracks stale shared pages, IsShared, and full-budget k
     REQUIRE(priv != Nvn::SparsePagePool::NoPage);
     CHECK_FALSE(pool.IsShared(priv));
     pool.Free(priv);
+}
+
+TEST_CASE("SparsePagePool binds past its device budget on the spill heap and accounts it",
+          "[nvn][sparse]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    Nvn::Context::Impl impl(*vulkan->device, vulkan->submit_mutex, nullptr,
+                            {.background_backing = false});
+    // One page of device budget, two of spill.
+    const u64 page = Nvn::SparsePagePool::PageBytes;
+    Nvn::SparsePagePool pool(*impl.allocator, page, 2 * page);
+
+    const u32 device_page = pool.Allocate(~0u);
+    REQUIRE(device_page != Nvn::SparsePagePool::NoPage);
+    CHECK(pool.UsedBytes() == page);
+    CHECK(pool.SpillBytes() == 0);
+
+    const u32 spilled = pool.Allocate(~0u);
+    if (spilled == Nvn::SparsePagePool::NoPage) {
+        SKIP("no non-device-local heap to spill to");
+    }
+    // The device budget is spent, so this page is on the other heap and counted apart.
+    CHECK(pool.SpillBytes() == page);
+    CHECK(pool.UsedBytes() == 2 * page);
+
+    // A second spilled page spends the spill cap, and then the pool is out of room on both heaps.
+    if (pool.Allocate(~0u) != Nvn::SparsePagePool::NoPage) {
+        CHECK(pool.SpillBytes() == 2 * page);
+        CHECK(pool.UsedBytes() == 3 * page);
+        CHECK_FALSE(pool.HasRoom());
+        CHECK(pool.Allocate(~0u) == Nvn::SparsePagePool::NoPage);
+    } else {
+        CHECK_FALSE(pool.HasRoom());
+    }
+
+    // Freeing returns each page to the heap it came from.
+    pool.Free(spilled);
+    CHECK(pool.SpillBytes() == 0);
+    CHECK(pool.UsedBytes() == page);
+    pool.Free(device_page);
+    CHECK(pool.UsedBytes() == 0);
+    CHECK(pool.HasRoom());
 }
