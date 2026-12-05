@@ -2085,11 +2085,14 @@ std::string Context::DescribeState() const {
             private_bytes = counters.PrivateUsage;
         }
 #endif
-        text += fmt::format(" commit_MB={} device(usage/budget/slack)_MB={}/{}/{} sparse_pages_MB={}",
-                            private_bytes >> 20, impl->device.GetDeviceMemoryUsage() >> 20,
-                            impl->device.GetDeviceMemoryBudget() >> 20,
-                            impl->device.GetDeviceMemorySlack() >> 20,
-                            impl->sparse_pages ? impl->sparse_pages->UsedBytes() >> 20 : 0);
+        text += fmt::format(
+            " commit_MB={} device(usage/budget/slack)_MB={}/{}/{} sparse_pages_MB={} "
+            "sparse_spill_MB={}",
+            private_bytes >> 20, impl->device.GetDeviceMemoryUsage() >> 20,
+            impl->device.GetDeviceMemoryBudget() >> 20,
+            impl->device.GetDeviceMemorySlack() >> 20,
+            impl->sparse_pages ? impl->sparse_pages->UsedBytes() >> 20 : 0,
+            impl->sparse_pages ? impl->sparse_pages->SpillBytes() >> 20 : 0);
     }
     text += " cmd(n/ms/ms_per_present):";
     const u64 presents_for_rates = impl->stats.presents.load(std::memory_order_relaxed);

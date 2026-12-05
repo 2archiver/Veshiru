@@ -615,7 +615,17 @@ range of its own (`0x7D00...`, 2 MiB aligned) and `nvnMemoryPoolMapVirtual` reac
   `Recorder::SyncSparse` binds 64 KiB pages (`SparsePagePool`, a budget of 40% of the device-local heaps,
   between 1 and 12 GiB) with `vkQueueBindSparse` for the newly mapped tiles, takes the pages of unmapped
   tiles back, and uploads only the mapped tiles that are dirty (staging per 64 MiB chunk). A tile
-  nobody mapped, or one that found no page, reads as zero (`residencyNonResidentStrict`). Host
+  nobody mapped reads as zero (`residencyNonResidentStrict`). A tile that found no page in the
+  device budget is bound on a compatible non-device-local heap instead, up to 512 MiB
+  (`EDEN_NX2_NVN_SPARSE_SPILL_MIB`, `0` restores the old behaviour): the pool's budget is its first
+  choice, not its limit, because a tile reading as zero is a missing piece of the frame and a tile
+  in system memory is only slower. `AllocateSparseMemory` takes that heap when the pool asks
+  (`prefer_spill`), blocks remember which heap placed them so the pages freed on one are not
+  accounted to the other, and the first spilled page logs `[nvn] sparse pages: the device budget of
+  N MiB is spent ...`. The heartbeat's `sparse_pages_MB` is joined by `sparse_spill_MB`, and the
+  `out of memory for tiles` warning now fires only when the spill cap is spent as well. The 4.1.0
+  Mario Kart World log is the case: 14 warnings, `1364 MiB of 1365 MiB in use` on a 4 GiB card, the
+  8192x8192x68 lightmap atlas (the same run reported `device(usage/budget)=5542/3416 MB`). Host
   sparse blocks that do not tile the guest's (ASTC with a 5-texel footprint decoded to RGBA8), a
   host mip tail that starts inside the guest's tiled levels, a shared mip tail, or a failing
   `vkCreateImage` make `EnsureImage` fall back to the ordinary whole-storage path. Smaller sparse
@@ -639,6 +649,15 @@ BC3 page allocation a full 512x512 guest tile uses two row binds instead of four
 256x256 block binds, with the same 256 KiB backing. The neighboring-tile GPU test and the
 per-block mapping comparison cover holes, remaps and physical-offset preservation. These
 checks pass in the incremental build; no gameplay speedup is claimed.
+
+**Sparse stand-in uploads encode runs of tiles (4.1.1).** Every `RecordBcUpload` chunk costs one
+scratch fill, one encode dispatch and one barrier pair whatever its size, and `SyncSparse` passed
+one chunk per tile. `nvn_sparse_runs.h` (`GroupSparseTileRects`, tests
+`src/tests/video_core/nvn_sparse_runs.cpp`) groups the rects of one level and layer into runs: along
+a row first, then rows stacked over the same x range, cut at 4 Mi texels, 2048 texels wide and tall
+and 64 rects. A run's scratch fill copies each member into
+its place in the run and the encoder reads the run once. The 4.1.0 MKW log's windows are the
+measure: 1068 uploads of ~5 tiles each and 4636 ms of GPU time in 60 presents.
 
 **MKW coarse atlas levels.** The host blocks and opaque mip tail outside the guest's
 tiled levels now retain backing for every MKW array layer even when no guest virtual

@@ -197,8 +197,15 @@ namespace Vulkan {
                                         VmaAllocation& allocation,
                                         VmaAllocationInfo& alloc_info) const;
 
+        /// Device memory to bind to part of a sparse resource. Device-local first; when that is
+        /// exhausted, a compatible non-device-local heap (the caller's tiles then cost PCIe traffic
+        /// instead of reading as zero). `prefer_spill` skips the device-local attempt for a caller
+        /// that keeps its own budget; `spilled`, when given, says which heap placed it. Null when
+        /// no heap had room.
         VmaAllocation AllocateSparseMemory(const VkMemoryRequirements &requirements,
-                                           VkDeviceMemory &memory, VkDeviceSize &offset) const;
+                                           VkDeviceMemory &memory, VkDeviceSize &offset,
+                                           bool* spilled = nullptr,
+                                           bool prefer_spill = false) const;
 
         /// Counts a sparse tile that device-local memory had no room for, and logs a warning
         /// with the counters at most once per SparseSpillReport::IntervalMs.

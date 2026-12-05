@@ -54,13 +54,24 @@ public:
     static constexpr u32 PagesPerBlock = 64;
     static constexpr u32 CachedBlockLimit = 4;
 
-    SparsePagePool(const MemoryAllocator& allocator, u64 budget_bytes);
+    /// The pages the device budget has no room for go to a compatible non-device-local heap, up
+    /// to this many bytes, unless EDEN_NX2_NVN_SPARSE_SPILL_MIB says otherwise (0 keeps them
+    /// reading as zero).
+    static constexpr u64 DEFAULT_SPILL_BYTES = u64{512} << 20;
+    /// A pool that stops at its device budget, the behaviour before 4.1.1.
+    static constexpr u64 NoSpill = 0;
+
+    /// EDEN_NX2_NVN_SPARSE_SPILL_MIB in bytes: DEFAULT_SPILL_BYTES when unset, 0 when it says 0.
+    [[nodiscard]] static u64 SpillCapFromEnvironment();
+
+    SparsePagePool(const MemoryAllocator& allocator, u64 budget_bytes,
+                   u64 spill_bytes = SpillCapFromEnvironment());
     ~SparsePagePool();
     SparsePagePool(const SparsePagePool&) = delete;
     SparsePagePool& operator=(const SparsePagePool&) = delete;
 
     /// A page usable by an image whose memory requirements allow `memory_type_bits`; NoPage when
-    /// the budget or the device memory is used up.
+    /// the budget, the spill cap and every heap are used up.
     [[nodiscard]] u32 Allocate(u32 memory_type_bits);
     /// The page holding `key`'s texels, shared with every other tile of that key (one more
     /// reference). `reused`: the page existed before replay step `epoch`, so its texels were
@@ -92,13 +103,19 @@ public:
         VkDeviceSize offset{};
     };
     [[nodiscard]] Where Get(u32 page) const;
-    /// Bytes in use (bound pages).
+    /// Bytes in use (bound pages, on either heap).
     [[nodiscard]] u64 UsedBytes() const;
+    /// Of those, the bytes on a non-device-local heap.
+    [[nodiscard]] u64 SpillBytes() const;
     /// Allocation bytes, including cached free pages (before VMA's own block overhead).
     [[nodiscard]] u64 ReservedBytes() const;
     [[nodiscard]] u64 BudgetBytes() const noexcept {
         return budget_;
     }
+    [[nodiscard]] u64 SpillCapBytes() const noexcept {
+        return spill_cap_;
+    }
+    /// Whether a page can be allocated: device budget left, or spill room left.
     [[nodiscard]] bool HasRoom() const;
 
 private:
@@ -107,12 +124,14 @@ private:
         Where where;
         u32 type_bits{}; ///< the memory types the block was allocated for
         u32 used_pages{};
+        bool spill{}; ///< on a non-device-local heap
     };
 
     u32 AllocateLocked(u32 memory_type_bits);
 
     const MemoryAllocator& allocator_;
     const u64 budget_;
+    const u64 spill_cap_;
     mutable std::mutex mutex_;
     std::vector<Block> blocks_;
     std::vector<u32> free_;
@@ -122,9 +141,11 @@ private:
     std::unordered_map<SparseAliasKey, u32, SparseAliasKeyHash> by_key_;
     std::unordered_map<u32, SparseAliasKey> key_of_;
     u64 shared_extra_refs_{0};
-    u64 used_{0};
+    u64 used_{0};      ///< device-local pages
+    u64 spilled_{0};   ///< non-device-local pages
     u64 free_generation_{0};
     u32 empty_blocks_{0};
+    bool spill_logged_{false};
 };
 
 /// The tile state of one sparse storage.

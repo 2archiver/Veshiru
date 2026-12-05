@@ -8,6 +8,63 @@ go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them into a version
 
 ## [Unreleased]
 
+## [4.1.1] - 2026-12-05
+
+### Fixed
+
+- **Sparse textures no longer leave mapped tiles reading as zero when the sparse page budget is
+  spent.** `SparsePagePool` stopped at a self-imposed budget of two fifths of device-local memory
+  (1365 MiB on a 4 GiB card) and every tile past it stayed unbound, so the guest sampled zeroes:
+  the 4.1.0 Mario Kart World log shows it fourteen times
+  (`[nvn] sparse texture 8192x8192x68: out of device memory for tiles (1364 MiB of 1365 MiB in
+  use); they read as zero until memory is free`), which is a missing or black piece of the frame.
+  Past the device budget the pool now binds those pages on a compatible non-device-local heap
+  through the allocator's existing spill path (`AllocateSparseMemory`, which until now only ran when
+  the driver itself refused the allocation): the tile holds the guest's pixels and costs PCIe
+  traffic instead of reading as zero. The spill is capped at 512 MiB
+  (`EDEN_NX2_NVN_SPARSE_SPILL_MIB`, `0` keeps the old behaviour), blocks remember which heap placed
+  them so pages freed on one heap are not accounted to the other, and the first spilled page logs
+  `[nvn] sparse pages: the device budget of N MiB is spent ...`. The starved-tiles warning now
+  reports the spill and fires only when the spill cap is spent as well, and the replay heartbeat's
+  `sparse_pages_MB` is joined by `sparse_spill_MB`.
+
+### Changed
+
+- **A sparse stand-in upload encodes neighbouring tiles together.** `Recorder::RecordBcUpload`
+  pays one scratch fill, one encode dispatch and one barrier pair per chunk whatever the chunk's
+  size, and the sparse upload path passed one chunk per tile: Mario Kart World's lightmap atlas
+  uploaded ~1068 times in 60 presents with roughly five 512x512 tiles in each, 4636 ms of GPU time
+  in that window (largest single upload 352.8 ms, from the 4.1.0 log). `nvn_sparse_runs.h` groups
+  the rects of one level and layer into runs — along a row, then rows stacked over the same x
+  range — capped at 4 Mi texels, 2048 texels wide and tall and 64 rects per run — and the recorder
+  fills the scratch with one copy per member and encodes the run once: sixteen 512x512 tiles per
+  dispatch, and a scratch of at most 16 MiB. Gaps, levels, layers and rows that do not touch never
+  merge, and a tile too large for a scratch image (a 64 KiB tile of a level one texel high is
+  16384x1) keeps the one chunk per tile it always had (`OneRunPerRect`), so the encoded texels are
+  the same.
+
+### Verification and limitations
+
+- `GroupSparseTileRects`, `SparseTileRectsFit` and `OneRunPerRect` are covered by
+  `src/tests/video_core/nvn_sparse_runs.cpp` (14 cases, 57 assertions: adjacency, gaps,
+  level/layer/row separation, vertical stacking of equal-x rows, the texel, width, height and rect
+  limits, input order, empty input, single rect, an oversized rect), run with g++ 12.2 and Catch2
+  3.8.1 in a standalone harness; the header includes only `common/common_types.h`.
+- `src/tests/nvn/memory.cpp` gains a case for the spill: a pool of one device page and two spill
+  pages binds the second page on the other heap, counts it in `SpillBytes` and not in the device
+  budget, runs out of room when both are spent and returns each page to the heap it came from (it
+  skips itself on a device with no non-device-local heap). The existing pool test now builds with
+  `SparsePagePool::NoSpill` — its subject is the device budget — and the pool takes its cap from a
+  constructor argument whose default reads `EDEN_NX2_NVN_SPARSE_SPILL_MIB`, so a test never depends
+  on the environment.
+- The spill accounting and the allocator's `prefer_spill` path were reviewed against
+  `SparsePagePool`'s reuse/free/trim paths but the complete application was not built here (no Qt,
+  Vulkan or CMake toolchain in this environment), and no game was run. The hardware check for the
+  missing pieces is the next Mario Kart World log: `sparse_spill_MB` above zero with no further
+  `out of memory for tiles` line, and the character select's missing tiles gone; the check for the
+  upload grouping is the `BC stand-in uploads completed in presents N-M` line's GPU time over the
+  same route.
+
 ## [4.1.0] - 2026-12-05
 
 ### Fixed
