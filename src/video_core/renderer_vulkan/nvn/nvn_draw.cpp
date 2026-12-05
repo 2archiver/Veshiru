@@ -2229,10 +2229,26 @@ std::shared_ptr<GraphicsPipeline> DrawContext::ResolvePipeline(u32 mode, u32 ele
         resources.Cache().PrefetchGraphics(request, lookahead->skip_key);
         return nullptr;
     }
-    // Only a draw that may be skipped asks without waiting for a compile on a worker.
+    // Only a draw that may be skipped asks without waiting for a compile on a worker. The
+    // depth-based skip needs an actual depth test with a colour write (MaySkipUnbuiltDraw): a
+    // depth-only draw (every channel masked, or no fragment stage) and a draw that merely has a
+    // depth buffer bound wait for their pipeline instead of being dropped.
+    bool writes_color = false;
+    if (request.stages[1].hash != 0) {
+        for (s32 target = 0; target < MAX_COLOR_TARGETS; ++target) {
+            if (color_targets[target].texture &&
+                VC::ChannelMaskState::Channels(fixed.channel_mask, target) != 0) {
+                writes_color = true;
+                break;
+            }
+        }
+    }
+    const bool depth_tested_color_write =
+        writes_color && depth_target.texture != nullptr &&
+        VC::DepthStencilState::DepthTestEnable(fixed.depth_stencil) != 0;
     const bool may_skip = !impl.mario_kart_world &&
                           MaySkipUnbuiltDraw(StoresGlobalMemory(request),
-                                             depth_target.texture != nullptr, element_count);
+                                             depth_tested_color_write, element_count);
     std::shared_ptr<GraphicsPipeline> result =
         resources.Cache().GetGraphics(request, may_skip ? &awaiting_async : nullptr,
                                       [this, mode](u64 key) { PrefetchUpcomingGraphics(mode, key); });

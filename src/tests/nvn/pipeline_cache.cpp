@@ -474,13 +474,17 @@ TEST_CASE("Vulkan cache removal includes NVN caches and preserves other files",
 }
 
 TEST_CASE("MaySkipUnbuiltDraw follows the emulated path's async skip rule", "[nvn]") {
-    // vk_pipeline_cache.cpp BuiltPipeline / CanSkipDraw: stores wait, depth may skip, else only
-    // more than 6 elements may skip (indirect and mesh draws pass 0).
+    // vk_pipeline_cache.cpp BuiltPipeline / CanSkipDraw (Eglantine 5943a945): stores wait; a
+    // depth-tested draw that writes colour may skip at any size (the redrawn scene case); a
+    // depth-only draw (no depth test, or every colour channel masked) waits like a small
+    // depth-less draw, because a one-time pass would lose its only run; else only more than
+    // 6 elements may skip (indirect and mesh draws pass 0).
     using Vulkan::Nvn::MaySkipUnbuiltDraw;
     static_assert(!MaySkipUnbuiltDraw(true, true, 1000));
     static_assert(!MaySkipUnbuiltDraw(true, false, 1000));
     static_assert(MaySkipUnbuiltDraw(false, true, 0));
     static_assert(MaySkipUnbuiltDraw(false, true, 3));
+    static_assert(MaySkipUnbuiltDraw(false, true, 6));
     static_assert(!MaySkipUnbuiltDraw(false, false, 0));
     static_assert(!MaySkipUnbuiltDraw(false, false, 1));
     static_assert(!MaySkipUnbuiltDraw(false, false, 6));

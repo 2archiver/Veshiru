@@ -253,17 +253,21 @@ struct GraphicsRequest {
 
 /// With asynchronous shaders, whether a draw whose pipeline is still compiling may be skipped
 /// instead of waiting for the pipeline. The emulated path's rule (vk_pipeline_cache.cpp
-/// BuiltPipeline and CanSkipDraw): a draw that stores to memory waits (skipping it loses state,
-/// not a frame of geometry); else a draw with a depth target may be skipped (games do not render
-/// one-time results with depth); else only a draw of more than 6 elements may be. A fullscreen
-/// pass of 3 to 6 vertices, or an indirect or mesh draw (`element_count` 0), may build a texture
-/// the game never draws again.
-[[nodiscard]] constexpr bool MaySkipUnbuiltDraw(bool stores_memory, bool depth_target,
+/// BuiltPipeline and CanSkipDraw, as refined by Eglantine 5943a945): a draw that stores to memory
+/// waits (skipping it loses state, not a frame of geometry); else a draw of more than 6 elements
+/// may be skipped; else a draw may be skipped only when it depth-tests into a depth target while
+/// writing a colour target (`depth_tested_color_write`) — the redrawn-every-frame scene case.
+/// A bound depth buffer alone does not test, and a draw with every colour channel masked (or no
+/// fragment stage) is depth-only: both keep waiting, because a one-time depth-only pass (a
+/// shadow or depth pre-pass building a texture used once) would otherwise lose its only chance
+/// to run. A fullscreen pass of 3 to 6 vertices, or an indirect or mesh draw (`element_count`
+/// 0), may build a texture the game never draws again.
+[[nodiscard]] constexpr bool MaySkipUnbuiltDraw(bool stores_memory, bool depth_tested_color_write,
                                                 u32 element_count) noexcept {
     if (stores_memory) {
         return false;
     }
-    return depth_target || element_count > 6;
+    return depth_tested_color_write || element_count > 6;
 }
 
 /// A texture-type fact a translation depended on (see "Identity" above).

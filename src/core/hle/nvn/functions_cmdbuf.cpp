@@ -568,9 +568,50 @@ void nvnCommandBufferDrawTransformFeedback(Call& c) {
 /// (sdk+0x608250/0x608320, sdk+0x5e65c0/0x5e6690; the tile-size clamp is 2^15 in 3.2.0, 2^14 in
 /// 1.0.0) the binner, Set{Command,Control}MemoryCallbackEnabled (sdk+0x5c41d0/0x5c43c0,
 /// sdk+0x59ef60) a flag read only when memory runs out, and the host never invokes the callback.
-void NoOp(Call& c) {
-    static_cast<void>(c);
-}
+/// Each entry point gets its own handler so the first call of a boot names it: these calls are
+/// ignored, and a silent ignore is indistinguishable from a recorded one in a log. The ones with
+/// a rendering effect a title could depend on (SetPatchSize, SaveZCullData/RestoreZCullData,
+/// SetStencilCullCriteria, SetColorReduction*) are therefore visible in every session that uses
+/// them, once per entry point. SetPatchSize matters beyond diagnostics: the replay does not
+/// support tessellation patches yet, and its draws report that separately.
+#define NVN_IGNORED(name)                                                                          \
+    void name(Call& c) {                                                                           \
+        NVN_LOG_ONCE(logged, "[nvn] {}: ignored by the host (no recorded effect)", #name);         \
+        static_cast<void>(c);                                                                      \
+    }
+NVN_IGNORED(nvnCommandBufferSetDebugLabel)
+NVN_IGNORED(nvnCommandBufferSetCommandMemoryCallbackEnabled)
+NVN_IGNORED(nvnCommandBufferSetControlMemoryCallbackEnabled)
+NVN_IGNORED(nvnCommandBufferSetPatchSize)
+NVN_IGNORED(nvnCommandBufferSetTiledCacheAction)
+NVN_IGNORED(nvnCommandBufferSetTiledCacheTileSize)
+NVN_IGNORED(nvnCommandBufferSetShaderScratchMemory)
+NVN_IGNORED(nvnCommandBufferSaveZCullData)
+NVN_IGNORED(nvnCommandBufferRestoreZCullData)
+NVN_IGNORED(nvnCommandBufferSetStencilCullCriteria)
+NVN_IGNORED(nvnCommandBufferDiscardColor)
+NVN_IGNORED(nvnCommandBufferDiscardDepthStencil)
+NVN_IGNORED(nvnCommandBufferSetColorReductionEnable)
+NVN_IGNORED(nvnCommandBufferSetColorReductionThresholds)
+NVN_IGNORED(nvnCommandBufferSetComputeWorkloadPriority)
+NVN_IGNORED(nvnCommandBufferSetGraphicsWorkloadPriority)
+NVN_IGNORED(nvnCommandBufferPushDebugGroup)
+NVN_IGNORED(nvnCommandBufferPushDebugGroupStatic)
+NVN_IGNORED(nvnCommandBufferPushDebugGroupDynamic)
+NVN_IGNORED(nvnCommandBufferPushDebugGroupCompute)
+NVN_IGNORED(nvnCommandBufferPushDebugGroupGraphics)
+NVN_IGNORED(nvnCommandBufferPopDebugGroup)
+NVN_IGNORED(nvnCommandBufferPopDebugGroupId)
+NVN_IGNORED(nvnCommandBufferPopDebugGroupCompute)
+NVN_IGNORED(nvnCommandBufferPopDebugGroupGraphics)
+NVN_IGNORED(nvnCommandBufferInsertDebugMarker)
+NVN_IGNORED(nvnCommandBufferInsertDebugMarkerStatic)
+NVN_IGNORED(nvnCommandBufferInsertDebugMarkerDynamic)
+NVN_IGNORED(nvnCommandBufferInsertDebugMarkerCompute)
+NVN_IGNORED(nvnCommandBufferInsertDebugMarkerGraphics)
+NVN_IGNORED(nvnCommandBufferInsertCheckpointStatic)
+NVN_IGNORED(nvnCommandBufferInsertCheckpointDynamic)
+#undef NVN_IGNORED
 
 void nvnCommandBufferSetRecordingMode(Call& c) {
     static_cast<void>(c.args.NextPointer());
@@ -683,43 +724,38 @@ void RegisterCommandBufferFunctions(Registry& registry) {
     NVN_HLE(registry, nvnCommandBufferSetConservativeRasterDilate);
     NVN_HLE(registry, nvnCommandBufferSetConservativeRasterMode);
     NVN_HLE(registry, nvnCommandBufferSetSubpixelPrecisionBias);
-    static constexpr std::string_view NoOps[] = {
-        "nvnCommandBufferSetDebugLabel",
-        "nvnCommandBufferSetCommandMemoryCallbackEnabled",
-        "nvnCommandBufferSetControlMemoryCallbackEnabled",
-        "nvnCommandBufferSetPatchSize",
-        "nvnCommandBufferSetTiledCacheAction",
-        "nvnCommandBufferSetTiledCacheTileSize",
-        "nvnCommandBufferSetShaderScratchMemory",
-        "nvnCommandBufferSaveZCullData",
-        "nvnCommandBufferRestoreZCullData",
-        "nvnCommandBufferSetStencilCullCriteria",
-        "nvnCommandBufferDiscardColor",
-        "nvnCommandBufferDiscardDepthStencil",
-        "nvnCommandBufferSetColorReductionEnable",
-        "nvnCommandBufferSetColorReductionThresholds",
-        "nvnCommandBufferSetComputeWorkloadPriority",
-        "nvnCommandBufferSetGraphicsWorkloadPriority",
-        "nvnCommandBufferPushDebugGroup",
-        "nvnCommandBufferPushDebugGroupStatic",
-        "nvnCommandBufferPushDebugGroupDynamic",
-        "nvnCommandBufferPushDebugGroupCompute",
-        "nvnCommandBufferPushDebugGroupGraphics",
-        "nvnCommandBufferPopDebugGroup",
-        "nvnCommandBufferPopDebugGroupId",
-        "nvnCommandBufferPopDebugGroupCompute",
-        "nvnCommandBufferPopDebugGroupGraphics",
-        "nvnCommandBufferInsertDebugMarker",
-        "nvnCommandBufferInsertDebugMarkerStatic",
-        "nvnCommandBufferInsertDebugMarkerDynamic",
-        "nvnCommandBufferInsertDebugMarkerCompute",
-        "nvnCommandBufferInsertDebugMarkerGraphics",
-        "nvnCommandBufferInsertCheckpointStatic",
-        "nvnCommandBufferInsertCheckpointDynamic",
-    };
-    for (const std::string_view name : NoOps) {
-        registry.Add<&NoOp>(name);
-    }
+    NVN_HLE(registry, nvnCommandBufferSetDebugLabel);
+    NVN_HLE(registry, nvnCommandBufferSetCommandMemoryCallbackEnabled);
+    NVN_HLE(registry, nvnCommandBufferSetControlMemoryCallbackEnabled);
+    NVN_HLE(registry, nvnCommandBufferSetPatchSize);
+    NVN_HLE(registry, nvnCommandBufferSetTiledCacheAction);
+    NVN_HLE(registry, nvnCommandBufferSetTiledCacheTileSize);
+    NVN_HLE(registry, nvnCommandBufferSetShaderScratchMemory);
+    NVN_HLE(registry, nvnCommandBufferSaveZCullData);
+    NVN_HLE(registry, nvnCommandBufferRestoreZCullData);
+    NVN_HLE(registry, nvnCommandBufferSetStencilCullCriteria);
+    NVN_HLE(registry, nvnCommandBufferDiscardColor);
+    NVN_HLE(registry, nvnCommandBufferDiscardDepthStencil);
+    NVN_HLE(registry, nvnCommandBufferSetColorReductionEnable);
+    NVN_HLE(registry, nvnCommandBufferSetColorReductionThresholds);
+    NVN_HLE(registry, nvnCommandBufferSetComputeWorkloadPriority);
+    NVN_HLE(registry, nvnCommandBufferSetGraphicsWorkloadPriority);
+    NVN_HLE(registry, nvnCommandBufferPushDebugGroup);
+    NVN_HLE(registry, nvnCommandBufferPushDebugGroupStatic);
+    NVN_HLE(registry, nvnCommandBufferPushDebugGroupDynamic);
+    NVN_HLE(registry, nvnCommandBufferPushDebugGroupCompute);
+    NVN_HLE(registry, nvnCommandBufferPushDebugGroupGraphics);
+    NVN_HLE(registry, nvnCommandBufferPopDebugGroup);
+    NVN_HLE(registry, nvnCommandBufferPopDebugGroupId);
+    NVN_HLE(registry, nvnCommandBufferPopDebugGroupCompute);
+    NVN_HLE(registry, nvnCommandBufferPopDebugGroupGraphics);
+    NVN_HLE(registry, nvnCommandBufferInsertDebugMarker);
+    NVN_HLE(registry, nvnCommandBufferInsertDebugMarkerStatic);
+    NVN_HLE(registry, nvnCommandBufferInsertDebugMarkerDynamic);
+    NVN_HLE(registry, nvnCommandBufferInsertDebugMarkerCompute);
+    NVN_HLE(registry, nvnCommandBufferInsertDebugMarkerGraphics);
+    NVN_HLE(registry, nvnCommandBufferInsertCheckpointStatic);
+    NVN_HLE(registry, nvnCommandBufferInsertCheckpointDynamic);
 }
 
 } // namespace Core::NvnHle::Hle

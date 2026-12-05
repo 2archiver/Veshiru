@@ -262,17 +262,23 @@ void nvnDeviceRegisterFastClear(Call& c) {
     c.ret.SetBool(true);
 }
 
-void nvnDeviceSetIntermediateShaderCache(Call& c) {
-    static_cast<void>(c);
-}
-
-void nvnDeviceFinalizeCommandHandle(Call& c) {
-    static_cast<void>(c);
-}
-
-void nvnDeviceApplyDeferredFinalizes(Call& c) {
-    static_cast<void>(c);
-}
+/// The intermediate shader cache and the deferred command-handle finalizes program hardware
+/// state the host replay does not have (pipelines are keyed and cached by the host cache, command
+/// handles are recorder objects with no deferred finalization), so these calls record nothing.
+/// Named once per boot like the other ignored entry points (functions_cmdbuf.cpp): a title that
+/// relies on the deferred finalize ordering should be visible in its log.
+#define NVN_DEVICE_IGNORED(name)                                                                   \
+    void name(Call& c) {                                                                           \
+        static Common::BootCounter logged;                                                         \
+        if (logged.First()) {                                                                      \
+            LOG_WARNING(Core, "[nvn] {}: ignored by the host (no recorded effect)", #name);        \
+        }                                                                                            \
+        static_cast<void>(c);                                                                      \
+    }
+NVN_DEVICE_IGNORED(nvnDeviceSetIntermediateShaderCache)
+NVN_DEVICE_IGNORED(nvnDeviceFinalizeCommandHandle)
+NVN_DEVICE_IGNORED(nvnDeviceApplyDeferredFinalizes)
+#undef NVN_DEVICE_IGNORED
 
 void nvnDeviceIsExternalDebuggerAttached(Call& c) {
     c.ret.SetBool(false);
