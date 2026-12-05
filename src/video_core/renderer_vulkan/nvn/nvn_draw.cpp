@@ -2235,9 +2235,9 @@ std::shared_ptr<GraphicsPipeline> DrawContext::ResolvePipeline(u32 mode, u32 ele
     // depth buffer bound wait for their pipeline instead of being dropped.
     bool writes_color = false;
     if (request.stages[1].hash != 0) {
-        for (s32 target = 0; target < MAX_COLOR_TARGETS; ++target) {
+        for (u32 target = 0; target < MAX_COLOR_TARGETS; ++target) {
             if (color_targets[target].texture &&
-                VC::ChannelMaskState::Channels(fixed.channel_mask, target) != 0) {
+                VC::ChannelMaskState::Channels(fixed.channel_mask, static_cast<s32>(target)) != 0) {
                 writes_color = true;
                 break;
             }
