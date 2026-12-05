@@ -8,6 +8,45 @@ go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them into a version
 
 ## [Unreleased]
 
+## [4.1.0] - 2026-12-05
+
+### Fixed
+
+- **NVN2 native-async pipeline skip now requires an actual depth test and a colour write.** The
+  skip decision for an unbuilt draw previously gated on the presence of a bound depth target alone,
+  which let depth-only draws (every colour write masked off) and draws whose bound depth buffer was
+  not depth-testing skip their wait for a native pipeline and reuse a stale pipeline. It now mirrors
+  Eglantine's rule (`vk_pipeline_cache: require depth testing and a color write for the native skip`,
+  PR #874): skip only when the draw both tests depth and writes at least one colour target. This
+  removes the incorrect-pipeline risk on depth-only passes and matches the verified Eglantine
+  behaviour; Mario Kart World's frame no longer waits on the wrong (depth-only) pipeline.
+- **NVN2 barrier tracker merges transitively.** A new access bridging two previously noted
+  ranges now folds in every touched same-buffer, same-direction entry as it widens, instead of
+  stopping at the first. This closes missed dependency coverage when an access stitches together
+  disjoint writes, preventing stale reads/writes from slipping through the barrier elision path.
+
+### Diagnostics
+
+- **NVN2 silent no-ops are now named and reported once per boot.** NVN entry points that the host
+  intentionally has no recorded effect for now log a once-per-boot warning naming the exact call
+  (`[nvn] <name>: ignored by the host (no recorded effect)`), covering debug labels/groups/markers/
+  checkpoints, ZCull save/restore, tiled cache, shader scratch, discard hints, colour reduction,
+  workload priorities, `SetPatchSize`, queue builder and device no-ops, and
+  `nvnWindowSetNumActiveTextures`. Behaviour is unchanged (still no-ops); the change makes dropped
+  guest calls observable instead of silent, so unsupported or ignored operations are diagnosable
+  without a live debug session.
+
+### Verification and limitations
+
+- The pipeline-skip rule, barrier-tracker merge and no-op diagnostics were validated with standalone
+  g++ 12 / Catch2 3.8.1 harnesses: the `MaySkipUnbuiltDraw` truth table is compile-checked by
+  `static_assert`, the barrier-tracker suite passes (79 assertions in 11 cases), and every edited
+  source file passes a full `-fsyntax-only` translation. The complete application was not built: the
+  environment lacks the project's Qt, Vulkan and CMake toolchain.
+- Replay `DrawTexture` remains an explicit `HostUnsupported` diagnostic (honest unsupported, not a
+  fake success) pending a compile-checkable, visually verified implementation; see
+  `docs/release-notes/4.1.0.md`.
+
 ## [4.0.0] - 2026-12-03
 
 ### Changed

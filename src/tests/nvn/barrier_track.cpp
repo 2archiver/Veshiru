@@ -178,6 +178,28 @@ TEST_CASE("NVN barrier track: same-direction ranges of one buffer are joined", "
     CHECK(tracker.Size() == 3);
 }
 
+TEST_CASE("NVN barrier track: an access bridging two ranges joins all of them", "[nvn][barrier]") {
+    // Two disjoint writes, then one access spanning the gap: the three become a single entry,
+    // not a widened first entry plus the second left overlapping it. The widened range reaches a
+    // third entry the bridging access alone did not touch, and that one joins too.
+    BarrierTracker tracker;
+    Note(tracker, {Write(1, 0, 100), Write(1, 200, 300), Write(1, 400, 500)});
+    CHECK(tracker.Size() == 3);
+    Note(tracker, {Write(1, 50, 350)});
+    // [0,100) and [200,300) joined into [0,350); [400,500) is still disjoint from it.
+    CHECK(tracker.Size() == 2);
+    CHECK(Conflicts(tracker, {Read(1, 150, 151)}));
+    CHECK_FALSE(Conflicts(tracker, {Read(1, 350, 400)}));
+    // Bridging the remaining gap joins the last entry as well.
+    Note(tracker, {Write(1, 340, 410)});
+    CHECK(tracker.Size() == 1);
+    CHECK(Conflicts(tracker, {Read(1, 450, 451)}));
+    CHECK_FALSE(Conflicts(tracker, {Read(1, 500, 600)}));
+    // A bridging read does not join write entries (direction differs), and joins read entries.
+    Note(tracker, {Read(1, 0, 1000)});
+    CHECK(tracker.Size() == 2);
+}
+
 TEST_CASE("NVN barrier track: too many ranges or a malformed access make everything conflict",
           "[nvn][barrier]") {
     {

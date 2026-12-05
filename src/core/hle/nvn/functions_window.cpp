@@ -441,6 +441,13 @@ void nvnWindowGetNumTextures(Call& c) {
 }
 
 void nvnWindowSetNumActiveTextures(Call& c) {
+    // The host binds window textures as the game registers them; how many are active at once is
+    // the window's own table (nvnWindowGetNumTextures), not a count this call must enforce.
+    // Named once per boot like the other ignored entry points (functions_cmdbuf.cpp).
+    static Common::BootCounter logged;
+    if (logged.First()) {
+        LOG_WARNING(Core, "[nvn] nvnWindowSetNumActiveTextures: ignored by the host");
+    }
     static_cast<void>(c);
 }
 

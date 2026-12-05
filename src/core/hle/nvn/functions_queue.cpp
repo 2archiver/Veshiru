@@ -5,6 +5,7 @@
 #include <bit>
 #include <chrono>
 
+#include "common/boot_counter.h"
 #include "common/logging.h"
 #include "core/hle/nvn/hle_call.h"
 #include "core/hle/nvn/hle_runtime.h"
@@ -247,9 +248,21 @@ void nvnQueueBuilderGetMemory(Call& c) {
 /// stores the queue for nvnQueueInitialize, which makes a queue with flag 0x4 share the primary
 /// queue's GPU context and fails when the primary lacks flag 0x8: the host has one Vulkan queue
 /// behind the replay thread, so the pairing has nothing to set up.
-void nvnQueueBuilderNoOp(Call& c) {
-    static_cast<void>(c);
-}
+/// One handler per entry point (see functions_cmdbuf.cpp): the first call of a boot names the
+/// ignored call. nvnQueueResetMemoryUsageCounts is the third: the host keeps no per-queue usage
+/// counts to reset (its accounting is the recorder's own), so the call has nothing to reset.
+#define NVN_QUEUE_IGNORED(name)                                                                    \
+    void name(Call& c) {                                                                           \
+        static Common::BootCounter logged;                                                         \
+        if (logged.First()) {                                                                      \
+            LOG_WARNING(Core, "[nvn] {}: ignored by the host (no recorded effect)", #name);        \
+        }                                                                                            \
+        static_cast<void>(c);                                                                      \
+    }
+NVN_QUEUE_IGNORED(nvnQueueBuilderSetPrimaryQueue)
+NVN_QUEUE_IGNORED(nvnQueueBuilderSetRayTracingMemorySize)
+NVN_QUEUE_IGNORED(nvnQueueResetMemoryUsageCounts)
+#undef NVN_QUEUE_IGNORED
 
 void nvnQueueBuilderGetZero(Call& c) {
     c.ret.SetU64(0);
@@ -352,8 +365,8 @@ void RegisterQueueFunctions(Registry& registry) {
     NVN_HLE(registry, nvnQueueBuilderGetCommandFlushThreshold);
     NVN_HLE(registry, nvnQueueBuilderGetMemorySize);
     NVN_HLE(registry, nvnQueueBuilderGetMemory);
-    registry.Add<&nvnQueueBuilderNoOp>("nvnQueueBuilderSetPrimaryQueue");
-    registry.Add<&nvnQueueBuilderNoOp>("nvnQueueBuilderSetRayTracingMemorySize");
+    NVN_HLE(registry, nvnQueueBuilderSetPrimaryQueue);
+    NVN_HLE(registry, nvnQueueBuilderSetRayTracingMemorySize);
     registry.Add<&nvnQueueBuilderGetZero>("nvnQueueBuilderGetPrimaryQueue");
     registry.Add<&nvnQueueBuilderGetZero>("nvnQueueBuilderGetRayTracingMemorySize");
     NVN_HLE(registry, nvnQueueInitialize);
@@ -369,7 +382,7 @@ void RegisterQueueFunctions(Registry& registry) {
     registry.Add<&nvnQueueGetTotalMemoryUsed>("nvnQueueGetTotalControlMemoryUsed");
     registry.Add<&nvnQueueGetTotalMemoryUsed>("nvnQueueGetTotalComputeMemoryUsed");
     registry.Add<&nvnQueueGetTotalMemoryUsed>("nvnQueueGetTotalRayTracingMemoryUsed");
-    registry.Add<&nvnQueueBuilderNoOp>("nvnQueueResetMemoryUsageCounts");
+    NVN_HLE(registry, nvnQueueResetMemoryUsageCounts);
 }
 
 } // namespace Core::NvnHle::Hle

@@ -97,9 +97,12 @@ public:
     }
 
     /// Records the accesses of a command about to be recorded. Touching or overlapping ranges of
-    /// one buffer with the same direction share an entry. An access that names no buffer or ends
-    /// before it begins cannot be compared: the tracker saturates (every later command conflicts
-    /// until the next barrier).
+    /// one buffer with the same direction share an entry: an access that bridges two noted ranges
+    /// merges all of them (the merged range can reach a third the access alone did not touch), so
+    /// the entry count stays at the number of disjoint ranges and saturation — which makes every
+    /// later command conflict — is reached only by genuinely many disjoint ranges. An access that
+    /// names no buffer or ends before it begins cannot be compared: the tracker saturates (every
+    /// later command conflicts until the next barrier).
     void Note(std::span<const BufferAccess> accesses) {
         for (const BufferAccess& access : accesses) {
             if (access.buffer == VK_NULL_HANDLE || access.end < access.begin) {
@@ -131,12 +134,18 @@ private:
         if (saturated) {
             return;
         }
-        for (BufferAccess& noted : ranges) {
+        // Fold in every entry the (growing) access touches or overlaps, not just the first: an
+        // access spanning two noted ranges bridges them into one, and the widened range may in
+        // turn touch a further entry that the original access did not reach.
+        for (size_t i = 0; i < ranges.size();) {
+            const BufferAccess& noted = ranges[i];
             if (noted.buffer == access.buffer && noted.write == access.write &&
                 noted.begin <= access.end && access.begin <= noted.end) {
-                noted.begin = (std::min)(noted.begin, access.begin);
-                noted.end = (std::max)(noted.end, access.end);
-                return;
+                access.begin = (std::min)(access.begin, noted.begin);
+                access.end = (std::max)(access.end, noted.end);
+                ranges.erase(ranges.begin() + static_cast<std::ptrdiff_t>(i));
+            } else {
+                ++i;
             }
         }
         if (ranges.size() >= MAX_RANGES) {
