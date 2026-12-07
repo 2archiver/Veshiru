@@ -146,6 +146,10 @@ public:
         return shader_hash;
     }
 
+    [[nodiscard]] const Shader::Info& ShaderInfo() const noexcept {
+        return info;
+    }
+
     /// Whether the driver build has finished (or failed: then IsBound is false), so KeptSpirv() is
     /// no longer written
     [[nodiscard]] bool IsBuilt() const noexcept {

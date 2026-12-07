@@ -35,6 +35,7 @@
 #include "video_core/gpu_split.h"
 #include "video_core/memory_manager.h"
 #include "video_core/nx2.h"
+#include "video_core/nx2_compute_writes.h"
 #include "video_core/nx2_back_idle_trace.h"
 #include "video_core/nx2_fast_draw.h"
 #include "video_core/nx2_list_indirect.h"
@@ -507,6 +508,9 @@ void GpuSplit::Stop() {
     cb_count = 0;
     cb_slot_mask = 0;
     cb_anywhere = false;
+    placed_head = 0;
+    placed_tail = 0;
+    Nx2ComputeWrites::InvalidateAll();
     back_engine = nullptr;
     front_macros = false;
     published.store(0, std::memory_order_relaxed);
@@ -935,6 +939,92 @@ bool GpuSplit::WaitForWrites(const Tegra::MemoryManager& memory, GPUVAddr addres
     FlushState(); // A block that may issue a deferred draw notes its write anywhere.
     return WaitFor(std::min(WritesTarget(memory, address, size), write_position),
                    DrainSite::MacroDmaWrites);
+}
+
+void GpuSplit::NotePlacedWriter(DAddr device_begin, u64 size) {
+    if (size == 0) {
+        return;
+    }
+    const DAddr begin = device_begin & ~DAddr{0xfff};
+    const DAddr end = (device_begin + size + 0xfff) & ~DAddr{0xfff};
+    if (end <= begin) {
+        NoteWriter();
+        return;
+    }
+    while (placed_head != placed_tail &&
+           placed_writers[placed_head & PlacedWritersMask].position <= consumed_cache) {
+        ++placed_head;
+    }
+    if (placed_tail - placed_head == MaxPlacedWriters) {
+        consumed_cache = FrontPosition(std::memory_order_acquire);
+        while (placed_head != placed_tail &&
+               placed_writers[placed_head & PlacedWritersMask].position <= consumed_cache) {
+            ++placed_head;
+        }
+        if (placed_tail - placed_head == MaxPlacedWriters) {
+            const u64 evicted_pos = placed_writers[placed_head++ & PlacedWritersMask].position;
+            last_writer_position = std::max(last_writer_position, evicted_pos);
+            if (evicted_pos <= last_sync_position) {
+                synced_writer_position = std::max(synced_writer_position, evicted_pos);
+            }
+        }
+    }
+    placed_writers[placed_tail++ & PlacedWritersMask] = PlacedWriter{begin, end, write_position};
+}
+
+void GpuSplit::NotePlacedWriter(const Tegra::MemoryManager& memory, GPUVAddr address, u64 size) {
+    if (size == 0) {
+        return;
+    }
+    if (address + size < address) {
+        NoteWriter();
+        return;
+    }
+    ForEachDeviceRange(memory, address, size,
+                       [this](DAddr device, u64 bytes) { NotePlacedWriter(device, bytes); });
+}
+
+u64 GpuSplit::PlacedWritersTarget(const Tegra::MemoryManager& memory, GPUVAddr address, u64 size,
+                                  u64 max_position) {
+    if (placed_head == placed_tail || size == 0 || max_position == 0) {
+        return 0;
+    }
+    while (placed_head != placed_tail &&
+           placed_writers[placed_head & PlacedWritersMask].position <= consumed_cache) {
+        ++placed_head;
+    }
+    if (placed_head == placed_tail) {
+        return 0;
+    }
+    u64 target = 0;
+    ForEachDeviceRange(memory, address, size, [&](DAddr device, u64 bytes) {
+        const DAddr dev_begin = device & ~DAddr{0xfff};
+        const DAddr dev_end = (device + bytes + 0xfff) & ~DAddr{0xfff};
+        for (u64 i = placed_head; i != placed_tail; ++i) {
+            const PlacedWriter& w = placed_writers[i & PlacedWritersMask];
+            if (w.position > max_position) {
+                break; // Entries are strictly ordered by write_position
+            }
+            if (w.begin < dev_end && dev_begin < w.end) {
+                target = std::max(target, w.position);
+            }
+        }
+    });
+    return target;
+}
+
+bool GpuSplit::WaitForListCopyWriters(const Tegra::MemoryManager& memory, GPUVAddr address,
+                                      u64 size) {
+    const u64 target =
+        std::max(last_writer_position, PlacedWritersTarget(memory, address, size, write_position));
+    return WaitFor(std::min(target, write_position), DrainSite::ListCopies);
+}
+
+bool GpuSplit::WaitForSyncedListWrites(const Tegra::MemoryManager& memory, GPUVAddr address,
+                                       u64 size) {
+    const u64 target = std::max(synced_writer_position,
+                                PlacedWritersTarget(memory, address, size, last_sync_position));
+    return WaitFor(std::min(target, write_position), DrainSite::ListWriters);
 }
 
 bool GpuSplit::WaitForSyncedWriters() {

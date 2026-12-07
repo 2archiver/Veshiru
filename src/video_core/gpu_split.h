@@ -1014,9 +1014,16 @@ public:
     void NoteWriter() {
         last_writer_position = write_position;
     }
+    /// Placed compute SSBO or copy destination range: avoids stalling unrelated command lists.
+    void NotePlacedWriter(DAddr device_begin, u64 size);
+    void NotePlacedWriter(const Tegra::MemoryManager& memory, GPUVAddr address, u64 size);
     /// Waits until the back executed the compute and copy work sent so far (not what came after).
     /// Returns whether any of it was still queued.
     bool WaitForWriters();
+    /// Waits for unplaced writers plus any placed writer overlapping [address, address + size).
+    bool WaitForListCopyWriters(const Tegra::MemoryManager& memory, GPUVAddr address, u64 size);
+    /// Waits for synced unplaced writers plus any synced placed writer overlapping [address, address + size).
+    bool WaitForSyncedListWrites(const Tegra::MemoryManager& memory, GPUVAddr address, u64 size);
     /// A host-level wait was just sent (a syncpoint acquire, a host WFI, a GP entry with its sync
     /// bit; semaphore acquires drain, or note it when a release still queued meets them): the
     /// guest's GPU work before it is complete before the commands after it are fetched.
@@ -1440,6 +1447,19 @@ private:
     bool state_anywhere{};
     std::array<u64, StateFlagWords> state_flags{};
     std::array<u64, MaxStateWrites> state_writes{};
+    /// Placed compute/copy destination ranges (NotePlacedWriter) in flight on the back.
+    static constexpr size_t MaxPlacedWriters = 256;
+    static constexpr size_t PlacedWritersMask = MaxPlacedWriters - 1;
+    struct PlacedWriter {
+        DAddr begin{};
+        DAddr end{};
+        u64 position{};
+    };
+    u64 PlacedWritersTarget(const Tegra::MemoryManager& memory, GPUVAddr address, u64 size,
+                            u64 max_position);
+    u64 placed_head{};
+    u64 placed_tail{};
+    std::array<PlacedWriter, MaxPlacedWriters> placed_writers{};
     /// Consecutive const_buffer.buffer[0..15] writes being gathered (CbDataWrite).
     static constexpr u32 MaxCbWords = 64;
     Tegra::Engines::EngineInterface* cb_engine{};
