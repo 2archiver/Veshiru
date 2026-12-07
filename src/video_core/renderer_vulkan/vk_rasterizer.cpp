@@ -4452,9 +4452,13 @@ VideoCore::RasterizerDownloadArea RasterizerVulkan::GetFlushArea(DAddr addr, u64
     // the core keeps the area it gets, so later reads in it would not ask again.
     if (buffer_cache_runtime.Nx2Slots().Owes(owed_area.start_address,
                                              owed_area.end_address - owed_area.start_address)) {
+        const u64 owed_size = owed_area.end_address - owed_area.start_address;
+        if (texture_cache.page_filter.Any(owed_area.start_address, owed_size)) {
+            std::scoped_lock lock{texture_cache.mutex};
+            texture_cache.ForgetReadTraps(owed_area.start_address, owed_size);
+        }
         std::scoped_lock lock{buffer_cache.mutex};
-        buffer_cache.ForgetReadTraps(owed_area.start_address,
-                                     owed_area.end_address - owed_area.start_address);
+        buffer_cache.ForgetReadTraps(owed_area.start_address, owed_size);
         return owed_area;
     }
     std::optional<VideoCore::RasterizerDownloadArea> texture_area;
@@ -4533,7 +4537,8 @@ void RasterizerVulkan::InvalidateRegion(DAddr addr, u64 size, VideoCommon::Cache
 template <typename Size>
 bool RasterizerVulkan::BackTakesInvalidation(std::span<const std::pair<DAddr, Size>> ranges,
                                              VideoCommon::GpuSplit::InvalSite site,
-                                             VideoCommon::CacheType rest, bool gpu_written) {
+                                             VideoCommon::CacheType rest, bool gpu_written,
+                                             bool already_stamped) {
     using Site = VideoCommon::GpuSplit::InvalSite;
     using VideoCommon::CacheType;
     auto& split = VideoCommon::GpuSplit::Get();
@@ -4612,8 +4617,10 @@ bool RasterizerVulkan::BackTakesInvalidation(std::span<const std::pair<DAddr, Si
     if (!first && split.Guarding()) {
         // GPURender registers images while the back goes on: stamp, fence, look again. Either
         // this sees its registration, or its upload sees the stamp (CheckRenderRead, must be 0).
-        for (const auto& [addr, size] : ranges) {
-            split.StampWrite(addr, size, VideoCommon::GpuSplit::Writer::Gather);
+        if (!already_stamped) {
+            for (const auto& [addr, size] : ranges) {
+                split.StampWrite(addr, size, VideoCommon::GpuSplit::Writer::Gather);
+            }
         }
         std::atomic_thread_fence(std::memory_order_seq_cst);
         first = hit();
@@ -4665,7 +4672,8 @@ void RasterizerVulkan::InvalidateConstantBufferData(
         VideoCommon::GpuSplit::InvalidatesOnBack() &&
         BackTakesInvalidation(sequences, VideoCommon::GpuSplit::InvalSite::Draw,
                               VideoCommon::CacheType::TextureCache |
-                                  VideoCommon::CacheType::QueryCache);
+                                  VideoCommon::CacheType::QueryCache,
+                              false, true);
     if (!buffer_half_only) {
         RENDER_LEND(InvalidateConstantBufferData(sequences))
     }

@@ -669,7 +669,7 @@ private:
     template <typename Size>
     bool BackTakesInvalidation(std::span<const std::pair<DAddr, Size>> ranges,
                                VideoCommon::GpuSplit::InvalSite site, VideoCommon::CacheType rest,
-                               bool gpu_written = false);
+                               bool gpu_written = false, bool already_stamped = false);
     /// The back (EDEN_NX2_RENDER_GATHER_E): a gather's uploads into GPU-written buffer data.
     VideoCommon::CommandArena gather_commands;
     /// The back (EDEN_NX2_RENDER_LIST_WORDS_E): whether it records a list word snapshot or owed

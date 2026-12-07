@@ -1459,6 +1459,8 @@ struct Maxwell3D::FrontState {
     bool instance_loop{};
 
     struct MethodFlags {
+        u8 dirty0{};
+        u8 dirty1{};
         bool executable : 1;
         bool back_owned : 1;
         bool fast_draw_param : 1;
@@ -1699,6 +1701,8 @@ Maxwell3D::FrontState& Maxwell3D::Front(Core::System& system, VideoCommon::GpuSp
         front->split_start = split.Starts();
         for (u32 method = 0; method < Regs::NUM_REGS; ++method) {
             auto& f = front->method_flags[method];
+            f.dirty0 = dirty.tables[0][method];
+            f.dirty1 = dirty.tables[1][method];
             f.executable = execution_mask[method];
             f.fast_draw_param = IsFastDrawParameter(method);
             switch (method) {
@@ -1795,7 +1799,7 @@ void Maxwell3D::FrontWrite(VideoCommon::GpuSplit& split, FrontState& fs, u32 met
         }
         return;
     }
-    if (VideoCommon::MmeCapture::active) {
+    if (VideoCommon::MmeCapture::active) [[unlikely]] {
         FrontCaptureMmeWrite(fs, method, value, from_macro);
     }
     if (!flags.executable) {
@@ -1811,7 +1815,7 @@ void Maxwell3D::FrontWrite(VideoCommon::GpuSplit& split, FrontState& fs, u32 met
         // Sent with the state writes around it. A register a macro the back ran may have
         // written, and replays, which store the shadow RAM's entry, keep their own entries.
         if (fs.state_blocks && !flags.back_owned && fs.control != Regs::ShadowRamControl::Replay) {
-            split.StateWrite(this, method, value, {dirty.tables[0][method], dirty.tables[1][method]},
+            split.StateWrite(this, method, value, {flags.dirty0, flags.dirty1},
                              !flags.fast_draw_param, fs.draw_pending);
             fs.sink_pending = false;
             return;

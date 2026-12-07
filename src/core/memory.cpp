@@ -627,9 +627,10 @@ struct Memory::Impl {
             if (!cached) {
                 perm |= Common::MemoryPermission::Write;
             }
-            host_buffer->Protect(vaddr, size, perm);
             if (cached && perm != Common::MemoryPermission{}) {
-                ProtectArmedPages(vaddr, size);
+                ProtectCachedRegion(vaddr, size, perm);
+            } else {
+                host_buffer->Protect(vaddr, size, perm);
             }
         }
 
@@ -691,17 +692,16 @@ struct Memory::Impl {
         }
     }
 
-    /// Read traps replace reactive flushing's blanket read protection of every cached page: only
-    /// pages the GPU writes are protected, and each one only until its first read
-    /// (EDEN_NX2_READ_TRAPS=0 turns them off). Under NCE every fault is taken as a write, so they
-    /// are not used there.
+    /// Read traps replace reactive flushing's blanket read protection of every cached page when
+    /// reactive flushing is off: only pages the GPU writes are protected, and each one only until
+    /// its first read (EDEN_NX2_READ_TRAPS=0 turns them off). Under NCE every fault is taken as a
+    /// write, so they are not used there.
     bool ReadTrapsEnabled() const {
         static const bool disabled = [] {
             const char* value = std::getenv("EDEN_NX2_READ_TRAPS");
             return value != nullptr && value[0] == '0';
         }();
-        return !disabled && current_page_table->fastmem_arena &&
-               !Settings::ReactiveFlushing() &&
+        return !Settings::ReactiveFlushing() && !disabled && current_page_table->fastmem_arena &&
 #ifdef HAS_NCE
                !Settings::IsNceEnabled();
 #else
@@ -709,12 +709,117 @@ struct Memory::Impl {
 #endif
     }
 
+    /// Lock-free software read traps when reactive flushing is enabled: filters slow-path cached
+    /// reads to GPU-written pages without modifying host page protections (avoiding per-page
+    /// VirtualProtect TLB shootdowns and extra fastmem faults).
+    bool SoftwareReadTrapsEnabled() const {
+        static const bool disabled = [] {
+            const char* value = std::getenv("EDEN_NX2_READ_TRAPS");
+            return value != nullptr && value[0] == '0';
+        }();
+        return Settings::ReactiveFlushing() && !disabled &&
+#ifdef HAS_NCE
+               !Settings::IsNceEnabled();
+#else
+               Settings::values.cpu_backend.GetValue() != Settings::CpuBackend::Nce;
+#endif
+    }
+
+    void ArmSoftwareReadTraps(u64 vaddr, u64 size) {
+        vaddr &= 0xffffffffffffULL;
+        const u64 first_page = vaddr >> LICHII_PAGEBITS;
+        const u64 page_end = ((vaddr + size - 1) >> LICHII_PAGEBITS) + 1;
+        bool any_new = false;
+        u64 page = first_page;
+        while (page < page_end) {
+            const u64 l1 = page >> SwTrapL2Shift;
+            if (l1 >= SwTrapL1Count) [[unlikely]] {
+                read_trap_generation.fetch_add(1, std::memory_order_release);
+                return;
+            }
+            SwTrapBlock* block = sw_trap_l1[l1].load(std::memory_order_acquire);
+            if (block == nullptr) [[unlikely]] {
+                std::scoped_lock lk{sw_trap_alloc_mutex};
+                block = sw_trap_l1[l1].load(std::memory_order_relaxed);
+                if (block == nullptr) {
+                    auto owned = std::make_unique<SwTrapBlock>();
+                    block = owned.get();
+                    sw_trap_blocks.push_back(std::move(owned));
+                    sw_trap_l1[l1].store(block, std::memory_order_release);
+                }
+            }
+            const u64 word_idx = (page >> 6) & 511;
+            const u64 bit = page & 63;
+            const u64 take = (std::min)(page_end - page, u64{64} - bit);
+            const u64 mask = take == 64 ? ~u64{0} : ((u64{1} << take) - 1) << bit;
+            const u64 prev = block->words[word_idx].fetch_or(mask, std::memory_order_release);
+            if ((prev & mask) != mask) {
+                any_new = true;
+            }
+            page += take;
+        }
+        if (any_new) {
+            if (!sw_trap_any.load(std::memory_order_relaxed)) {
+                sw_trap_any.store(true, std::memory_order_release);
+            }
+            read_trap_generation.fetch_add(1, std::memory_order_release);
+        }
+    }
+
+    [[nodiscard]] bool SoftwareReadTrapArmed(u64 vaddr, size_t size) const {
+        if (!sw_trap_any.load(std::memory_order_acquire)) {
+            return false;
+        }
+        vaddr &= 0xffffffffffffULL;
+        const u64 first_page = vaddr >> LICHII_PAGEBITS;
+        const u64 last_page = (vaddr + size - 1) >> LICHII_PAGEBITS;
+        for (u64 page = first_page; page <= last_page; ++page) {
+            const u64 l1 = page >> SwTrapL2Shift;
+            if (l1 >= SwTrapL1Count) [[unlikely]] {
+                return true;
+            }
+            const SwTrapBlock* block = sw_trap_l1[l1].load(std::memory_order_acquire);
+            if (block != nullptr &&
+                (block->words[(page >> 6) & 511].load(std::memory_order_acquire) &
+                 (u64{1} << (page & 63))) != 0) [[unlikely]] {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    void DisarmSoftwareReadTraps(u64 vaddr, size_t size) {
+        if (!sw_trap_any.load(std::memory_order_acquire)) {
+            return;
+        }
+        vaddr &= 0xffffffffffffULL;
+        const u64 first_page = vaddr >> LICHII_PAGEBITS;
+        const u64 page_end = ((vaddr + size - 1) >> LICHII_PAGEBITS) + 1;
+        u64 page = first_page;
+        while (page < page_end) {
+            const u64 l1 = page >> SwTrapL2Shift;
+            if (l1 >= SwTrapL1Count) [[unlikely]] {
+                return;
+            }
+            SwTrapBlock* block = sw_trap_l1[l1].load(std::memory_order_acquire);
+            const u64 word_idx = (page >> 6) & 511;
+            const u64 bit = page & 63;
+            const u64 take = (std::min)(page_end - page, u64{64} - bit);
+            if (block != nullptr) {
+                const u64 mask = take == 64 ? ~u64{0} : ((u64{1} << take) - 1) << bit;
+                if ((block->words[word_idx].load(std::memory_order_relaxed) & mask) != 0) {
+                    block->words[word_idx].fetch_and(~mask, std::memory_order_acq_rel);
+                }
+            }
+            page += take;
+        }
+    }
+
     void RasterizerArmReadTraps(u64 vaddr, u64 size) {
-        // Clean cached read areas also need invalidation when reactive flushing is enabled.
-        read_trap_generation.fetch_add(1, std::memory_order_release);
 #ifdef HAS_NATIVE_PAGE_PROTECTION
         if (nce_pages && vaddr != 0 && size != 0 &&
             AddressSpaceContains(*current_page_table, vaddr, size)) {
+            read_trap_generation.fetch_add(1, std::memory_order_release);
             std::scoped_lock lock{nce_page_mutex};
             const u64 begin = vaddr & ~LICHII_PAGEMASK;
             const u64 end = Common::AlignUp(vaddr + size, LICHII_PAGESIZE);
@@ -727,8 +832,21 @@ struct Memory::Impl {
             return;
         }
 #endif
+        static const bool nx2_no_reactive = [] {
+            const char* value = std::getenv("EDEN_NX2_NO_REACTIVE");
+            return value != nullptr && value[0] == '1';
+        }();
         if (vaddr == 0 || size == 0 || !AddressSpaceContains(*current_page_table, vaddr, size) ||
-            !ReadTrapsEnabled()) {
+            (nx2_no_reactive && Settings::CurrentProgramIsSwitch2())) {
+            return;
+        }
+        if (SoftwareReadTrapsEnabled()) {
+            ArmSoftwareReadTraps(vaddr, size);
+            return;
+        }
+        // Clean cached read areas also need invalidation when reactive flushing is enabled.
+        read_trap_generation.fetch_add(1, std::memory_order_release);
+        if (!ReadTrapsEnabled()) {
             return;
         }
         const u64 page_end = ((vaddr + size - 1) >> LICHII_PAGEBITS) + 1;
@@ -747,12 +865,12 @@ struct Memory::Impl {
         for (u64 page = vaddr >> LICHII_PAGEBITS; page != page_end; ++page) {
             const bool cached = std::as_const(current_page_table->entries)[page].Type() ==
                                 Common::PageType::RasterizerCachedMemory;
-            armed_read_trap_count.fetch_add(1, std::memory_order_relaxed);
             if (!cached || !armed_read_traps.insert(page).second) {
-                armed_read_trap_count.fetch_sub(1, std::memory_order_relaxed);
                 protect_run();
                 continue;
             }
+            read_trap_buckets[page & (ReadTrapBuckets - 1)].fetch_add(1, std::memory_order_release);
+            armed_read_trap_count.fetch_add(1, std::memory_order_release);
             if (run_pages == 0) {
                 run_begin = page;
             }
@@ -762,42 +880,107 @@ struct Memory::Impl {
     }
 
     bool ReadTrapArmed(u64 vaddr, u64 size) {
-        if (armed_read_trap_count.load(std::memory_order_relaxed) == 0) {
+        if (armed_read_trap_count.load(std::memory_order_acquire) == 0) {
+            return false;
+        }
+        const u64 first_page = vaddr >> LICHII_PAGEBITS;
+        const u64 last_page = (vaddr + size - 1) >> LICHII_PAGEBITS;
+        if (first_page == last_page &&
+            read_trap_buckets[first_page & (ReadTrapBuckets - 1)].load(std::memory_order_acquire) ==
+                0) [[likely]] {
             return false;
         }
         std::scoped_lock lk{read_trap_mutex};
-        const auto it = armed_read_traps.lower_bound(vaddr >> LICHII_PAGEBITS);
-        return it != armed_read_traps.end() && *it <= ((vaddr + size - 1) >> LICHII_PAGEBITS);
+        const auto it = armed_read_traps.lower_bound(first_page);
+        return it != armed_read_traps.end() && *it <= last_page;
     }
 
-    /// Takes read permission away again from armed pages that were just cached again.
-    void ProtectArmedPages(u64 vaddr, u64 size) {
-        if (armed_read_trap_count.load(std::memory_order_relaxed) == 0) {
+    /// Protects a newly cached region in coalesced runs so armed pages keep None permission
+    /// directly without a momentary Read window or per-page VirtualProtect calls.
+    void ProtectCachedRegion(u64 vaddr, u64 size, Common::MemoryPermission unarmed_perm) {
+        const u64 first_page = vaddr >> LICHII_PAGEBITS;
+        const u64 page_end = ((vaddr + size - 1) >> LICHII_PAGEBITS) + 1;
+        if (armed_read_trap_count.load(std::memory_order_acquire) == 0 ||
+            (first_page + 1 == page_end &&
+             read_trap_buckets[first_page & (ReadTrapBuckets - 1)].load(
+                 std::memory_order_acquire) == 0)) {
+            host_buffer->Protect(vaddr, size, unarmed_perm);
             return;
         }
         std::scoped_lock lk{read_trap_mutex};
-        const u64 page_end = ((vaddr + size - 1) >> LICHII_PAGEBITS) + 1;
-        for (auto it = armed_read_traps.lower_bound(vaddr >> LICHII_PAGEBITS);
-             it != armed_read_traps.end() && *it < page_end; ++it) {
-            host_buffer->Protect(*it << LICHII_PAGEBITS, LICHII_PAGESIZE, Common::MemoryPermission{});
+        auto it = armed_read_traps.lower_bound(first_page);
+        if (it == armed_read_traps.end() || *it >= page_end) {
+            host_buffer->Protect(vaddr, size, unarmed_perm);
+            return;
+        }
+        u64 cur = first_page;
+        while (it != armed_read_traps.end() && *it < page_end) {
+            const u64 armed_start = *it;
+            if (cur < armed_start) {
+                host_buffer->Protect(cur << LICHII_PAGEBITS,
+                                     (armed_start - cur) << LICHII_PAGEBITS, unarmed_perm);
+            }
+            u64 armed_end = armed_start + 1;
+            ++it;
+            while (it != armed_read_traps.end() && *it < page_end && *it == armed_end) {
+                ++armed_end;
+                ++it;
+            }
+            host_buffer->Protect(armed_start << LICHII_PAGEBITS,
+                                 (armed_end - armed_start) << LICHII_PAGEBITS,
+                                 Common::MemoryPermission{});
+            cur = armed_end;
+        }
+        if (cur < page_end) {
+            host_buffer->Protect(cur << LICHII_PAGEBITS, (page_end - cur) << LICHII_PAGEBITS,
+                                 unarmed_perm);
         }
     }
 
     /// A slow-path read of a cached page: its trap, if any, has done its job.
     void DisarmReadTraps(u64 vaddr, size_t size) {
-        if (armed_read_trap_count.load(std::memory_order_relaxed) == 0) {
+        if (SoftwareReadTrapsEnabled()) {
+            DisarmSoftwareReadTraps(vaddr, size);
+        }
+        if (armed_read_trap_count.load(std::memory_order_acquire) == 0) {
+            return;
+        }
+        const u64 first_page = vaddr >> LICHII_PAGEBITS;
+        const u64 page_end = ((vaddr + size - 1) >> LICHII_PAGEBITS) + 1;
+        if (first_page + 1 == page_end &&
+            read_trap_buckets[first_page & (ReadTrapBuckets - 1)].load(std::memory_order_acquire) ==
+                0) {
             return;
         }
         std::scoped_lock lk{read_trap_mutex};
-        const u64 page_end = ((vaddr + size - 1) >> LICHII_PAGEBITS) + 1;
-        auto it = armed_read_traps.lower_bound(vaddr >> LICHII_PAGEBITS);
+        auto it = armed_read_traps.lower_bound(first_page);
+        u64 run_begin = 0;
+        u64 run_pages = 0;
+        const auto flush_run = [&] {
+            if (run_pages > 0) {
+                // Still cached (this read came through the rasterizer path): writes stay trapped.
+                host_buffer->Protect(run_begin << LICHII_PAGEBITS, run_pages << LICHII_PAGEBITS,
+                                     Common::MemoryPermission::Read);
+                run_pages = 0;
+            }
+        };
         while (it != armed_read_traps.end() && *it < page_end) {
-            // Still cached (this read came through the rasterizer path): writes stay trapped.
-            host_buffer->Protect(*it << LICHII_PAGEBITS, LICHII_PAGESIZE,
-                                 Common::MemoryPermission::Read);
+            const u64 page = *it;
+            if (run_pages == 0) {
+                run_begin = page;
+                run_pages = 1;
+            } else if (page == run_begin + run_pages) {
+                ++run_pages;
+            } else {
+                flush_run();
+                run_begin = page;
+                run_pages = 1;
+            }
+            read_trap_buckets[page & (ReadTrapBuckets - 1)].fetch_sub(1, std::memory_order_release);
             it = armed_read_traps.erase(it);
             armed_read_trap_count.fetch_sub(1, std::memory_order_relaxed);
         }
+        flush_run();
     }
 
     /**
@@ -920,7 +1103,12 @@ struct Memory::Impl {
             }
             ++UnmappedReadFlag();
         }, [&](u8* host_ptr) {
-            if (!ReadTrapsEnabled() || ReadTrapArmed(addr & 0xffffffffffffULL, sizeof(T))) {
+            const u64 masked_addr = addr & 0xffffffffffffULL;
+            if (SoftwareReadTrapsEnabled()) {
+                if (SoftwareReadTrapArmed(masked_addr, sizeof(T))) [[unlikely]] {
+                    HandleRasterizerDownload(host_ptr, addr, sizeof(T));
+                }
+            } else if (!ReadTrapsEnabled() || ReadTrapArmed(masked_addr, sizeof(T))) {
                 HandleRasterizerDownload(host_ptr, addr, sizeof(T));
             }
         }); ptr) [[likely]] {
@@ -1350,6 +1538,17 @@ struct Memory::Impl {
     std::array<VideoCore::RasterizerDownloadArea, Core::Hardware::NUM_CPU_CORES> rasterizer_read_areas{};
     std::array<u64, Core::Hardware::NUM_CPU_CORES> read_area_generations{};
     std::atomic<u64> read_trap_generation{};
+    struct SwTrapBlock {
+        std::array<std::atomic<u64>, 512> words{};
+    };
+    static constexpr u64 SwTrapL2Shift = 15;
+    static constexpr u64 SwTrapL1Count = 8192;
+    std::array<std::atomic<SwTrapBlock*>, SwTrapL1Count> sw_trap_l1{};
+    std::vector<std::unique_ptr<SwTrapBlock>> sw_trap_blocks;
+    std::atomic<bool> sw_trap_any{};
+    std::mutex sw_trap_alloc_mutex;
+    static constexpr size_t ReadTrapBuckets = 4096;
+    std::array<std::atomic<u32>, ReadTrapBuckets> read_trap_buckets{};
     std::set<u64> armed_read_traps;
     std::atomic<size_t> armed_read_trap_count{};
     std::mutex read_trap_mutex;
