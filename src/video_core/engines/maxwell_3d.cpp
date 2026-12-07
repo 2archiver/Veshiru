@@ -1680,10 +1680,18 @@ bool WaitForBackMacros(VideoCommon::GpuSplit& split, u64 position, VideoCommon::
 
 } // Anonymous namespace
 
-Maxwell3D::FrontState& Maxwell3D::Front(Core::System& system, VideoCommon::GpuSplit& split) {
+inline Maxwell3D::FrontState& Maxwell3D::Front(Core::System& system,
+                                               VideoCommon::GpuSplit& split) {
+    if (front && front_split_start == split.Starts()) [[likely]] {
+        return *front;
+    }
+    return FrontSlow(system, split);
+}
+
+Maxwell3D::FrontState& Maxwell3D::FrontSlow(Core::System& system, VideoCommon::GpuSplit& split) {
     // Copied during an earlier start: while the split was stopped, state writes went to the
     // method sink without reaching it (they hand the front back only once consumed).
-    if (front && front->split_start != split.Starts()) [[unlikely]] {
+    if (front && front_split_start != split.Starts()) [[unlikely]] {
         split.Drain(VideoCommon::DrainSite::FrontStart); // The engine's state is the back's.
         ReleaseFront();
     }
@@ -1699,6 +1707,7 @@ Maxwell3D::FrontState& Maxwell3D::Front(Core::System& system, VideoCommon::GpuSp
         front->skip_same = SkipSameValueWrites() && FrontSkipSame();
         front->state_blocks = front->skip_same && fast_maxwell3d && !perf_verify;
         front->split_start = split.Starts();
+        front_split_start = front->split_start;
         for (u32 method = 0; method < Regs::NUM_REGS; ++method) {
             auto& f = front->method_flags[method];
             f.dirty0 = dirty.tables[0][method];
@@ -1758,6 +1767,7 @@ void Maxwell3D::ReleaseFront() {
     }
     shadow_state.shadow_ram_control = front->control;
     front.reset();
+    front_split_start = 0;
     front_macros = false;
     LOG_INFO(HW_GPU, "GPU thread split stopped: 3D macros back on the engine");
 }

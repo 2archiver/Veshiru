@@ -395,6 +395,7 @@ void GpuSplit::MaybeStart(Core::System& system_) {
             if (!stamps) {
                 stamps = std::make_unique<std::atomic<u64>[]>(StampSlots);
             }
+            last_stamp_page = ~u64{0};
             // Fast draws' delta reads GPURender's scheduler state at the back's draw, and the
             // packet does not carry it yet: full fast draws stay off while draws go unlent, while
             // uniform delta tracking stays on for BufferCache::BeginGraphicsUniforms.

@@ -3368,22 +3368,41 @@ bool RasterizerVulkan::TryUnlendDispatch() {
     // buffers itself, and an owed list word there would read its placeholder.
     if (slots.HasOwed()) {
         const auto& cbufs = qmd.const_buffer_config;
-        for (u32 bits = pipeline->HandleConstBuffers() & qmd.const_buffer_enable_mask; bits != 0;
-             bits &= bits - 1) {
+        const auto range_owes = [&](GPUVAddr address, u32 bytes_len) {
+            for (const auto& [device_addr, bytes] :
+                 gpu_memory->GetSubmappedDeviceRange(address, bytes_len)) {
+                if (slots.Owes(device_addr, bytes)) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        const u32 dyn_mask = pipeline->DynamicHandleConstBuffers() & qmd.const_buffer_enable_mask;
+        for (u32 bits = dyn_mask; bits != 0; bits &= bits - 1) {
             const u32 index = static_cast<u32>(std::countr_zero(bits));
             if (index >= cbufs.size()) {
                 break;
             }
             const GPUVAddr address = cbufs[index].Address();
             const u32 size = cbufs[index].size;
-            if (address == 0 || size == 0) {
+            if (address != 0 && size != 0 && range_owes(address, size)) {
+                return lend(Lent::ListOwed);
+            }
+        }
+        for (const auto& range : pipeline->HandleConstBufferRanges()) {
+            if (range.cbuf_index >= cbufs.size() ||
+                ((qmd.const_buffer_enable_mask >> range.cbuf_index) & 1) == 0 ||
+                ((dyn_mask >> range.cbuf_index) & 1) != 0) {
                 continue;
             }
-            for (const auto& [device_addr, bytes] :
-                 gpu_memory->GetSubmappedDeviceRange(address, size)) {
-                if (slots.Owes(device_addr, bytes)) {
-                    return lend(Lent::ListOwed);
-                }
+            const GPUVAddr base = cbufs[range.cbuf_index].Address();
+            const u32 cbuf_size = cbufs[range.cbuf_index].size;
+            if (base == 0 || range.offset >= cbuf_size) {
+                continue;
+            }
+            const u32 clamped = (std::min)(range.size, cbuf_size - range.offset);
+            if (clamped != 0 && range_owes(base + range.offset, clamped)) {
+                return lend(Lent::ListOwed);
             }
         }
     }
@@ -4242,8 +4261,14 @@ void RasterizerVulkan::FlushRegion(DAddr addr, u64 size, VideoCommon::CacheType 
             if (clean && True(which & CacheType::BufferCache)) {
                 clean = !buffer_cache_runtime.Nx2Slots().Owes(addr, size);
                 if (clean) {
-                    std::scoped_lock lock{buffer_cache.mutex};
-                    clean = buffer_cache.DownloadsNothing(addr, size);
+                    const DAddr begin = Common::AlignDown(addr, Core::DEVICE_PAGESIZE);
+                    const DAddr end = Common::AlignUp(addr + size, Core::DEVICE_PAGESIZE);
+                    if (buffer_cache.HasDeferredCpuReadRanges() ||
+                        !Tegra::g_nx2_ampere.load(std::memory_order_relaxed) ||
+                        Tegra::Nx2MayBeGpuWritten(begin, end - begin)) {
+                        std::scoped_lock lock{buffer_cache.mutex};
+                        clean = buffer_cache.DownloadsNothing(addr, size);
+                    }
                 }
             }
             if (clean && True(which & CacheType::QueryCache)) {
@@ -4563,6 +4588,11 @@ bool RasterizerVulkan::BackTakesInvalidation(std::span<const std::pair<DAddr, Si
         return false;
     };
     // Single pass: check shader pages (always lent) and image/query pages together.
+    // Sample filter generations before scanning so the post-fence recheck skips rescanning when
+    // GPURender registered no new texture or query pages in between.
+    const u64 tex_gen = texture_cache.page_filter.Generation();
+    const u64 qry_gen =
+        True(rest & CacheType::QueryCache) ? query_cache.page_filter.Generation() : 0;
     std::optional<Site> first;
     bool may_be_gpu_written = !Tegra::g_nx2_ampere.load(std::memory_order_relaxed);
     for (const auto& range : ranges) {
@@ -4623,9 +4653,13 @@ bool RasterizerVulkan::BackTakesInvalidation(std::span<const std::pair<DAddr, Si
             }
         }
         std::atomic_thread_fence(std::memory_order_seq_cst);
-        first = hit();
-        if (first && !posts) {
-            return lend(Site::Recheck);
+        if (texture_cache.page_filter.Generation() != tex_gen ||
+            (True(rest & CacheType::QueryCache) &&
+             query_cache.page_filter.Generation() != qry_gen)) [[unlikely]] {
+            first = hit();
+            if (first && !posts) {
+                return lend(Site::Recheck);
+            }
         }
     }
     if (first) {

@@ -623,7 +623,21 @@ public:
     enum class Writer : u8 { Word, Block, ConstantData, Payload, Gather, Count };
     void StampWrite(DAddr device_addr, u64 size, Writer writer) {
         if (Guarding()) [[unlikely]] {
+            const u64 first_page = device_addr >> 12;
+            const u64 last_page = (device_addr + (std::max)(size, u64{1}) - 1) >> 12;
+            const u64 seq = render_follower->Pushed();
+            if (first_page == last_page && first_page == last_stamp_page &&
+                seq == last_stamp_seq && writer == last_stamp_writer) [[likely]] {
+                return;
+            }
             Stamp(device_addr, size, writer);
+            if (first_page == last_page) {
+                last_stamp_page = first_page;
+                last_stamp_seq = seq;
+                last_stamp_writer = writer;
+            } else {
+                last_stamp_page = ~u64{0};
+            }
         }
     }
     /// GPURender reading guest memory for an unlent draw (image uploads): bytes the back wrote
@@ -1556,6 +1570,9 @@ private:
     u64 idle_post_count{};
     /// Device page and the back's packet count when it wrote there (CheckRenderRead), hashed.
     std::unique_ptr<std::atomic<u64>[]> stamps;
+    u64 last_stamp_page{~u64{0}};
+    u64 last_stamp_seq{~u64{0}};
+    Writer last_stamp_writer{Writer::Count};
     void LogUnlend() const;
     /// Must be 0: uses of GPURender's objects on the back, and of the back's on GPURender
     /// outside a lent call.
