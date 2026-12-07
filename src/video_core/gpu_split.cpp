@@ -257,13 +257,15 @@ void GpuSplit::MaybeStart(Core::System& system_) {
                           "EDEN_NX2_RENDER_POST_CONDITIONAL", "EDEN_NX2_RENDER_POST_QUERY",
                           "EDEN_NX2_RENDER_POST_QUERY",       "EDEN_NX2_RENDER_POST_SIGNAL_FENCE",
                           "EDEN_NX2_RENDER_POST_WFI",         "EDEN_NX2_RENDER_POST_FENCE_REPORT",
-                          "EDEN_NX2_RENDER_LIST_WORDS_E"};
+                          "EDEN_NX2_RENDER_LIST_WORDS_E",     nullptr,
+                          nullptr};
         for (size_t op = 0; op < posts.size(); ++op) {
-            const bool post_wanted = RenderSwitch(post_switches[op]);
+            const bool post_wanted =
+                post_switches[op] == nullptr ? true : RenderSwitch(post_switches[op]);
             posts[op] = post_wanted && render_unlend;
             posted[op] = 0;
             fences_lent = {};
-            if (post_wanted && !render_unlend) {
+            if (post_switches[op] != nullptr && post_wanted && !render_unlend) {
                 LOG_WARNING(HW_GPU, "{} needs EDEN_NX2_RENDER_UNLEND=1: ignored",
                             post_switches[op]);
             }
@@ -394,8 +396,10 @@ void GpuSplit::MaybeStart(Core::System& system_) {
                 stamps = std::make_unique<std::atomic<u64>[]>(StampSlots);
             }
             // Fast draws' delta reads GPURender's scheduler state at the back's draw, and the
-            // packet does not carry it yet: they stay off while draws go unlent.
+            // packet does not carry it yet: full fast draws stay off while draws go unlent, while
+            // uniform delta tracking stays on for BufferCache::BeginGraphicsUniforms.
             fast_draw_restore = Nx2FastDraw::g_enabled.exchange(false, std::memory_order_relaxed);
+            Nx2FastDraw::g_uniform_delta.store(true, std::memory_order_relaxed);
         }
         owner_on_e.store(0, std::memory_order_relaxed);
         owner_on_r.store(0, std::memory_order_relaxed);
@@ -444,6 +448,7 @@ void GpuSplit::Stop() {
         if (render_unlend && fast_draw_restore) {
             Nx2FastDraw::g_enabled.store(true, std::memory_order_relaxed);
         }
+        Nx2FastDraw::g_uniform_delta.store(false, std::memory_order_relaxed);
         render_unlend = false;
         inval_e = false;
         gather_e = false;
@@ -1417,8 +1422,9 @@ void GpuSplit::RenderLoop() {
             HW_GPU,
             "GPU render posted ops: {} idle hooks, {} flushes, {} fragment barriers, {} "
             "invalidation halves, {} inline uploads, {} conditional rendering ends, {} waits for "
-            "idle; must be 0: {} frame ticks, {} owed list word landings on GPURender outside a "
-            "lent call, {} posted waits for idle with a query sync pending",
+            "idle, {} payload writes, {} channel binds; must be 0: {} frame ticks, {} owed list "
+            "word landings on GPURender outside a lent call, {} posted waits for idle with a query "
+            "sync pending",
             posted[static_cast<size_t>(PostedOp::IdleHook)],
             posted[static_cast<size_t>(PostedOp::FlushCommands)],
             posted[static_cast<size_t>(PostedOp::FragmentBarrier)],
@@ -1426,6 +1432,8 @@ void GpuSplit::RenderLoop() {
             posted[static_cast<size_t>(PostedOp::Inline)],
             posted[static_cast<size_t>(PostedOp::ConditionalEnd)],
             posted[static_cast<size_t>(PostedOp::WaitForIdle)],
+            posted[static_cast<size_t>(PostedOp::PayloadWrite)],
+            posted[static_cast<size_t>(PostedOp::BindChannel)],
             unparked[static_cast<size_t>(Unparked::FrameTick)].load(std::memory_order_relaxed),
             unparked[static_cast<size_t>(Unparked::OwedLanding)].load(std::memory_order_relaxed),
             posted_waits_synced.load(std::memory_order_relaxed));

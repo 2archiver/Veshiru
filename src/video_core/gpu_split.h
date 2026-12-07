@@ -297,6 +297,8 @@ public:
         WaitForIdle,    ///< EDEN_NX2_RENDER_POST_WFI: a wait for idle with no query sync owed
         FenceReport,    ///< EDEN_NX2_RENDER_POST_FENCE_REPORT: a fence-flagged payload report
         ListWords,      ///< EDEN_NX2_RENDER_LIST_WORDS_E: a list word snapshot or owed word copy
+        PayloadWrite,   ///< Immediate payload release posted to GPURender when behind
+        BindChannel,    ///< Render-side channel switch posted to GPURender
         Count,
     };
     /// Why a fence the back could post was lent (EDEN_NX2_RENDER_POST_FENCE).
@@ -354,11 +356,13 @@ public:
     [[nodiscard]] static bool PayloadsOnBack() {
         return on_back_thread && instance.payload_e;
     }
-    enum class PayloadWrite : u8 { OnBack, LentBehind, LentDownload };
+    enum class PayloadWrite : u8 { OnBack, Posted, LentBehind, LentDownload };
     void NotePayloadOnBack(PayloadWrite where) {
         switch (where) {
         case PayloadWrite::OnBack:
             ++payloads.written;
+            break;
+        case PayloadWrite::Posted:
             break;
         case PayloadWrite::LentBehind:
             ++payloads.behind;
