@@ -476,6 +476,10 @@ public:
     /// UpdateRenderTargets should be called before this
     Framebuffer* GetFramebuffer();
 
+    [[nodiscard]] u64 RenderTargetsSerial() const noexcept {
+        return render_targets_serial;
+    }
+
     /// Whether render target `index` was first written in an earlier frame: a target the title
     /// draws every frame, rather than one it fills once (Eglantine #874).
     [[nodiscard]] bool ColorTargetWrittenBeforeThisFrame(u32 index) noexcept;
@@ -827,6 +831,7 @@ private:
     u32 rt_active_mask = 0;
     std::array<ImageId, 8> rt_image_id{};
     ImageId rt_depth_image_id{};
+    bool has_failed_render_target = false;
     Churn churn;
     u64 image_view_removal_serial = 0;
     u64 feedback_render_targets_serial = 0;

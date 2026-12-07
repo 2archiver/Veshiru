@@ -2688,8 +2688,37 @@ void TextureCache<P>::UpdateRenderTargets(bool is_clear, u32 clear_layers) {
     auto& flags = maxwell3d->dirty.flags;
     // A bound target whose view failed is created again here, whatever else is dirty, so the
     // failure costs at most the draws recorded before this point.
-    RetryFailedRenderTargets();
+    if (has_failed_render_target) [[unlikely]] {
+        RetryFailedRenderTargets();
+    }
     if (!flags[Dirty::RenderTargets]) {
+        if (!is_clear && prepare_log == nullptr && async_overlap_downloads.empty()) [[likely]] {
+            constexpr auto rt_fast_mask =
+                ImageFlagBits::GpuModified | ImageFlagBits::CpuModified |
+                ImageFlagBits::SparseTiles | ImageFlagBits::SparseLayers |
+                ImageFlagBits::UnwrittenSparse | ImageFlagBits::GuestReplacedContents;
+            for (u32 mask = rt_active_mask; mask != 0; mask &= mask - 1) {
+                const u32 index = static_cast<u32>(std::countr_zero(mask));
+                const ImageId image_id = index < NUM_RT ? rt_image_id[index] : rt_depth_image_id;
+                if (!image_id || image_id == NULL_IMAGE_ID) {
+                    continue;
+                }
+                Image& image = slot_images[image_id];
+                if ((image.flags & rt_fast_mask) == ImageFlagBits::GpuModified &&
+                    !image.info.forced_flushed && image.aliased_images.empty() &&
+                    image.overlapping_images.empty() && image.first_written_frame != 0 &&
+                    image.storage_written_levels == 0) [[likely]] {
+                    image.modification_tick = ++modification_tick;
+                    if (image.lru_tick != frame_tick) [[unlikely]] {
+                        image.lru_tick = frame_tick;
+                        lru_cache.Touch(image.lru_index, frame_tick);
+                    }
+                } else {
+                    PrepareImage(image_id, true, false);
+                }
+            }
+            return;
+        }
         for (size_t index = 0; index < NUM_RT; ++index) {
             ImageViewId& color_buffer_id = render_targets.color_buffer_ids[index];
             PrepareImageView(color_buffer_id, true,
@@ -5837,8 +5866,11 @@ std::pair<u32, u32> TextureCache<P>::PrepareDmaImage(ImageId dst_id, GPUVAddr ba
     const auto& image = slot_images[dst_id];
     const auto base = image.TryFindBase(base_addr);
     PrepareImage(dst_id, mark_as_modified, false);
-    const auto& new_image = slot_images[dst_id];
-    lru_cache.Touch(new_image.lru_index, frame_tick);
+    auto& new_image = slot_images[dst_id];
+    if (new_image.lru_tick != frame_tick) [[unlikely]] {
+        new_image.lru_tick = frame_tick;
+        lru_cache.Touch(new_image.lru_index, frame_tick);
+    }
     return std::make_pair(base->level, base->layer);
 }
 
@@ -6184,6 +6216,7 @@ void TextureCache<P>::RegisterImage(ImageId image_id) {
     image.address_space = current_address_space;
     total_used_memory += ImageMemoryBytes(slot_images[image_id]);
     image.lru_index = lru_cache.Insert(image_id, frame_tick);
+    image.lru_tick = frame_tick;
 
     ForEachGPUPage(image.gpu_addr, image.guest_size_bytes, [this, image_id](u64 page) {
         (*channel_state->gpu_page_table)[page].push_back(image_id);
@@ -6630,6 +6663,7 @@ void TextureCache<P>::DropImageView(ImageViewId image_view_id) {
 
 template <class P>
 void TextureCache<P>::RetryFailedRenderTargets() {
+    has_failed_render_target = false;
     std::array<ImageViewId, NUM_RT + 1> failed_ids{};
     size_t num_failed = 0;
     const auto add = [&](ImageViewId id) {
@@ -6848,7 +6882,10 @@ void TextureCache<P>::PrepareImage(ImageId image_id, bool is_modification, bool 
             image.first_written_frame = frame_tick + 1;
         }
     }
-    lru_cache.Touch(image.lru_index, frame_tick);
+    if (image.lru_tick != frame_tick) [[unlikely]] {
+        image.lru_tick = frame_tick;
+        lru_cache.Touch(image.lru_index, frame_tick);
+    }
 }
 
 template <class P>
@@ -6971,6 +7008,9 @@ void TextureCache<P>::BindRenderTarget(ImageViewId* old_id, ImageViewId new_id) 
     }
     if (new_id) {
         const ImageViewBase& old_view = slot_image_views[new_id];
+        if (True(old_view.flags & ImageViewFlagBits::CreationFailed)) [[unlikely]] {
+            has_failed_render_target = true;
+        }
         if (True(old_view.flags & ImageViewFlagBits::PreemtiveDownload) &&
             False(slot_images[old_view.image_id].flags & (ImageFlagBits::Unbacked | ImageFlagBits::TrimmedLevels))) {
             const PendingDownload new_download{true, 0, old_view.image_id};

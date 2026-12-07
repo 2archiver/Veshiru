@@ -768,6 +768,20 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
     VideoCommon::GpuSplit::Get().WatchRenderLocks({&buffer_cache.mutex, &texture_cache.mutex});
     oot_performance_scale =
         Settings::AppliedOcarinaRenderScale() == Settings::NvidiaDlssQuality::Performance;
+    for (size_t i = Dirty::First; i < Dirty::Last; ++i) {
+        dynamic_state_mask[i] = true;
+    }
+    dynamic_state_mask[VideoCommon::Dirty::RescaleViewports] = true;
+    dynamic_state_mask[VideoCommon::Dirty::RescaleScissors] = true;
+    dynamic_state_mask[VideoCommon::Dirty::DepthBiasGlobal] = true;
+    dynamic_state_mask[VideoCommon::Dirty::RenderTargets] = true;
+    for (size_t i = 0; i < Maxwell::NumRenderTargets; ++i) {
+        dynamic_state_mask[VideoCommon::Dirty::ColorBuffer0 + i] = true;
+    }
+    dynamic_state_mask[VideoCommon::Dirty::VertexBuffers] = true;
+    for (size_t i = 0; i < Maxwell::NumVertexArrays; ++i) {
+        dynamic_state_mask[VideoCommon::Dirty::VertexBuffer0 + i] = true;
+    }
 }
 
 RasterizerVulkan::~RasterizerVulkan() {
@@ -6428,6 +6442,19 @@ void RasterizerVulkan::UpdateDynamicStates(const GraphicsPipeline* pipeline) {
         far_plane_draw = far_plane;
         flags[Dirty::DepthBiasEnable] = true;
         flags[Dirty::DepthClampEnable] = true;
+    }
+
+    const bool blending_clean =
+        !device.IsExtExtendedDynamicState3BlendingSupported() ||
+        (pipeline ? pipeline->ColorOutputMask() : ~0U) == last_color_output_mask;
+    const auto driver_id = device.GetDriverID();
+    const bool amd_logic_op =
+        driver_id == VkDriverIdKHR::VK_DRIVER_ID_AMD_OPEN_SOURCE ||
+        driver_id == VkDriverIdKHR::VK_DRIVER_ID_AMD_PROPRIETARY;
+    if (!emulated_mesh && !topology_changed && !far_plane && !state_tracker.StencilReset() &&
+        device.IsExtExtendedDynamicStateSupported() && blending_clean && !amd_logic_op &&
+        (flags & dynamic_state_mask).none()) [[likely]] {
+        return;
     }
 
     UpdateViewportsState(regs);

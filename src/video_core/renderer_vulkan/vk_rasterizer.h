@@ -524,6 +524,7 @@ private:
     u32 last_integer_targets{};
     /// The render targets' formats the integer mask above was taken from
     u64 last_target_formats{};
+    Tegra::Engines::Maxwell3D::DirtyState::Flags dynamic_state_mask{};
     VideoCommon::OotNetwork::BypassState oot_network_bypass;
     /// Mesh emulation diagnostics with a task program: one draw's distribution arguments.
     struct {

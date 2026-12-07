@@ -4011,7 +4011,8 @@ BufferId BufferCache<P>::FindBuffer(DAddr device_addr, u32 size, bool sparse_com
     }
     // A recent result for the page, found without touching the buffer (draws look up ~20 ranges
     // each). Only a deletion takes a buffer off the page table: a bigger one joining it deletes it.
-    const bool should_sync = Settings::IsGPUFenceBehaviorAccurate();
+    const bool should_sync =
+        Settings::values.gpu_fence_behavior.GetValue() == Settings::GpuFenceBehavior::Accurate;
     FindMemo& memo = find_memos[page % find_memos.size()];
     const bool memo_hit = !should_sync && memo.page == page &&
                           memo.deletions == buffer_deletions && device_addr >= memo.begin &&
