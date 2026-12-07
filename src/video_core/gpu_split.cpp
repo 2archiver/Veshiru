@@ -399,12 +399,17 @@ void GpuSplit::MaybeStart(Core::System& system_) {
         }
         owner_on_e.store(0, std::memory_order_relaxed);
         owner_on_r.store(0, std::memory_order_relaxed);
-        render_follower.emplace(spin_time, ahead);
+        const auto render_spin =
+            spin != nullptr
+                ? spin_time
+                : std::chrono::duration_cast<std::chrono::microseconds>(
+                      Nx2RenderFollower::DefaultRenderSpin);
+        render_follower.emplace(spin_time, ahead, Nx2RenderFollower::DefaultBytes, render_spin);
         render_thread = std::jthread([this] { RenderLoop(); });
         LOG_INFO(HW_GPU,
-                 "GPU render follower: enabled, polls {} us before parking, {}, front waits "
-                 "for {}{}{}",
-                 spin_time.count(),
+                 "GPU render follower: enabled, polls {} us (render {} us) before parking, "
+                 "{} MiB ring, {}, front waits for {}{}{}",
+                 spin_time.count(), render_spin.count(), Nx2RenderFollower::DefaultBytes >> 20,
                  ahead ? "posts ahead of unplayed packets" : "one packet at a time",
                  two_positions ? "GPURender's position" : "the back's position",
                  waits_e ? " (the back's for game memory and lists)" : "",
@@ -1805,13 +1810,14 @@ void GpuSplit::BackLoop(std::stop_token stop_token) {
         }
         u64 last_store = read_position;
         // Before any entry runs, so a front that sees these entries consumed also sees this.
-        back_quiet.store(false, std::memory_order_seq_cst);
+        if (back_quiet.load(std::memory_order_relaxed)) {
+            back_quiet.store(false, std::memory_order_seq_cst);
+        }
+        if (RenderPending()) {
+            ++render_overlap_entries;
+        }
         while (read_position != available) {
             const size_t index = read_position & RingMask;
-            // A draw packet records beside every entry: the scheduler joins it (JoinRender).
-            if (RenderPending()) {
-                ++render_overlap_entries;
-            }
             back_entry_start = read_position;
             const size_t size =
                 Execute(&ring[index], std::min<u64>(available - read_position, RingWords - index));

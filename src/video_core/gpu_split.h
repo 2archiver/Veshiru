@@ -342,6 +342,9 @@ public:
     [[nodiscard]] static bool SoftReleasesOnBack() {
         return on_back_thread && instance.soft_release_e;
     }
+    [[nodiscard]] bool SoftReleasesEnabled() const noexcept {
+        return soft_release_e;
+    }
     void NoteSoftRelease() {
         ++soft_releases;
     }

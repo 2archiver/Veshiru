@@ -221,6 +221,11 @@ public:
     /// can be superseded while both records still belong to the recording thread's chunk.
     void CopyListPageBatch(std::vector<VideoCommon::Nx2ListPageCopy<VkBuffer>> copies,
                            std::source_location location = std::source_location::current());
+    /// GPURender: records list-page copies with pre/post copy barriers directly on the scheduler
+    /// behind an unlent compute dispatch without touching BufferArena::queued or its clock.
+    void RecordListPageCopiesDirect(
+        std::span<const VideoCommon::Nx2ListPageCopy<VkBuffer>> copies,
+        std::source_location location = std::source_location::current());
 
     void PostCopyBarrier();
 

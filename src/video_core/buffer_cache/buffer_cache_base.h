@@ -73,6 +73,16 @@ struct Nx2ListPageCopy {
     bool superseded{};
 };
 
+template <typename Handle>
+struct Nx2UnlentListCopy {
+    Handle src{};
+    DAddr page{};
+    u64 src_offset{};
+    u32 page_offset{};
+    u32 size{};
+    u64 writes{};
+};
+
 using VideoCore::Surface::PixelFormat;
 using namespace Common::Literals;
 
@@ -488,8 +498,20 @@ public:
     [[nodiscard]] bool HasEarlyDownloads() const {
         return !early_pages.empty();
     }
+    /// Drops queued speculative early-download pages (actual CPU reads still flush on demand).
+    void DropEarlyDownloads() {
+        early_pages.clear();
+    }
     /// True when it recorded copies, which the GPU completes at `tick` (the caller submits).
     bool Nx2CopyListPages(u64 tick, bool batch_compute = false);
+    /// GPUBack: resolves collected list-copy requests to value-copied buffer handles/offsets so
+    /// GPURender can record the staging copies after an unlent dispatch without lending.
+    template <typename Handle>
+    boost::container::small_vector<Nx2UnlentListCopy<Handle>, 4> Nx2TakeUnlentListCopies();
+    /// GPURender: records resolved list-page copies directly on the scheduler after an unlent
+    /// dispatch and publishes their staging buffers and ticks under nx2_list_mutex.
+    template <typename Handle>
+    bool Nx2PlayUnlentListCopies(std::span<const Nx2UnlentListCopy<Handle>> copies, u64 tick);
     enum class Nx2ListRead { Unknown, Copied, Synced, NeedsSync, Pending };
     /// Front thread: Synced when guest memory holds the page `device_addr` lies in (flushed and
     /// written by no GPU work since), else Copied with `out` filled from the copy of its last

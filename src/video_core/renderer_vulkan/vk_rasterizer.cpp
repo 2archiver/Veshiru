@@ -65,6 +65,7 @@
 #include "video_core/nx2_backx.h"
 #include "video_core/nx2_debug_control.h"
 #include "video_core/nx2_fast_draw.h"
+#include "video_core/nx2_perf.h"
 #include "video_core/nx2_profile.h"
 #include "video_core/nx2_render_view.h"
 #include "video_core/renderer_vulkan/submission_policy.h"
@@ -2118,9 +2119,12 @@ bool RasterizerVulkan::TryUnlendDraw(bool is_indexed, u32 instance_count) {
         return lend(Reason::Repack);
     }
     // GPURender can submit before it plays the draw, and a new command buffer has no vertex
-    // buffers: bind every enabled one (the bindings stay resolved while VertexBuffers is clear).
-    for (u32 binding = 0; binding < Maxwell::NumVertexArrays; ++binding) {
-        maxwell3d->dirty.flags[VideoCommon::Dirty::VertexBuffer0 + binding] = true;
+    // buffers. GPURender shadows bound vertex buffers and rebinds them only when the command
+    // buffer epoch changes; dirty all bindings on the first unlent draw per engine or after a lend.
+    if (unlent_vb_engine != maxwell3d) {
+        for (u32 binding = 0; binding < Maxwell::NumVertexArrays; ++binding) {
+            maxwell3d->dirty.flags[VideoCommon::Dirty::VertexBuffer0 + binding] = true;
+        }
     }
     if (!maxwell3d->render_view_writes) {
         maxwell3d->render_view_writes = std::make_unique<View::Writes>(*maxwell3d);
@@ -2145,6 +2149,8 @@ bool RasterizerVulkan::TryUnlendDraw(bool is_indexed, u32 instance_count) {
         const BufferArena::Collect collect{draw.half.commands};
         pipeline->ConfigureBack(is_indexed, draw.half, UnlendCapture());
     }
+    unlent_vb_engine = maxwell3d;
+    draw.half.ensure_vertex_mask = buffer_cache.EnabledVertexBuffersMask();
     draw.ocarina = CaptureOcarinaFacts(pipeline->ShaderHashes()[1], is_indexed, false);
     buffer_cache.NoteWorkRecorded(false);
     lock.unlock();
@@ -2276,11 +2282,14 @@ void* RasterizerVulkan::LendEnter(void* argument) {
     return engine;
 }
 
-void RasterizerVulkan::LendLeave(void*, void* token) {
+void RasterizerVulkan::LendLeave(void* argument, void* token) {
     // Buffer commands the call queued with no scheduler use after them (an inline write into
     // GPU-written buffer memory, InlineMemoryImplementation) take their arena stamp here, the
     // back parked: played at GPURender's next scheduler use, they took it while the back stamps.
     BufferArena::PlayPending();
+    if (argument != nullptr) {
+        static_cast<RasterizerVulkan*>(argument)->unlent_vb_engine = nullptr;
+    }
     if (token == nullptr) {
         return;
     }
@@ -3278,6 +3287,7 @@ struct RasterizerVulkan::UnlentDispatch {
     VkBuffer indirect_buffer{};
     VkDeviceSize indirect_offset{};
     std::optional<u32> list_slot;
+    boost::container::small_vector<VideoCommon::Nx2UnlentListCopy<VkBuffer>, 4> list_copies;
     u64 position{};
 
     void operator()() {
@@ -3399,14 +3409,16 @@ bool RasterizerVulkan::TryUnlendDispatch() {
             dispatch.indirect_offset = offset;
         }
     }
-    // Early downloads and list copies are recorded behind the dispatch: lent after it.
-    const bool early_downloads = buffer_cache.HasEarlyDownloads();
-    const bool list_copies = buffer_cache.Nx2HasListCopyRequests();
-    if (!early_downloads) {
+    // Skip speculative early downloads on unlent dispatches (actual CPU reads still flush on
+    // demand) and post list copies inside UnlentDispatch so GPUBack does not lend after dispatch.
+    buffer_cache.DropEarlyDownloads();
+    {
         Profile::Scope scope{Profile::Zone::ComputeDownloads};
         buffer_cache.NoteWorkRecorded(true);
     }
-    if (!list_copies) {
+    if (buffer_cache.Nx2HasListCopyRequests()) {
+        dispatch.list_copies = buffer_cache.Nx2TakeUnlentListCopies<VkBuffer>();
+    } else {
         buffer_cache.Nx2CollectListCopies(false);
     }
     lock.unlock();
@@ -3414,20 +3426,12 @@ bool RasterizerVulkan::TryUnlendDispatch() {
     const auto& pools = dispatch.pools;
     split.NotePools(pools.tic, (u64{pools.tic_limit} + 1) * 32, pools.tsc,
                     (u64{pools.tsc_limit} + 1) * 32);
+    if (!dispatch.list_copies.empty()) {
+        // Front list waits on the back's position wait for GPURender to publish the copy ticks.
+        split.MarkGuestWrite();
+    }
     split.PostUnlent(std::move(dispatch), VideoCommon::GpuSplit::UnlentKind::Dispatch);
     split.NoteUnlentDispatch(indirect_address.has_value(), list_slot.has_value());
-    if (early_downloads || list_copies) {
-        split.NoteDispatchTail();
-        split.LendRender([this, early_downloads] {
-            std::scoped_lock tail_lock{buffer_cache.mutex};
-            Profile::Scope scope{Profile::Zone::ComputeDownloads};
-            if (early_downloads) {
-                buffer_cache.NoteWorkRecorded(true);
-            }
-            SubmitNx2ListCopies();
-            buffer_cache.Nx2CollectListCopies(false);
-        });
-    }
     if (gpu.HasSyncRequests()) {
         split.LendRender([this] { gpu.TickWork(); });
     }
@@ -3493,6 +3497,13 @@ void RasterizerVulkan::PlayUnlentDispatch(UnlentDispatch& dispatch) {
             scheduler.TraceGpuWork(cmdbuf, pipeline->ShaderHash(), 0, {},
                                    [&] { cmdbuf.DispatchIndirect(buffer, offset); });
         });
+        if (!dispatch.list_copies.empty()) {
+            if (buffer_cache.Nx2PlayUnlentListCopies<VkBuffer>(dispatch.list_copies,
+                                                               scheduler.CurrentTick()) &&
+                !scheduler.DeferFlush()) {
+                scheduler.Flush();
+            }
+        }
         return;
     }
     if (marking_effects) {
@@ -3522,6 +3533,13 @@ void RasterizerVulkan::PlayUnlentDispatch(UnlentDispatch& dispatch) {
     if (marking_effects) {
         // The deferred native binding may follow DLSS's command buffer bindings.
         scheduler.InvalidateState();
+    }
+    if (!dispatch.list_copies.empty()) {
+        if (buffer_cache.Nx2PlayUnlentListCopies<VkBuffer>(dispatch.list_copies,
+                                                           scheduler.CurrentTick()) &&
+            !scheduler.DeferFlush()) {
+            scheduler.Flush();
+        }
     }
 }
 
@@ -7325,6 +7343,7 @@ void RasterizerVulkan::InitializeChannel(Tegra::Control::ChannelState& channel) 
 
 void RasterizerVulkan::BindChannel(Tegra::Control::ChannelState& channel) {
     RENDER_LEND(BindChannel(channel))
+    unlent_vb_engine = nullptr;
     const s32 channel_id = channel.bind_id;
     BindToChannel(channel_id);
     {

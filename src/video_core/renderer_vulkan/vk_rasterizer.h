@@ -742,6 +742,8 @@ private:
         Maxwell::PrimitiveTopology topology{};
     };
     UnlentLookup unlent_lookup;
+    /// Engine whose vertex buffer bindings GPURender's shadow cache currently holds.
+    const Tegra::Engines::Maxwell3D* unlent_vb_engine{};
     /// With EDEN_NX2_RENDER_VERIFY_EVERY: the vertex input recorded last and its tick.
     VideoCommon::VertexInputKey recorded_input_key;
     u64 recorded_input_tick{};
