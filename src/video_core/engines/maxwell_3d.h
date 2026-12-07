@@ -3448,11 +3448,15 @@ private:
         GPUVAddr address{};
         u32 size{};
         u64 map_serial{};
+        u64 host_serial{};
         GPUVAddr tic{};
         u64 tic_size{};
         GPUVAddr tsc{};
         u64 tsc_size{};
         DAddr device{}; ///< 0: the general path writes its data
+        DAddr cached_page{~DAddr{0}};
+        u8* cached_page_ptr{};
+        bool checked_headers{};
     } bound_constant_buffer;
 
     VideoCore::RasterizerInterface* rasterizer = nullptr;

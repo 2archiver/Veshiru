@@ -157,6 +157,17 @@ inline void BeginMemoryChange() {
     std::atomic_thread_fence(std::memory_order_seq_cst);
 }
 
+/// Fast path for guest writes when full fast draws are disabled (e.g. unlent render follower):
+/// returns false without touching g_changes_landing or issuing a fence, and caller skips
+/// EndMemoryChange.
+[[nodiscard]] inline bool TryBeginMemoryChange() {
+    if (!Enabled()) [[likely]] {
+        return false;
+    }
+    BeginMemoryChange();
+    return true;
+}
+
 /// Once the change landed. `changed` false ends a BeginMemoryChange that changed nothing.
 inline void EndMemoryChange(bool changed = true) {
     if (changed) {

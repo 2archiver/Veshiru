@@ -1233,35 +1233,54 @@ u64 FastDrawSamplersSize(const Maxwell3D::Regs& regs) {
 
 bool Maxwell3D::WriteBoundConstantBuffer(u32 offset, const void* data, u32 bytes) {
     namespace FastDraw = VideoCommon::Nx2FastDraw;
-    if (!FastDraw::UniformDeltaEnabled()) {
+    const bool full_fast_draw = FastDraw::Enabled();
+    if (!full_fast_draw && !FastDraw::g_uniform_delta.load(std::memory_order_relaxed)) {
         return false;
     }
     const GPUVAddr address = regs.const_buffer.Address();
     const u32 size = regs.const_buffer.size;
     const u64 map_serial = memory_manager.MapSerial();
-    const GPUVAddr tic = regs.tex_header.Address();
-    const u64 tic_size = FastDrawHeadersSize(regs);
-    const GPUVAddr tsc = regs.tex_sampler.Address();
-    const u64 tsc_size = FastDrawSamplersSize(regs);
+    const u64 host_serial = memory_manager.HostPointerSerial();
     BoundConstantBuffer& bound = bound_constant_buffer;
-    if (bound.address != address || bound.size != size || bound.map_serial != map_serial ||
-        bound.tic != tic || bound.tic_size != tic_size || bound.tsc != tsc ||
-        bound.tsc_size != tsc_size) {
-        bound = {address, size, map_serial, tic, tic_size, tsc, tsc_size, 0};
-        const GPUVAddr end = address + size;
+    bool miss = bound.address != address || bound.size != size || bound.map_serial != map_serial ||
+                bound.host_serial != host_serial;
+    GPUVAddr tic{};
+    u64 tic_size{};
+    GPUVAddr tsc{};
+    u64 tsc_size{};
+    if (full_fast_draw) {
+        tic = regs.tex_header.Address();
+        tic_size = FastDrawHeadersSize(regs);
+        tsc = regs.tex_sampler.Address();
+        tsc_size = FastDrawSamplersSize(regs);
+        miss |= !bound.checked_headers || bound.tic != tic || bound.tic_size != tic_size ||
+                bound.tsc != tsc || bound.tsc_size != tsc_size;
+    }
+    if (miss) {
+        bound = {address,     size, map_serial, host_serial, tic,
+                 tic_size,    tsc,  tsc_size,   0,           ~DAddr{0},
+                 nullptr,     full_fast_draw};
         const std::optional<DAddr> device =
             address != 0 && size != 0 && memory_manager.IsContinuousRange(address, size)
                 ? memory_manager.GpuToCpuAddress(address)
                 : std::nullopt;
-        // Data anywhere in a buffer over the headers, at its GPU addresses or through another
-        // mapping of their device memory, takes the general path, which checks each write.
-        if (device && !(address < tic + tic_size && tic < end) &&
-            !(address < tsc + tsc_size && tsc < end)) {
-            fast_draw_header_spans.Update(memory_manager, tic, tic_size);
-            fast_draw_sampler_spans.Update(memory_manager, tsc, tsc_size);
-            if (!fast_draw_header_spans.Intersects(*device, *device + size) &&
-                !fast_draw_sampler_spans.Intersects(*device, *device + size)) {
+        if (device) {
+            if (!full_fast_draw) {
                 bound.device = *device;
+            } else {
+                const GPUVAddr end = address + size;
+                // Data anywhere in a buffer over the headers, at its GPU addresses or through
+                // another mapping of their device memory, takes the general path, which checks
+                // each write.
+                if (!(address < tic + tic_size && tic < end) &&
+                    !(address < tsc + tsc_size && tsc < end)) {
+                    fast_draw_header_spans.Update(memory_manager, tic, tic_size);
+                    fast_draw_sampler_spans.Update(memory_manager, tsc, tsc_size);
+                    if (!fast_draw_header_spans.Intersects(*device, *device + size) &&
+                        !fast_draw_sampler_spans.Intersects(*device, *device + size)) {
+                        bound.device = *device;
+                    }
+                }
             }
         }
     }
@@ -1278,13 +1297,27 @@ bool Maxwell3D::WriteBoundConstantBuffer(u32 offset, const void* data, u32 bytes
     // GPU-written pages can be newer than memory, and memory can be newer than what the last full
     // resolve read (a guest CPU write, watch change or sync since, or a page CPU writes to don't
     // notify): writes there count.
-    if (!FastDraw::Enabled() || Tegra::Nx2MayBeGpuWritten(device, bytes) ||
+    if (!full_fast_draw || Tegra::Nx2MayBeGpuWritten(device, bytes) ||
         !memory_manager.ConstantBufferDataMatches(device, data, bytes) ||
         !FastDraw::HandleMemoryUnchanged() || !memory_manager.IsDeviceRangeCached(device, bytes)) {
-        FastDraw::NoteConstantData(begin, begin + bytes);
+        if (full_fast_draw) {
+            FastDraw::NoteConstantData(begin, begin + bytes);
+        }
         FastDraw::NoteDeviceData(device, device + bytes);
     }
-    memory_manager.WriteConstantBufferData(device, data, bytes);
+    u8* single_page_ptr = nullptr;
+    const DAddr page_offset = device & Core::DEVICE_PAGEMASK;
+    if (bytes <= Core::DEVICE_PAGESIZE - page_offset) [[likely]] {
+        const DAddr page = device >> Core::DEVICE_PAGEBITS;
+        if (bound.cached_page != page) {
+            bound.cached_page = page;
+            bound.cached_page_ptr = memory_manager.GetDevicePointer(page << Core::DEVICE_PAGEBITS);
+        }
+        if (bound.cached_page_ptr != nullptr) {
+            single_page_ptr = bound.cached_page_ptr + page_offset;
+        }
+    }
+    memory_manager.WriteConstantBufferData(device, data, bytes, single_page_ptr);
     return true;
 }
 
@@ -1428,6 +1461,8 @@ struct Maxwell3D::FrontState {
     struct MethodFlags {
         bool executable : 1;
         bool back_owned : 1;
+        bool fast_draw_param : 1;
+        bool loop_method : 1;
     };
     std::array<MethodFlags, Regs::NUM_REGS> method_flags{};
 
@@ -1663,7 +1698,23 @@ Maxwell3D::FrontState& Maxwell3D::Front(Core::System& system, VideoCommon::GpuSp
         front->state_blocks = front->skip_same && fast_maxwell3d && !perf_verify;
         front->split_start = split.Starts();
         for (u32 method = 0; method < Regs::NUM_REGS; ++method) {
-            front->method_flags[method].executable = execution_mask[method];
+            auto& f = front->method_flags[method];
+            f.executable = execution_mask[method];
+            f.fast_draw_param = IsFastDrawParameter(method);
+            switch (method) {
+            case MAXWELL3D_REG_INDEX(draw.begin):
+            case MAXWELL3D_REG_INDEX(draw.end):
+            case MAXWELL3D_REG_INDEX(vertex_buffer.first):
+            case MAXWELL3D_REG_INDEX(vertex_buffer.count):
+            case MAXWELL3D_REG_INDEX(draw_inline_index):
+            case MAXWELL3D_REG_INDEX(inline_index_2x16.even):
+            case MAXWELL3D_REG_INDEX(inline_index_4x8.index0):
+                f.loop_method = true;
+                break;
+            default:
+                f.loop_method = false;
+                break;
+            }
         }
         front->executing_macro = executing_macro;
         front->parameters = std::move(macro_params);
@@ -1738,7 +1789,7 @@ void Maxwell3D::FrontWrite(VideoCommon::GpuSplit& split, FrontState& fs, u32 met
         fs.control_writes[fs.control_count++ % fs.control_writes.size()] = {
             argument, static_cast<u32>(fs.control), from_macro ? 2U : 1U};
     }
-    if (flags.executable && FrontSkipsLoopWrite(fs, method, value, shadow_kept)) {
+    if (flags.loop_method && FrontSkipsLoopWrite(fs, method, value, shadow_kept)) {
         if (Profile::Enabled()) [[unlikely]] {
             Profile::Add(Profile::Counter::SameValueWrites, 1);
         }
@@ -1761,7 +1812,7 @@ void Maxwell3D::FrontWrite(VideoCommon::GpuSplit& split, FrontState& fs, u32 met
         // written, and replays, which store the shadow RAM's entry, keep their own entries.
         if (fs.state_blocks && !flags.back_owned && fs.control != Regs::ShadowRamControl::Replay) {
             split.StateWrite(this, method, value, {dirty.tables[0][method], dirty.tables[1][method]},
-                             !IsFastDrawParameter(method), fs.draw_pending);
+                             !flags.fast_draw_param, fs.draw_pending);
             fs.sink_pending = false;
             return;
         }
