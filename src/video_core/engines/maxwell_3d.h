@@ -3445,7 +3445,7 @@ private:
     VideoCommon::Nx2FastDraw::DeviceSpans fast_draw_header_spans;
     VideoCommon::Nx2FastDraw::DeviceSpans fast_draw_sampler_spans;
 
-    /// The constant buffer WriteBoundConstantBuffer last translated, and the state it read.
+    /// The constant buffers WriteBoundConstantBuffer last translated, and the state they read.
     struct BoundConstantBuffer {
         GPUVAddr address{};
         u32 size{};
@@ -3459,7 +3459,10 @@ private:
         DAddr cached_page{~DAddr{0}};
         u8* cached_page_ptr{};
         bool checked_headers{};
-    } bound_constant_buffer;
+    };
+    static constexpr size_t BoundConstBufferSlots = 4;
+    std::array<BoundConstantBuffer, BoundConstBufferSlots> bound_constant_buffers{};
+    u32 bound_cb_next{};
 
     VideoCore::RasterizerInterface* rasterizer = nullptr;
 

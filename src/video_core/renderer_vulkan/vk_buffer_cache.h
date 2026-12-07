@@ -236,6 +236,9 @@ public:
 
     void BindQuadIndexBuffer(PrimitiveTopology topology, u32 first, u32 count);
 
+    [[nodiscard]] bool HasQuadIndexCapacity(PrimitiveTopology topology,
+                                            u32 required_indices) const noexcept;
+
     bool WidensUint8IndicesOnHost() const {
         return device.IsMoltenVK() && !device.IsExtIndexTypeUint8Supported();
     }

@@ -1448,7 +1448,7 @@ private:
     std::array<u64, StateFlagWords> state_flags{};
     std::array<u64, MaxStateWrites> state_writes{};
     /// Placed compute/copy destination ranges (NotePlacedWriter) in flight on the back.
-    static constexpr size_t MaxPlacedWriters = 256;
+    static constexpr size_t MaxPlacedWriters = 2048;
     static constexpr size_t PlacedWritersMask = MaxPlacedWriters - 1;
     struct PlacedWriter {
         DAddr begin{};

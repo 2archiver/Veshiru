@@ -2009,7 +2009,13 @@ bool RasterizerVulkan::TryUnlendDraw(bool is_indexed, u32 instance_count) {
     }
     if (draw_state.topology == Maxwell::PrimitiveTopology::Quads ||
         draw_state.topology == Maxwell::PrimitiveTopology::QuadStrip) {
-        return lend(Reason::Quads);
+        if (is_indexed ||
+            (draw_state.topology == Maxwell::PrimitiveTopology::QuadStrip && count < 4) ||
+            (count >= 4 &&
+             !buffer_cache_runtime.HasQuadIndexCapacity(draw_state.topology,
+                                                        static_cast<u32>(first + count)))) {
+            return lend(Reason::Quads);
+        }
     }
     if (is_indexed && draw_state.index_buffer.format == Maxwell::IndexFormat::UnsignedByte &&
         !device.IsExtIndexTypeUint8Supported()) {
@@ -2032,7 +2038,7 @@ bool RasterizerVulkan::TryUnlendDraw(bool is_indexed, u32 instance_count) {
             params.num_vertices == 0 ? nullptr : pipeline_cache.CurrentGraphicsPipeline();
         if (pipeline == nullptr || !pipeline->IsMeshPipeline()) {
             if (gpu.HasSyncRequests()) {
-                split.LendRender([this] { gpu.TickWork(); });
+                gpu.TickWork();
             }
             return true;
         }
@@ -2184,7 +2190,7 @@ bool RasterizerVulkan::TryUnlendDraw(bool is_indexed, u32 instance_count) {
                     regs.tex_sampler.Address(), (u64{regs.tex_sampler.limit} + 1) * 32);
     split.PostUnlent(std::move(draw));
     if (gpu.HasSyncRequests()) {
-        split.LendRender([this] { gpu.TickWork(); });
+        gpu.TickWork();
     }
     return true;
 }
@@ -3031,7 +3037,7 @@ bool RasterizerVulkan::TryUnlendClear(u32 layer_count) {
         split.PostUnlent(std::move(clear), VideoCommon::GpuSplit::UnlentKind::Clear);
     }
     if (gpu.HasSyncRequests()) {
-        split.LendRender([this] { gpu.TickWork(); });
+        gpu.TickWork();
     }
     return true;
 }
@@ -3481,7 +3487,7 @@ bool RasterizerVulkan::TryUnlendDispatch() {
     split.PostUnlent(std::move(dispatch), VideoCommon::GpuSplit::UnlentKind::Dispatch);
     split.NoteUnlentDispatch(indirect_address.has_value(), list_slot.has_value());
     if (gpu.HasSyncRequests()) {
-        split.LendRender([this] { gpu.TickWork(); });
+        gpu.TickWork();
     }
     return true;
 }

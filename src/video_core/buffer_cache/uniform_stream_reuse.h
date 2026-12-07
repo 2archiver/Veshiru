@@ -47,9 +47,11 @@ public:
     static constexpr size_t NumStages = 5;
     static constexpr size_t NumSlots = 18; // Maxwell constant buffers per stage
     /// After this many binds in a row with other bytes than the slot's last, the slot's next
-    /// DirectBinds binds skip the compare (per-draw matrices change every bind).
-    static constexpr u16 MissStreak = 8;
+    /// direct burst skips the compare (per-draw matrices change every bind), backing off from
+    /// DirectBinds up to DirectBindsMax on consecutive miss streaks until a reuse hit resets it.
+    static constexpr u16 MissStreak = 3;
     static constexpr u16 DirectBinds = 64;
+    static constexpr u16 DirectBindsMax = 1024;
 
     struct Slot {
         Ref ref{};
@@ -58,6 +60,7 @@ public:
         u32 size{};        // 0: nothing streamed yet
         u16 misses{};      ///< Binds in a row whose bytes differed from the slot's last
         u16 direct{};      ///< Binds left that copy without comparing
+        u16 direct_cap{DirectBinds};
         std::array<u8, MaxBytes> bytes{};
     };
 
@@ -68,6 +71,7 @@ public:
                 slot.tick = 0;
                 slot.misses = 0;
                 slot.direct = 0;
+                slot.direct_cap = DirectBinds;
             }
         }
     }
@@ -148,19 +152,28 @@ template <class Runtime, class DeviceMemory>
     const bool same_bytes = slot.size == size && std::memcmp(slot.bytes.data(), src, size) == 0;
     if (same_bytes && slot.tick == runtime.CurrentTick()) {
         slot.misses = 0;
+        slot.direct_cap = Reuse::DirectBinds;
         runtime.RebindStreamUniform(slot.ref, size);
         return true;
     }
     if (!same_bytes) {
         slot.size = size;
-        std::memcpy(slot.bytes.data(), src, size);
-        src = slot.bytes.data();
-        if (++slot.misses >= Reuse::MissStreak) {
+        const bool enter_direct = ++slot.misses >= Reuse::MissStreak;
+        if (enter_direct) {
             slot.misses = 0;
-            slot.direct = Reuse::DirectBinds;
+            slot.direct = slot.direct_cap;
+            if (slot.direct_cap < Reuse::DirectBindsMax) {
+                slot.direct_cap = static_cast<u16>((std::min<u32>)(
+                    u32{slot.direct_cap} * 2, Reuse::DirectBindsMax));
+            }
+        }
+        if (!enter_direct || verify_keeps) {
+            std::memcpy(slot.bytes.data(), src, size);
+            src = slot.bytes.data();
         }
     } else {
         slot.misses = 0;
+        slot.direct_cap = Reuse::DirectBinds;
         src = slot.bytes.data();
     }
     const std::span<u8> span = runtime.BindMappedUniformBuffer(stage, binding_index, size);

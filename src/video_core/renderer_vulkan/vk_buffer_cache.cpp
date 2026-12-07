@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "video_core/buffer_cache/buffer_cache_base.h"
+#include "video_core/gpu_split.h"
 #include "video_core/nx2_async_readback.h"
 #include "video_core/nx2_perf.h"
 #include "video_core/nx2_profile.h"
@@ -214,9 +215,15 @@ public:
 
     virtual ~QuadIndexBuffer() = default;
 
+    [[nodiscard]] bool HasCapacity(u32 required_indices) const noexcept {
+        return buffer && required_indices <= num_indices;
+    }
+
     void UpdateBuffer(u32 num_indices_) {
-        while (!retired_buffers.empty() && scheduler.IsFree(retired_buffers.front().first)) {
-            retired_buffers.erase(retired_buffers.begin());
+        if (VideoCommon::GpuSplit::OwnsScheduler()) {
+            while (!retired_buffers.empty() && scheduler.IsFree(retired_buffers.front().first)) {
+                retired_buffers.erase(retired_buffers.begin());
+            }
         }
         if (num_indices_ <= num_indices) {
             return;
@@ -896,6 +903,17 @@ void BufferCacheRuntime::BindQuadIndexBuffer(PrimitiveTopology topology, u32 fir
         quad_strip_index_buffer->UpdateBuffer(first + count);
         quad_strip_index_buffer->BindBuffer(first);
     }
+}
+
+bool BufferCacheRuntime::HasQuadIndexCapacity(PrimitiveTopology topology,
+                                              u32 required_indices) const noexcept {
+    if (topology == PrimitiveTopology::Quads) {
+        return quad_array_index_buffer && quad_array_index_buffer->HasCapacity(required_indices);
+    }
+    if (topology == PrimitiveTopology::QuadStrip) {
+        return quad_strip_index_buffer && quad_strip_index_buffer->HasCapacity(required_indices);
+    }
+    return false;
 }
 
 void BufferCacheRuntime::BindVertexBuffer(u32 index, VkBuffer buffer, u32 offset, u32 size, u32 stride) {

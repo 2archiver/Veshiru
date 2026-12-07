@@ -951,6 +951,22 @@ void GpuSplit::NotePlacedWriter(DAddr device_begin, u64 size) {
         NoteWriter();
         return;
     }
+    // Coalesce repeated writes into the same page range within the same post-sync epoch
+    // (e.g. multi-word compute inline uploads writing the same page dozens of times in a row).
+    // Advancing back.position is sound only when back.position > last_sync_position (no NoteSync
+    // happened in between) or back.position == write_position (same entry).
+    if (placed_head != placed_tail) {
+        PlacedWriter& back = placed_writers[(placed_tail - 1) & PlacedWritersMask];
+        if (back.position == write_position && begin <= back.end && back.begin <= end) {
+            back.begin = std::min(back.begin, begin);
+            back.end = std::max(back.end, end);
+            return;
+        }
+        if (back.position > last_sync_position && begin >= back.begin && end <= back.end) {
+            back.position = write_position;
+            return;
+        }
+    }
     while (placed_head != placed_tail &&
            placed_writers[placed_head & PlacedWritersMask].position <= consumed_cache) {
         ++placed_head;
@@ -986,14 +1002,15 @@ void GpuSplit::NotePlacedWriter(const Tegra::MemoryManager& memory, GPUVAddr add
 
 u64 GpuSplit::PlacedWritersTarget(const Tegra::MemoryManager& memory, GPUVAddr address, u64 size,
                                   u64 max_position) {
-    if (placed_head == placed_tail || size == 0 || max_position == 0) {
+    if (placed_head == placed_tail || size == 0 || max_position <= consumed_cache) {
         return 0;
     }
     while (placed_head != placed_tail &&
            placed_writers[placed_head & PlacedWritersMask].position <= consumed_cache) {
         ++placed_head;
     }
-    if (placed_head == placed_tail) {
+    if (placed_head == placed_tail ||
+        placed_writers[placed_head & PlacedWritersMask].position > max_position) {
         return 0;
     }
     u64 target = 0;
@@ -1022,8 +1039,16 @@ bool GpuSplit::WaitForListCopyWriters(const Tegra::MemoryManager& memory, GPUVAd
 
 bool GpuSplit::WaitForSyncedListWrites(const Tegra::MemoryManager& memory, GPUVAddr address,
                                        u64 size) {
-    const u64 target = std::max(synced_writer_position,
-                                PlacedWritersTarget(memory, address, size, last_sync_position));
+    if (last_sync_position <= consumed_cache) {
+        return false;
+    }
+    const u64 placed = synced_writer_position >= last_sync_position
+                           ? 0
+                           : PlacedWritersTarget(memory, address, size, last_sync_position);
+    const u64 target = std::max(synced_writer_position, placed);
+    if (target <= consumed_cache) {
+        return false;
+    }
     return WaitFor(std::min(target, write_position), DrainSite::ListWriters);
 }
 
