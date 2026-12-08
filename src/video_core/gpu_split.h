@@ -202,6 +202,10 @@ public:
     [[nodiscard]] static bool OnBackThread() {
         return on_back_thread || render_lent;
     }
+    /// Whether the calling thread is GPURender (outside or inside a lent call).
+    [[nodiscard]] static bool OnRenderThread() {
+        return on_render_thread;
+    }
     /// Marks the calling thread as the GPU thread (the front, or the only one without the split).
     static void MarkGpuThread() {
         on_gpu_thread = true;
@@ -629,14 +633,14 @@ public:
         return on_back_thread && render_unlend && render_follower->Pending();
     }
     void GuardStreamWrite(GPUVAddr gpu_addr, u64 size) {
-        if (Guarding()) [[unlikely]] {
+        if (Guarding()) [[likely]] {
             GuardPools(gpu_addr, size);
         }
     }
     /// The back's direct guest writes, by path, as CheckRenderRead names them.
     enum class Writer : u8 { Word, Block, ConstantData, Payload, Gather, Count };
     void StampWrite(DAddr device_addr, u64 size, Writer writer) {
-        if (Guarding()) [[unlikely]] {
+        if (Guarding()) [[likely]] {
             const u64 first_page = device_addr >> 12;
             const u64 last_page = (device_addr + (std::max)(size, u64{1}) - 1) >> 12;
             const u64 seq = render_follower->Pushed();
@@ -714,12 +718,29 @@ public:
         idle_hook = hook;
         idle_argument = argument;
     }
+    /// Called on GPURender when woken by RequestIdleHook() or before parking with deferred work.
+    void SetRenderFlushHook(void (*hook)(void*), void* argument) {
+        render_flush_hook = hook;
+        render_flush_argument = argument;
+    }
     /// Any thread: whether the back thread runs (false before it starts and once it stopped).
     [[nodiscard]] bool BackRunning() const {
         return back_running.load(std::memory_order_acquire);
     }
-    /// Any thread: has the back call the idle hook soon, between entries or at once if it sleeps.
+    /// Any thread: whether GPURender is running and handles RequestIdleHook() directly.
+    [[nodiscard]] bool RenderFlushActive() const {
+        return render_flush_active.load(std::memory_order_acquire);
+    }
+    /// Any thread: has the scheduler owner call its flush hook soon, or at once if it sleeps.
     void RequestIdleHook() {
+        if (render_flush_active.load(std::memory_order_acquire)) {
+            render_flush_requested.store(true, std::memory_order_seq_cst);
+            if (render_sleeping.load(std::memory_order_seq_cst)) {
+                render_wake.fetch_add(1, std::memory_order_seq_cst);
+                render_wake.notify_one();
+            }
+            return;
+        }
         hook_requested.store(true, std::memory_order_seq_cst);
         wake.fetch_add(1, std::memory_order_seq_cst);
         wake.notify_one();
@@ -1699,12 +1720,18 @@ private:
     SiteCounts lend_sites;
     void (*idle_hook)(void*){};
     void* idle_argument{};
+    void (*render_flush_hook)(void*){};
+    void* render_flush_argument{};
     void* (*lend_enter)(void*){};
     void (*lend_leave)(void*, void*){};
     void* lend_argument{};
     alignas(64) std::atomic<bool> hook_requested{};
     std::atomic<bool> back_running{};
     std::atomic<bool> back_quiet{true};
+    alignas(64) std::atomic<bool> render_flush_active{};
+    std::atomic<bool> render_flush_requested{};
+    alignas(64) std::atomic<u32> render_wake{};
+    std::atomic<bool> render_sleeping{};
 
     // 128 bytes: x86 spatial prefetchers pull 64-byte lines in pairs. back_waiting and wake are
     // always touched together by both threads, so they share a block.

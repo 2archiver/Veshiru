@@ -1236,32 +1236,39 @@ void Maxwell3D::ProcessCBBind(size_t stage_index) {
     if (bind_data.shader_slot >= Regs::MaxConstBuffers) {
         return; // slot field is 5 bits; the state array holds 18
     }
-    auto& buffer = state.shader_stages[stage_index].const_buffers[bind_data.shader_slot];
-    if (VideoCommon::Nx2FastDraw::UniformDeltaEnabled() &&
-        (buffer.enabled != (bind_data.valid.Value() != 0) ||
-         buffer.address != regs.const_buffer.Address() || buffer.size != regs.const_buffer.size)) {
-        VideoCommon::Nx2FastDraw::NoteBind(stage_index, bind_data.shader_slot);
-    }
-    buffer.enabled = bind_data.valid.Value() != 0;
-    if (VideoCommon::ListMacroTrace::g_enabled && buffer.enabled) {
-        VideoCommon::ListMacroTrace::NoteConstBufferBind(
-            static_cast<u32>(stage_index), bind_data.shader_slot, regs.const_buffer.Address(),
-            regs.const_buffer.size);
-    }
-    buffer.address = regs.const_buffer.Address();
-    buffer.size = regs.const_buffer.size;
-    if (render_view_writes) [[unlikely]] {
-        render_view_writes->NoteBind(stage_index, bind_data.shader_slot);
-    }
-
+    const u32 slot = bind_data.shader_slot;
     const bool is_enabled = bind_data.valid.Value() != 0;
-    if (!is_enabled) {
-        rasterizer->DisableGraphicsUniformBuffer(stage_index, bind_data.shader_slot);
-        return;
-    }
     const GPUVAddr gpu_addr = regs.const_buffer.Address();
     const u32 size = regs.const_buffer.size;
-    rasterizer->BindGraphicsUniformBuffer(stage_index, bind_data.shader_slot, gpu_addr, size);
+    auto& stage_state = state.shader_stages[stage_index];
+    auto& buffer = stage_state.const_buffers[slot];
+    if (VideoCommon::ListMacroTrace::g_enabled && is_enabled) [[unlikely]] {
+        VideoCommon::ListMacroTrace::NoteConstBufferBind(static_cast<u32>(stage_index), slot,
+                                                         gpu_addr, size);
+    }
+    const u64 bind_token =
+        (memory_manager.MapSerial() << 1) | (render_view_writes != nullptr ? 1ULL : 0ULL);
+    if (buffer.enabled == is_enabled && buffer.address == gpu_addr && buffer.size == size &&
+        stage_state.const_buffer_bind_tokens[slot] == bind_token) [[likely]] {
+        return;
+    }
+    if (VideoCommon::Nx2FastDraw::UniformDeltaEnabled() &&
+        (buffer.enabled != is_enabled || buffer.address != gpu_addr || buffer.size != size)) {
+        VideoCommon::Nx2FastDraw::NoteBind(stage_index, slot);
+    }
+    buffer.enabled = is_enabled;
+    buffer.address = gpu_addr;
+    buffer.size = size;
+    stage_state.const_buffer_bind_tokens[slot] = bind_token;
+    if (render_view_writes) {
+        render_view_writes->NoteBind(stage_index, slot);
+    }
+
+    if (!is_enabled) {
+        rasterizer->DisableGraphicsUniformBuffer(stage_index, slot);
+        return;
+    }
+    rasterizer->BindGraphicsUniformBuffer(stage_index, slot, gpu_addr, size);
 }
 
 namespace {
