@@ -630,7 +630,18 @@ public:
     /// draw it has not played reads a pool there (Fritchii's GuardStreamWrite, e18356afa), and
     /// stamps the pages for CheckRenderRead.
     [[nodiscard]] bool Guarding() const {
-        return on_back_thread && render_unlend && render_follower->Pending();
+        if (!on_back_thread || !render_unlend) {
+            return false;
+        }
+        const u64 seq = render_follower->Pushed();
+        if (seq == last_quiet_seq) {
+            return false;
+        }
+        if (!render_follower->Pending()) {
+            last_quiet_seq = seq;
+            return false;
+        }
+        return true;
     }
     void GuardStreamWrite(GPUVAddr gpu_addr, u64 size) {
         if (Guarding()) [[likely]] {
@@ -640,22 +651,30 @@ public:
     /// The back's direct guest writes, by path, as CheckRenderRead names them.
     enum class Writer : u8 { Word, Block, ConstantData, Payload, Gather, Count };
     void StampWrite(DAddr device_addr, u64 size, Writer writer) {
-        if (Guarding()) [[likely]] {
-            const u64 first_page = device_addr >> 12;
-            const u64 last_page = (device_addr + (std::max)(size, u64{1}) - 1) >> 12;
-            const u64 seq = render_follower->Pushed();
-            if (first_page == last_page && first_page == last_stamp_page &&
-                seq == last_stamp_seq && writer == last_stamp_writer) [[likely]] {
-                return;
-            }
-            Stamp(device_addr, size, writer);
-            if (first_page == last_page) {
-                last_stamp_page = first_page;
-                last_stamp_seq = seq;
-                last_stamp_writer = writer;
-            } else {
-                last_stamp_page = ~u64{0};
-            }
+        if (!on_back_thread || !render_unlend) [[unlikely]] {
+            return;
+        }
+        const u64 seq = render_follower->Pushed();
+        if (seq == last_quiet_seq) {
+            return;
+        }
+        const u64 first_page = device_addr >> 12;
+        const u64 last_page = (device_addr + (std::max)(size, u64{1}) - 1) >> 12;
+        if (first_page == last_page && first_page == last_stamp_page &&
+            seq == last_stamp_seq && writer == last_stamp_writer) [[likely]] {
+            return;
+        }
+        if (!render_follower->Pending()) {
+            last_quiet_seq = seq;
+            return;
+        }
+        Stamp(device_addr, size, writer);
+        if (first_page == last_page) {
+            last_stamp_page = first_page;
+            last_stamp_seq = seq;
+            last_stamp_writer = writer;
+        } else {
+            last_stamp_page = ~u64{0};
         }
     }
     /// GPURender reading guest memory for an unlent draw (image uploads): bytes the back wrote
@@ -1673,6 +1692,7 @@ private:
     std::unique_ptr<std::atomic<u64>[]> stamps;
     u64 last_stamp_page{~u64{0}};
     u64 last_stamp_seq{~u64{0}};
+    mutable u64 last_quiet_seq{~u64{0}};
     Writer last_stamp_writer{Writer::Count};
     void LogUnlend() const;
     /// Must be 0: uses of GPURender's objects on the back, and of the back's on GPURender

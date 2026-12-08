@@ -412,6 +412,8 @@ void GpuSplit::MaybeStart(Core::System& system_) {
                       Nx2RenderFollower::DefaultRenderSpin);
         render_flush_requested.store(false, std::memory_order_relaxed);
         render_sleeping.store(false, std::memory_order_relaxed);
+        last_quiet_seq = ~u64{0};
+        last_stamp_page = ~u64{0};
         render_follower.emplace(spin_time, ahead, Nx2RenderFollower::DefaultBytes, render_spin);
         render_follower->BindRenderWake(&render_wake, &render_sleeping);
         render_thread = std::jthread([this] { RenderLoop(); });
@@ -446,6 +448,8 @@ void GpuSplit::Stop() {
         render_follower->Stop();
         render_thread.join();
         render_follower.reset();
+        last_quiet_seq = ~u64{0};
+        last_stamp_page = ~u64{0};
         two_positions = false;
         waits_e = false;
         render_owns = false;

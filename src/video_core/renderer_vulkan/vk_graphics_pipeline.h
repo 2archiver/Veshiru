@@ -598,8 +598,9 @@ private:
     u64 kept_scale_epoch{};
     bool kept_images_valid{};
 
-    /// 4-slot LRU cache of resolved image/sampler descriptors for unlent ConfigureRender draws.
+    /// 8-bucket x 2-way (16-slot) cache of resolved image/sampler descriptors for ConfigureRender.
     struct RenderImageCacheEntry {
+        u64 hash{};
         boost::container::small_vector<u32, 32> handles;
         bool via_header_index{};
         u64 frame_tick{};
@@ -621,9 +622,11 @@ private:
         bool valid{};
     };
     struct RenderImageCache {
-        static constexpr size_t Slots = 4;
-        std::array<RenderImageCacheEntry, Slots> entries{};
+        static constexpr size_t Buckets = 8;
+        static constexpr size_t Ways = 2;
+        std::array<std::array<RenderImageCacheEntry, Ways>, Buckets> buckets{};
         u32 tick{};
+        u16 misses{};
     };
     std::unique_ptr<RenderImageCache> render_image_cache;
 

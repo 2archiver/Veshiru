@@ -1143,7 +1143,13 @@ void GraphicsPipeline::ConfigureBack(bool is_indexed, BackHalf& half,
         half.stage_entries[stage] = static_cast<u16>(capture.UpdateCount() - first);
     }
     buffer_cache.runtime.SwapDescriptorQueue(queue);
-    half.entries.assign(capture.UpdateData(), capture.UpdateData() + capture.UpdateCount());
+    const size_t entry_count = capture.UpdateCount();
+    if (entry_count != 0) {
+        static_assert(std::is_trivially_copyable_v<DescriptorUpdateEntry>);
+        half.entries.resize(entry_count, boost::container::default_init);
+        std::memcpy(half.entries.data(), capture.UpdateData(),
+                    entry_count * sizeof(DescriptorUpdateEntry));
+    }
     if (buffer_cache.any_buffer_uploaded) {
         buffer_cache.runtime.PostCopyBarrier();
         buffer_cache.any_buffer_uploaded = false;
@@ -1163,45 +1169,57 @@ bool GraphicsPipeline::ConfigureRender(const BackHalf& half,
                                   num_image_elements > 0 && num_image_elements <= 32 &&
                                   half.handles.size() <= 32 &&
                                   texture_cache.GetRuntime().OcarinaFsrLodBias() == 0.0f;
+    u64 handle_hash{};
+    size_t cache_bucket{};
     RenderImageCacheEntry* hit_entry{};
-    if (can_cache_images && render_image_cache) {
-        const u64 frame_tick = texture_cache.FrameTick();
-        const u64 removal_serial = texture_cache.ImageViewRemovalSerial();
-        const u64 scale_epoch = texture_cache.ScaleEpoch();
-        const void* const image_table = texture_cache.GraphicsImageTableKey();
-        const u64 image_changes = texture_cache.GraphicsImageTableChanges();
-        const void* const sampler_table = texture_cache.GraphicsSamplerTableKey();
-        const u64 sampler_changes = texture_cache.GraphicsSamplerTableChanges();
-        const void* const gpu_mem = texture_cache.GpuMemoryKey();
+    if (can_cache_images) {
         const size_t handle_count = half.handles.size();
-        for (auto& slot : render_image_cache->entries) {
-            if (!slot.valid || slot.via_header_index != via_header_index ||
-                slot.handles.size() != handle_count || slot.frame_tick != frame_tick ||
-                slot.removal_serial != removal_serial || slot.scale_epoch != scale_epoch ||
-                slot.image_table != image_table || slot.image_changes != image_changes ||
-                slot.sampler_table != sampler_table || slot.sampler_changes != sampler_changes ||
-                slot.gpu_memory != gpu_mem) {
-                continue;
-            }
-            if (handle_count != 0 &&
-                std::memcmp(slot.handles.data(), half.handles.data(),
-                            handle_count * sizeof(u32)) != 0) {
-                continue;
-            }
-            if (!texture_cache.GraphicsImagesMatch(slot.image_snapshot) ||
-                !texture_cache.GraphicsSamplersMatch(slot.sampler_snapshot)) {
-                continue;
-            }
-            const u64 sampling_serial = texture_cache.SamplingChangeSerial();
-            if (slot.sampling_serial != sampling_serial) {
-                if (texture_cache.SampledViewsChange(slot.views)) {
+        u64 h = via_header_index ? 0x9E3779B97F4A7C15ULL : 0x517CC1B727220A95ULL;
+        const u32* const hdata = half.handles.data();
+        for (size_t i = 0; i < handle_count; ++i) {
+            h ^= hdata[i] + 0x9E3779B97F4A7C15ULL + (h << 6) + (h >> 2);
+        }
+        handle_hash = h;
+        cache_bucket = static_cast<size_t>((h ^ (h >> 16)) & (RenderImageCache::Buckets - 1));
+        if (render_image_cache) {
+            const u64 frame_tick = texture_cache.FrameTick();
+            const u64 removal_serial = texture_cache.ImageViewRemovalSerial();
+            const u64 scale_epoch = texture_cache.ScaleEpoch();
+            const void* const image_table = texture_cache.GraphicsImageTableKey();
+            const u64 image_changes = texture_cache.GraphicsImageTableChanges();
+            const void* const sampler_table = texture_cache.GraphicsSamplerTableKey();
+            const u64 sampler_changes = texture_cache.GraphicsSamplerTableChanges();
+            const void* const gpu_mem = texture_cache.GpuMemoryKey();
+            for (auto& slot : render_image_cache->buckets[cache_bucket]) {
+                if (!slot.valid || slot.hash != handle_hash ||
+                    slot.via_header_index != via_header_index ||
+                    slot.handles.size() != handle_count || slot.frame_tick != frame_tick ||
+                    slot.removal_serial != removal_serial || slot.scale_epoch != scale_epoch ||
+                    slot.image_table != image_table || slot.image_changes != image_changes ||
+                    slot.sampler_table != sampler_table ||
+                    slot.sampler_changes != sampler_changes || slot.gpu_memory != gpu_mem) {
                     continue;
                 }
-                slot.sampling_serial = sampling_serial;
+                if (handle_count != 0 &&
+                    std::memcmp(slot.handles.data(), hdata, handle_count * sizeof(u32)) != 0) {
+                    continue;
+                }
+                if (!texture_cache.GraphicsImagesMatch(slot.image_snapshot) ||
+                    !texture_cache.GraphicsSamplersMatch(slot.sampler_snapshot)) {
+                    continue;
+                }
+                const u64 sampling_serial = texture_cache.SamplingChangeSerial();
+                if (slot.sampling_serial != sampling_serial) {
+                    if (texture_cache.SampledViewsChange(slot.views)) {
+                        continue;
+                    }
+                    slot.sampling_serial = sampling_serial;
+                }
+                slot.use_tick = ++render_image_cache->tick;
+                render_image_cache->misses = 0;
+                hit_entry = &slot;
+                break;
             }
-            slot.use_tick = ++render_image_cache->tick;
-            hit_entry = &slot;
-            break;
         }
     }
 
@@ -1251,11 +1269,18 @@ bool GraphicsPipeline::ConfigureRender(const BackHalf& half,
         view_span = std::span<const VideoCommon::ImageViewInOut>{hit_entry->views.data(),
                                                                  hit_entry->views.size()};
     } else {
+        const bool should_capture =
+            can_cache_images &&
+            (!render_image_cache || render_image_cache->misses < 8 ||
+             (render_image_cache->misses & 15) == 0);
+        if (can_cache_images && render_image_cache) {
+            ++render_image_cache->misses;
+        }
         boost::container::small_vector<VideoCommon::SamplerId, 96> samplers;
         boost::container::small_vector<u32, 32> sampler_indices;
         views.reserve(num_image_elements);
         samplers.reserve(num_textures);
-        if (can_cache_images) {
+        if (should_capture) {
             sampler_indices.reserve(num_textures);
         }
         const u32* handle{half.handles.data()};
@@ -1271,7 +1296,7 @@ bool GraphicsPipeline::ConfigureRender(const BackHalf& half,
                                         ? VideoCommon::NULL_TEXTURE_HANDLE
                                         : TexturePair(*handle, via_header_index)};
                     views.push_back({pair.first});
-                    if (can_cache_images) {
+                    if (should_capture) {
                         sampler_indices.push_back(pair.second);
                     }
                     samplers.push_back(texture_cache.GetSamplerId(pair.second, false));
@@ -1321,7 +1346,7 @@ bool GraphicsPipeline::ConfigureRender(const BackHalf& half,
             PushImageDescriptors(texture_cache, guest_descriptor_queue, info, rescaling,
                                  samplers_it, views_it,
                                  stage_separates[stage] ? &render_separate_refs : nullptr);
-            if (can_cache_images) {
+            if (should_capture) {
                 const size_t img_end = guest_descriptor_queue.UpdateCount();
                 const size_t img_count = img_end - img_first;
                 captured_ranges[stage] = {static_cast<u16>(captured_entries.size()),
@@ -1342,26 +1367,23 @@ bool GraphicsPipeline::ConfigureRender(const BackHalf& half,
                     static_cast<float>(clip_set ? clip_height : u32{regs.rt[0].height})};
             }
         }
-        if (can_cache_images && bound_view_serial == texture_cache.ImageViewRemovalSerial() &&
+        if (should_capture && bound_view_serial == texture_cache.ImageViewRemovalSerial() &&
             !texture_cache.SampledViewsChange(views)) {
             if (!render_image_cache) {
                 render_image_cache = std::make_unique<RenderImageCache>();
+                render_image_cache->misses = 1;
             }
-            RenderImageCacheEntry* target = &render_image_cache->entries[0];
-            for (auto& slot : render_image_cache->entries) {
-                if (!slot.valid) {
-                    target = &slot;
-                    break;
-                }
-                if (slot.use_tick < target->use_tick) {
-                    target = &slot;
-                }
-            }
+            auto& bucket = render_image_cache->buckets[cache_bucket];
+            RenderImageCacheEntry* target =
+                (!bucket[0].valid || (bucket[1].valid && bucket[0].use_tick <= bucket[1].use_tick))
+                    ? &bucket[0]
+                    : &bucket[1];
             target->valid = false;
             if (texture_cache.CaptureGraphicsImages(views, target->image_snapshot)) {
                 texture_cache.CaptureGraphicsSamplers(sampler_indices, samplers,
                                                       target->sampler_snapshot);
                 if (target->sampler_snapshot.valid) {
+                    target->hash = handle_hash;
                     target->handles.assign(half.handles.begin(), half.handles.end());
                     target->via_header_index = via_header_index;
                     target->frame_tick = texture_cache.FrameTick();

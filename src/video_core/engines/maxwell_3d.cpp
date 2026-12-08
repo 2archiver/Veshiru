@@ -803,16 +803,25 @@ void Maxwell3D::WriteConstBufferBlock(Core::System& system, u16 slot_mask,
     const bool tracked =
         control == Regs::ShadowRamControl::Track || control == Regs::ShadowRamControl::TrackWithFilter;
     constexpr u32 cb_data = MAXWELL3D_REG_INDEX(const_buffer.buffer);
-    for (u32 bits = slot_mask; bits != 0; bits &= bits - 1) {
-        const u32 slot = static_cast<u32>(std::countr_zero(bits));
-        const u32 method = cb_data + slot;
-        const u32 val = words[slot_last[slot]];
-        regs.reg_array[method] = val;
-        if (tracked) {
+    if (tracked) [[likely]] {
+        for (u32 bits = slot_mask; bits != 0; bits &= bits - 1) {
+            const u32 slot = static_cast<u32>(std::countr_zero(bits));
+            const u32 method = cb_data + slot;
+            const u32 val = words[slot_last[slot]];
+            regs.reg_array[method] = val;
             shadow_state.reg_array[method] = val;
+            dirty.flags[dirty.tables[0][method]] = true;
+            dirty.flags[dirty.tables[1][method]] = true;
         }
-        dirty.flags[dirty.tables[0][method]] = true;
-        dirty.flags[dirty.tables[1][method]] = true;
+    } else {
+        for (u32 bits = slot_mask; bits != 0; bits &= bits - 1) {
+            const u32 slot = static_cast<u32>(std::countr_zero(bits));
+            const u32 method = cb_data + slot;
+            const u32 val = words[slot_last[slot]];
+            regs.reg_array[method] = val;
+            dirty.flags[dirty.tables[0][method]] = true;
+            dirty.flags[dirty.tables[1][method]] = true;
+        }
     }
     ProcessCBMultiData(words, count);
 }
@@ -1297,7 +1306,8 @@ bool Maxwell3D::WriteBoundConstantBuffer(u32 offset, const void* data, u32 bytes
     }
     const GPUVAddr address = regs.const_buffer.Address();
     const u32 size = regs.const_buffer.size;
-    const u64 map_serial = memory_manager.MapSerial();
+    // HostPointerSerial() sums monotonically non-decreasing MapSerial() + TranslationGeneration(),
+    // so checking it alone detects both GPU mapping changes and host translation changes.
     const u64 host_serial = memory_manager.HostPointerSerial();
     GPUVAddr tic{};
     u64 tic_size{};
@@ -1310,8 +1320,7 @@ bool Maxwell3D::WriteBoundConstantBuffer(u32 offset, const void* data, u32 bytes
         tsc_size = FastDrawSamplersSize(regs);
     }
     const auto slot_matches = [&](const BoundConstantBuffer& slot) noexcept {
-        return slot.address == address && slot.size == size && slot.map_serial == map_serial &&
-               slot.host_serial == host_serial &&
+        return slot.address == address && slot.size == size && slot.host_serial == host_serial &&
                (!full_fast_draw ||
                 (slot.checked_headers && slot.tic == tic && slot.tic_size == tic_size &&
                  slot.tsc == tsc && slot.tsc_size == tsc_size));
@@ -1331,8 +1340,8 @@ bool Maxwell3D::WriteBoundConstantBuffer(u32 offset, const void* data, u32 bytes
     BoundConstantBuffer& bound =
         hit != nullptr ? *hit : bound_constant_buffers[bound_cb_next++ & (BoundConstBufferSlots - 1)];
     if (hit == nullptr) {
-        bound = {address,     size, map_serial, host_serial, tic,
-                 tic_size,    tsc,  tsc_size,   0,           ~DAddr{0},
+        bound = {address,     size, host_serial, host_serial, tic,
+                 tic_size,    tsc,  tsc_size,    0,           ~DAddr{0},
                  nullptr,     full_fast_draw};
         const std::optional<DAddr> device =
             address != 0 && size != 0 && memory_manager.IsContinuousRange(address, size)
@@ -1360,9 +1369,10 @@ bool Maxwell3D::WriteBoundConstantBuffer(u32 offset, const void* data, u32 bytes
     }
     const GPUVAddr begin = address + offset;
     // Words on Switch 2 sparse memory go one at a time, as Nx2BackSparseWrite saw them.
+    const GPUVAddr sparse_high = Tegra::g_nx2_sparse_high.load(std::memory_order_relaxed);
     if (bound.device == 0 ||
-        (begin + bytes > Tegra::g_nx2_sparse_low.load(std::memory_order_relaxed) &&
-         begin < Tegra::g_nx2_sparse_high.load(std::memory_order_relaxed))) {
+        (sparse_high != 0 && begin < sparse_high &&
+         begin + bytes > Tegra::g_nx2_sparse_low.load(std::memory_order_relaxed))) [[unlikely]] {
         return false;
     }
     const DAddr device = bound.device + offset;

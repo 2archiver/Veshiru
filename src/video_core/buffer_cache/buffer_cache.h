@@ -4564,6 +4564,7 @@ void BufferCache<P>::ChangeRegister(BufferId buffer_id) {
         buffer_bytes += allocated;
         total_used_memory += allocated;
         buffer.setLRUID(lru_cache.Insert(buffer_id, frame_tick));
+        buffer.setLruTick(frame_tick);
     } else {
         buffer_bytes -= allocated;
         total_used_memory -= allocated;
@@ -4584,7 +4585,8 @@ void BufferCache<P>::ChangeRegister(BufferId buffer_id) {
 
 template <class P>
 void BufferCache<P>::TouchBuffer(Buffer& buffer, BufferId buffer_id) noexcept {
-    if (buffer_id != NULL_BUFFER_ID) {
+    if (buffer_id != NULL_BUFFER_ID && buffer.getLruTick() != frame_tick) [[unlikely]] {
+        buffer.setLruTick(frame_tick);
         lru_cache.Touch(buffer.getLRUID(), frame_tick);
     }
 }
@@ -4592,10 +4594,10 @@ void BufferCache<P>::TouchBuffer(Buffer& buffer, BufferId buffer_id) noexcept {
 template <class P>
 void BufferCache<P>::TouchBufferOnce(TouchMemo& memo, Buffer& buffer, BufferId buffer_id) noexcept {
     // The collector goes by the frame of a buffer's last touch: one a frame is enough.
-    if (memo.frame != frame_tick || memo.buffer_id != buffer_id ||
-        memo.deletions != buffer_deletions) {
+    if (buffer_id != NULL_BUFFER_ID && buffer.getLruTick() != frame_tick) [[unlikely]] {
+        buffer.setLruTick(frame_tick);
         memo = {frame_tick, buffer_id, buffer_deletions};
-        TouchBuffer(buffer, buffer_id);
+        lru_cache.Touch(buffer.getLRUID(), frame_tick);
     }
 }
 
