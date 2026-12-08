@@ -748,20 +748,46 @@ void Maxwell3D::StoreStateRegisters(std::span<const u64, 4> flags, std::span<con
     const auto control = shadow_state.shadow_ram_control;
     const bool tracked =
         control == Regs::ShadowRamControl::Track || control == Regs::ShadowRamControl::TrackWithFilter;
-    for (const u64 write : writes) {
-        const u32 method = static_cast<u32>(write);
-        const u32 value = static_cast<u32>(write >> 32);
-        regs.reg_array[method] = value;
-        if (tracked) {
+    auto* const rv = render_view_writes.get();
+    if (tracked && rv != nullptr) [[likely]] {
+        for (const u64 write : writes) {
+            const u32 method = static_cast<u32>(write);
+            const u32 value = static_cast<u32>(write >> 32);
+            regs.reg_array[method] = value;
             shadow_state.reg_array[method] = value;
+            rv->Note(method);
         }
-        if (render_view_writes) [[unlikely]] {
-            render_view_writes->Note(method);
+    } else if (rv != nullptr) {
+        for (const u64 write : writes) {
+            const u32 method = static_cast<u32>(write);
+            const u32 value = static_cast<u32>(write >> 32);
+            regs.reg_array[method] = value;
+            rv->Note(method);
+        }
+    } else {
+        for (const u64 write : writes) {
+            const u32 method = static_cast<u32>(write);
+            const u32 value = static_cast<u32>(write >> 32);
+            regs.reg_array[method] = value;
+            if (tracked) {
+                shadow_state.reg_array[method] = value;
+            }
         }
     }
-    for (size_t word = 0; word < flags.size(); ++word) {
-        for (u64 bits = flags[word]; bits != 0; bits &= bits - 1) {
-            dirty.flags[word * 64 + static_cast<size_t>(std::countr_zero(bits))] = true;
+    if constexpr (sizeof(DirtyState::Flags) == 4 * sizeof(u64) &&
+                  std::is_trivially_copyable_v<DirtyState::Flags>) {
+        std::array<u64, 4> cur;
+        std::memcpy(cur.data(), &dirty.flags, sizeof(cur));
+        cur[0] |= flags[0];
+        cur[1] |= flags[1];
+        cur[2] |= flags[2];
+        cur[3] |= flags[3];
+        std::memcpy(&dirty.flags, cur.data(), sizeof(cur));
+    } else {
+        for (size_t word = 0; word < flags.size(); ++word) {
+            for (u64 bits = flags[word]; bits != 0; bits &= bits - 1) {
+                dirty.flags[word * 64 + static_cast<size_t>(std::countr_zero(bits))] = true;
+            }
         }
     }
 }
@@ -1276,15 +1302,23 @@ bool Maxwell3D::WriteBoundConstantBuffer(u32 offset, const void* data, u32 bytes
         tsc = regs.tex_sampler.Address();
         tsc_size = FastDrawSamplersSize(regs);
     }
+    const auto slot_matches = [&](const BoundConstantBuffer& slot) noexcept {
+        return slot.address == address && slot.size == size && slot.map_serial == map_serial &&
+               slot.host_serial == host_serial &&
+               (!full_fast_draw ||
+                (slot.checked_headers && slot.tic == tic && slot.tic_size == tic_size &&
+                 slot.tsc == tsc && slot.tsc_size == tsc_size));
+    };
     BoundConstantBuffer* hit = nullptr;
-    for (auto& slot : bound_constant_buffers) {
-        if (slot.address == address && slot.size == size && slot.map_serial == map_serial &&
-            slot.host_serial == host_serial &&
-            (!full_fast_draw ||
-             (slot.checked_headers && slot.tic == tic && slot.tic_size == tic_size &&
-              slot.tsc == tsc && slot.tsc_size == tsc_size))) {
-            hit = &slot;
-            break;
+    if (slot_matches(bound_constant_buffers[0])) [[likely]] {
+        hit = &bound_constant_buffers[0];
+    } else {
+        for (size_t i = 1; i < BoundConstBufferSlots; ++i) {
+            if (slot_matches(bound_constant_buffers[i])) {
+                std::swap(bound_constant_buffers[0], bound_constant_buffers[i]);
+                hit = &bound_constant_buffers[0];
+                break;
+            }
         }
     }
     BoundConstantBuffer& bound =

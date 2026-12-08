@@ -1947,6 +1947,8 @@ bool RasterizerVulkan::PostFence(Op&& op) {
 }
 
 struct RasterizerVulkan::UnlentDraw {
+    UnlentDraw() {}
+
     RasterizerVulkan* rasterizer;
     Tegra::Engines::Maxwell3D* engine;
     GraphicsPipeline* pipeline;
@@ -3320,6 +3322,8 @@ void RasterizerVulkan::ClearImpl(Maxwell& regs, u32 layer_count) {
 }
 
 struct RasterizerVulkan::UnlentDispatch {
+    UnlentDispatch() {}
+
     RasterizerVulkan* rasterizer;
     Tegra::Engines::Maxwell3D* engine;
     ComputePipeline* pipeline;
@@ -4655,19 +4659,34 @@ bool RasterizerVulkan::BackTakesInvalidation(std::span<const std::pair<DAddr, Si
     const u64 tex_gen = texture_cache.page_filter.Generation();
     const u64 qry_gen = check_query ? query_cache.page_filter.Generation() : 0;
     const u64 gpu_gen = ampere ? Tegra::Nx2GpuWrittenGeneration() : 0;
-    const bool single_page =
-        ampere && ranges.size() == 1 && valid(ranges[0]) &&
-        ((ranges[0].first >> Core::DEVICE_PAGEBITS) ==
-         ((ranges[0].first + ranges[0].second - 1) >> Core::DEVICE_PAGEBITS));
-    const DAddr single_page_idx = single_page ? (ranges[0].first >> Core::DEVICE_PAGEBITS) : 0;
-    if (single_page && (already_stamped || !guarding)) {
-        for (const auto& entry : clean_inval_pages) {
-            if (entry.page == single_page_idx && entry.pipe_gen == pipe_gen &&
-                entry.tex_gen == tex_gen && entry.gpu_gen == gpu_gen &&
-                (!check_query || (entry.checked_query && entry.qry_gen == qry_gen))) {
-                split.NoteInvalidation(site);
-                return true;
+    if (ampere && !ranges.empty() && (already_stamped || !guarding)) {
+        bool all_cached_clean = true;
+        for (const auto& range : ranges) {
+            if (!valid(range)) {
+                continue;
             }
+            const DAddr page_idx = range.first >> Core::DEVICE_PAGEBITS;
+            if (page_idx != ((range.first + range.second - 1) >> Core::DEVICE_PAGEBITS)) {
+                all_cached_clean = false;
+                break;
+            }
+            bool found = false;
+            for (const auto& entry : clean_inval_pages) {
+                if (entry.page == page_idx && entry.pipe_gen == pipe_gen &&
+                    entry.tex_gen == tex_gen && entry.gpu_gen == gpu_gen &&
+                    (!check_query || (entry.checked_query && entry.qry_gen == qry_gen))) {
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) {
+                all_cached_clean = false;
+                break;
+            }
+        }
+        if (all_cached_clean) {
+            split.NoteInvalidation(site);
+            return true;
         }
     }
     std::optional<Site> first;
@@ -4735,15 +4754,42 @@ bool RasterizerVulkan::BackTakesInvalidation(std::span<const std::pair<DAddr, Si
             }
         }
     }
-    if (!first && !may_be_gpu_written && single_page) {
-        clean_inval_pages[clean_inval_next++ & (clean_inval_pages.size() - 1)] = CleanInvalPage{
-            .page = single_page_idx,
-            .pipe_gen = pipe_gen,
-            .tex_gen = tex_gen,
-            .qry_gen = qry_gen,
-            .gpu_gen = gpu_gen,
-            .checked_query = check_query,
-        };
+    if (!first && !may_be_gpu_written && ampere) {
+        for (const auto& range : ranges) {
+            if (!valid(range)) {
+                continue;
+            }
+            const DAddr page_idx = range.first >> Core::DEVICE_PAGEBITS;
+            if (page_idx != ((range.first + range.second - 1) >> Core::DEVICE_PAGEBITS)) {
+                continue;
+            }
+            bool present = false;
+            for (auto& entry : clean_inval_pages) {
+                if (entry.page == page_idx) {
+                    entry = CleanInvalPage{
+                        .page = page_idx,
+                        .pipe_gen = pipe_gen,
+                        .tex_gen = tex_gen,
+                        .qry_gen = qry_gen,
+                        .gpu_gen = gpu_gen,
+                        .checked_query = check_query,
+                    };
+                    present = true;
+                    break;
+                }
+            }
+            if (!present) {
+                clean_inval_pages[clean_inval_next++ & (clean_inval_pages.size() - 1)] =
+                    CleanInvalPage{
+                        .page = page_idx,
+                        .pipe_gen = pipe_gen,
+                        .tex_gen = tex_gen,
+                        .qry_gen = qry_gen,
+                        .gpu_gen = gpu_gen,
+                        .checked_query = check_query,
+                    };
+            }
+        }
     }
     if (first) {
         boost::container::small_vector<std::pair<DAddr, u64>, 8> posted;

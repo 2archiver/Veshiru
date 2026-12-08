@@ -745,7 +745,7 @@ private:
     UnlentLookup unlent_lookup;
     /// Engine whose vertex buffer bindings GPURender's shadow cache currently holds.
     const Tegra::Engines::Maxwell3D* unlent_vb_engine{};
-    /// Last 4 single-page device addresses verified clean across page filters and GPU-written map.
+    /// Last 8 single-page device addresses verified clean across page filters and GPU-written map.
     struct CleanInvalPage {
         DAddr page{~DAddr{0}};
         u64 pipe_gen{};
@@ -754,7 +754,7 @@ private:
         u64 gpu_gen{};
         bool checked_query{};
     };
-    std::array<CleanInvalPage, 4> clean_inval_pages{};
+    std::array<CleanInvalPage, 8> clean_inval_pages{};
     u32 clean_inval_next{};
     /// GPURender's currently bound channel address space (updated by posted BindChannel).
     Tegra::MemoryManager* render_gpu_memory{};
