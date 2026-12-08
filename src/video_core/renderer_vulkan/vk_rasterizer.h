@@ -776,9 +776,13 @@ private:
         bool operator==(const CleanInvalGens&) const = default;
     };
     CleanInvalGens clean_inval_gens{};
-    std::array<DAddr, 16> clean_inval_pages{};
-    u32 clean_inval_count{};
-    u32 clean_inval_next{};
+    struct CleanInvalEntry {
+        DAddr page{};
+        u32 epoch{};
+    };
+    static constexpr size_t CleanInvalTableSize = 128;
+    std::array<CleanInvalEntry, CleanInvalTableSize> clean_inval_table{};
+    u32 clean_inval_epoch{1};
     /// GPURender's currently bound channel address space (updated by posted BindChannel).
     Tegra::MemoryManager* render_gpu_memory{};
     /// With EDEN_NX2_RENDER_VERIFY_EVERY: the vertex input recorded last and its tick.
