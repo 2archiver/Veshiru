@@ -3114,6 +3114,48 @@ void BufferCache<P>::BindHostVertexBuffers() {
     if (use_optimized_vertex_buffers) {
         auto& flags = maxwell3d->dirty.flags;
         u32 enabled_mask = enabled_vertex_buffers_mask;
+        static_assert(Dirty::VertexBuffer0 < 64 && Dirty::VertexBuffer0 + NUM_VERTEX_BUFFERS <= 128);
+        u64 w0{}, w1{};
+        std::memcpy(&w0, &flags, sizeof(u64));
+        std::memcpy(&w1, reinterpret_cast<const char*>(&flags) + sizeof(u64), sizeof(u64));
+        constexpr u32 vb_shift = Dirty::VertexBuffer0;
+        u32 dirty_vb_mask = static_cast<u32>(w0 >> vb_shift);
+        if constexpr (vb_shift + NUM_VERTEX_BUFFERS > 64) {
+            dirty_vb_mask |= static_cast<u32>(w1 << (64 - vb_shift));
+        }
+        if constexpr (NUM_VERTEX_BUFFERS < 32) {
+            dirty_vb_mask &= static_cast<u32>((u64{1} << NUM_VERTEX_BUFFERS) - 1);
+        }
+        const u64 ext_cpu_serial = memory_tracker.ExternalCpuDirtySerial();
+        const u64 tracked_write_serial = memory_tracker.TrackedWriteSerial();
+        const u64 gpu_serial = memory_tracker.GpuDirtySerial();
+        if ((dirty_vb_mask & enabled_mask) == 0 && vertex_bind_fast_check.valid &&
+            vertex_bind_fast_check.engine == maxwell3d &&
+            vertex_bind_fast_check.channel_id == current_channel_id &&
+            vertex_bind_fast_check.enabled_mask == enabled_mask &&
+            vertex_bind_fast_check.vertex_serial == vertex_buffers_serial &&
+            vertex_bind_fast_check.deletions == buffer_deletions &&
+            vertex_bind_fast_check.ext_cpu_serial == ext_cpu_serial &&
+            vertex_bind_fast_check.gpu_serial == gpu_serial &&
+            vertex_bind_fast_check.frame_tick == frame_tick) {
+            if (vertex_bind_fast_check.tracked_write_serial == tracked_write_serial) [[likely]] {
+                return;
+            }
+            bool all_clean = true;
+            for (u32 m = enabled_mask; m != 0; m &= m - 1) {
+                const Binding& binding = VertexBufferSlot(static_cast<u32>(std::countr_zero(m)));
+                if (!memory_tracker.CleanSince(ext_cpu_serial,
+                                               vertex_bind_fast_check.tracked_write_serial,
+                                               binding.device_addr, binding.size)) {
+                    all_clean = false;
+                    break;
+                }
+            }
+            if (all_clean) [[likely]] {
+                vertex_bind_fast_check.tracked_write_serial = tracked_write_serial;
+                return;
+            }
+        }
         HostBindings<Buffer> bindings{};
         u32 last_index = (std::numeric_limits<u32>::max)();
         const auto flush_bindings = [&]() {
@@ -3158,6 +3200,18 @@ void BufferCache<P>::BindHostVertexBuffers() {
             last_index = index;
         }
         flush_bindings();
+        vertex_bind_fast_check = {
+            .engine = maxwell3d,
+            .channel_id = current_channel_id,
+            .enabled_mask = enabled_vertex_buffers_mask,
+            .vertex_serial = vertex_buffers_serial,
+            .deletions = buffer_deletions,
+            .ext_cpu_serial = memory_tracker.ExternalCpuDirtySerial(),
+            .tracked_write_serial = memory_tracker.TrackedWriteSerial(),
+            .gpu_serial = memory_tracker.GpuDirtySerial(),
+            .frame_tick = frame_tick,
+            .valid = true,
+        };
     } else {
         HostBindings<typename P::Buffer> host_bindings;
         bool any_valid{false};
@@ -5422,7 +5476,7 @@ bool BufferCache<P>::InlineMemory(DAddr dest_address, size_t copy_size,
 template <class P>
 void BufferCache<P>::InlineMemoryFromGuest(DAddr dest_address, size_t copy_size,
                                            bool already_claimed) {
-    memory_tracker.NoteExternalCpuWrite();
+    memory_tracker.NoteTrackedWrite(dest_address, copy_size);
     if (!already_claimed || ReadChecks()) {
         ClearDownload(dest_address, copy_size);
     }
@@ -5456,7 +5510,7 @@ void BufferCache<P>::InlineMemoryFromGuest(DAddr dest_address, size_t copy_size,
 template <class P>
 void BufferCache<P>::InlineMemoryImplementation(DAddr dest_address, size_t copy_size,
                                                 std::span<const u8> inlined_buffer) {
-    memory_tracker.NoteExternalCpuWrite();
+    memory_tracker.NoteTrackedWrite(dest_address, copy_size);
     ClearDownload(dest_address, copy_size);
     gpu_modified_ranges.Subtract(dest_address, copy_size);
     MarkVertexBuffersStale(dest_address, copy_size);
