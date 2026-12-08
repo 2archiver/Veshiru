@@ -1328,8 +1328,18 @@ void GpuSplit::FlushStateSlow() {
     u64* const entry = Reserve(size);
     entry[0] = static_cast<u64>(Kind::State) | (state_breaks ? HasBreak : 0) |
                (u64{state_break & 0xffff} << 8) | (u64{count} << 32);
-    std::memcpy(entry + 1, state_flags.data(), sizeof(state_flags));
-    std::memcpy(entry + 1 + StateFlagWords, state_writes.data(), size_t{count} * sizeof(u64));
+    for (size_t i = 0; i < StateFlagWords; ++i) {
+        entry[1 + i] = state_flags[i];
+        state_flags[i] = 0;
+    }
+    if (count <= 16) [[likely]] {
+        u64* const dst = entry + 1 + StateFlagWords;
+        for (u32 i = 0; i < count; ++i) {
+            dst[i] = state_writes[i];
+        }
+    } else {
+        std::memcpy(entry + 1 + StateFlagWords, state_writes.data(), size_t{count} * sizeof(u64));
+    }
     Commit(size);
     if (state_anywhere) {
         // A deferred draw the block may issue writes guest memory through the GPU caches only,
@@ -1339,7 +1349,6 @@ void GpuSplit::FlushStateSlow() {
     }
     state_breaks = false;
     state_anywhere = false;
-    state_flags.fill(0);
 }
 
 void GpuSplit::FlushCbDataSlow() {
@@ -1355,7 +1364,14 @@ void GpuSplit::FlushCbDataSlow() {
     entry[0] = static_cast<u64>(Kind::CbData) | (u64{slot_mask} << 16) | (u64{count} << 32);
     std::memcpy(entry + 1, cb_slot_last.data(), sizeof(cb_slot_last));
     entry[size - 1] = 0;
-    std::memcpy(entry + 3, cb_words.data(), size_t{count} * sizeof(u32));
+    if (count <= 32) [[likely]] {
+        auto* const dst = reinterpret_cast<u32*>(entry + 3);
+        for (u32 i = 0; i < count; ++i) {
+            dst[i] = cb_words[i];
+        }
+    } else {
+        std::memcpy(entry + 3, cb_words.data(), size_t{count} * sizeof(u32));
+    }
     Commit(size);
     if (anywhere) {
         NoteCacheWrite();

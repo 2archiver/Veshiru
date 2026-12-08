@@ -1609,11 +1609,12 @@ bool Maxwell3D::WriteBoundConstantBuffer(u32 offset, const void* data, u32 bytes
         }
         return std::memcmp(single_page_ptr, data, bytes) == 0;
     };
+    const bool matches =
+        single_page_ptr != nullptr
+            ? single_page_matches()
+            : memory_manager.ConstantBufferDataMatches(device, data, bytes);
     const bool cached_unchanged =
-        !Tegra::Nx2MayBeGpuWritten(device, bytes) &&
-        (single_page_ptr != nullptr
-             ? single_page_matches()
-             : memory_manager.ConstantBufferDataMatches(device, data, bytes)) &&
+        matches && !Tegra::Nx2MayBeGpuWritten(device, bytes) &&
         memory_manager.IsDeviceRangeCached(device, bytes);
     const bool skip_delta =
         cached_unchanged && (!full_fast_draw || FastDraw::HandleMemoryUnchanged());
@@ -2478,9 +2479,11 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
             : FrontRunOnBack(system, split, fs, engine, start);
     if (!on_back) {
         VideoCommon::Nx2Profile::Scope profile_scope{VideoCommon::Nx2Profile::Zone::Macro};
-        if (auto* channel = Nx2ListIndirect::FindChannel(&native_data_ram);
-            channel != nullptr && !channel->words.empty()) [[unlikely]] {
-            ConcretizeListWords(split, rasterizer, *channel, native_data_ram, engine, start);
+        if (Nx2ListIndirect::HasFrontHolds()) [[unlikely]] {
+            if (auto* channel = Nx2ListIndirect::FindChannel(&native_data_ram);
+                channel != nullptr && !channel->words.empty()) {
+                ConcretizeListWords(split, rasterizer, *channel, native_data_ram, engine, start);
+            }
         }
         const auto parameter_count = fs.parameters.size();
         const auto read = [&](u32 address) {
@@ -2616,7 +2619,9 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
                            engine.native_interpreter.data_ram_writes);
     }
     fs.parameters.clear();
-    FrontFlushInstances(split, fs);
+    if (fs.pending_instances != 0) [[unlikely]] {
+        FrontFlushInstances(split, fs);
+    }
     if (fs.draw_pending) {
         fs.instance_coalesce_ready = false;
         fs.draw_pending = false;

@@ -130,7 +130,10 @@ public:
     Result Execute(Word start, std::vector<Word>& parameters, std::span<Word> data_ram, Read read,
                    Emit emit, Word* last_pc, const FastAccess& fast) {
         State state;
-        state.regs.fill(0);
+        // Direct zero loop avoids MSVC STL's non-inlined _Is_all_bits_zero/memset under /Ob1.
+        for (Word& r : state.regs) {
+            r = 0;
+        }
         state.carry = state.method = state.increment = 0;
         state.loop_count = state.loop_start = state.loop_end = 0;
         state.consumed = 0;

@@ -6,6 +6,10 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cstring>
+#ifdef ARCHITECTURE_x86_64
+#include <emmintrin.h>
+#endif
 
 #include "common/alignment.h"
 #include "common/assert.h"
@@ -37,10 +41,12 @@ std::atomic<size_t> MemoryManager::unique_identifier_generator{};
 
 MemoryManager::MemoryManager(Core::System& system_, MaxwellDeviceMemoryManager& memory_, u64 address_space_bits_, GPUVAddr split_address_, u64 big_page_bits_, u64 page_bits_)
     : system{system_}, memory{memory_}, address_space_bits{address_space_bits_}
-    , split_address{split_address_}, page_bits{page_bits_}, big_page_bits{big_page_bits_}
+    , split_address{split_address_}, page_bits{page_bits_}
+    , unique_identifier{unique_identifier_generator.fetch_add(1, std::memory_order_acq_rel)}
+    , big_page_bits{big_page_bits_}
     , entries{}, big_entries{}
     , page_table{address_space_bits, address_space_bits + page_bits - 38, page_bits != big_page_bits ? page_bits : 0}
-    , kind_map{PTEKind::INVALID}, unique_identifier{unique_identifier_generator.fetch_add(1, std::memory_order_acq_rel)}
+    , kind_map{PTEKind::INVALID}
     , accumulator{}
 {
     address_space_size = 1ULL << address_space_bits;
@@ -279,49 +285,115 @@ void MemoryManager::Unmap(GPUVAddr gpu_addr, std::size_t size) {
     VideoCommon::GpuTrace::NoteGmmuUnmap(*this, gpu_addr, size);
 }
 
+namespace {
+#ifdef _MSC_VER
+__declspec(noinline)
+#else
+[[gnu::noinline]]
+#endif
+void LogOutOfRangeGpuAddress(GPUVAddr gpu_addr, DAddr dev_addr) {
+    LOG_ERROR(HW_GPU, "GPU address {:#x} maps outside the device space, to {:#x}", gpu_addr,
+              dev_addr);
+}
+
+inline void SmallCopyBytes(u8* dst, const void* src_void, std::size_t size) noexcept {
+    const auto* src = static_cast<const u8*>(src_void);
+#ifdef ARCHITECTURE_x86_64
+    if (size <= 256) [[likely]] {
+        if (size >= 16) [[likely]] {
+            std::size_t off = 0;
+            while (off + 16 < size) {
+                _mm_storeu_si128(reinterpret_cast<__m128i*>(dst + off),
+                                 _mm_loadu_si128(reinterpret_cast<const __m128i*>(src + off)));
+                off += 16;
+            }
+            _mm_storeu_si128(
+                reinterpret_cast<__m128i*>(dst + size - 16),
+                _mm_loadu_si128(reinterpret_cast<const __m128i*>(src + size - 16)));
+            return;
+        }
+        if (size >= 8) {
+            u64 a, b;
+            std::memcpy(&a, src, 8);
+            std::memcpy(&b, src + size - 8, 8);
+            std::memcpy(dst, &a, 8);
+            std::memcpy(dst + size - 8, &b, 8);
+            return;
+        }
+        if (size >= 4) {
+            u32 a, b;
+            std::memcpy(&a, src, 4);
+            std::memcpy(&b, src + size - 4, 4);
+            std::memcpy(dst, &a, 4);
+            std::memcpy(dst + size - 4, &b, 4);
+            return;
+        }
+        for (std::size_t i = 0; i < size; ++i) {
+            dst[i] = src[i];
+        }
+        return;
+    }
+#endif
+    std::memcpy(dst, src, size);
+}
+} // Anonymous namespace
+
 std::optional<DAddr> MemoryManager::GpuToCpuAddress(GPUVAddr gpu_addr) const {
     if (!IsWithinGPUAddressRange(gpu_addr)) [[unlikely]] {
         return std::nullopt;
     }
-    // 128-entry direct-mapped thread-local L1d TLB for big-page translations (4 KiB per thread).
-    // Invalidated automatically on any Map/Unmap via map_serial; keyed by unique_identifier + 1.
-    struct alignas(32) BigPageTlbEntry {
+    // Direct-mapped thread-local L1d TLBs for big-page (128 entries, 4 KiB) and small-page
+    // (256 entries, 8 KiB) translations. Invalidated automatically on any Map/Unmap via
+    // map_serial; keyed by unique_identifier + 1.
+    struct alignas(32) PageTlbEntry {
         u64 owner_id{};
         u64 serial{};
-        u64 big_page{};
+        u64 page{};
         DAddr dev_base{};
     };
-    static constexpr size_t TlbSize = 128;
-    thread_local std::array<BigPageTlbEntry, TlbSize> tlb{};
+    static constexpr size_t BigTlbSize = 128;
+    static constexpr size_t SmallTlbSize = 256;
+    thread_local std::array<PageTlbEntry, BigTlbSize> big_tlb{};
+    thread_local std::array<PageTlbEntry, SmallTlbSize> small_tlb{};
     const u64 owner_id = unique_identifier + 1;
     const u64 serial = map_serial.load(std::memory_order_acquire);
     const u64 big_page = gpu_addr >> big_page_bits;
-    BigPageTlbEntry& slot = tlb[static_cast<size_t>((big_page ^ (big_page >> 7)) & (TlbSize - 1))];
-    if (slot.owner_id == owner_id && slot.serial == serial && slot.big_page == big_page) [[likely]] {
-        return slot.dev_base + (gpu_addr & big_page_mask);
+    PageTlbEntry& big_slot =
+        big_tlb[static_cast<size_t>((big_page ^ (big_page >> 7)) & (BigTlbSize - 1))];
+    if (big_slot.owner_id == owner_id && big_slot.serial == serial &&
+        big_slot.page == big_page) [[likely]] {
+        return big_slot.dev_base + (gpu_addr & big_page_mask);
+    }
+    const u64 small_page = gpu_addr >> page_bits;
+    PageTlbEntry& small_slot =
+        small_tlb[static_cast<size_t>((small_page ^ (small_page >> 8)) & (SmallTlbSize - 1))];
+    if (small_slot.owner_id == owner_id && small_slot.serial == serial &&
+        small_slot.page == small_page) {
+        return small_slot.dev_base + (gpu_addr & page_mask);
     }
     DAddr dev_addr;
     if (GetEntry(gpu_addr, true) != EntryType::Mapped) [[unlikely]] {
         if (GetEntry(gpu_addr, false) != EntryType::Mapped)
             return std::nullopt;
-        dev_addr = (DAddr(page_table[PageEntryIndex(gpu_addr, false)]) << cpu_page_bits) +
-                   (gpu_addr & page_mask);
+        const DAddr dev_base = DAddr(page_table[PageEntryIndex(gpu_addr, false)]) << cpu_page_bits;
+        dev_addr = dev_base + (gpu_addr & page_mask);
         if ((dev_addr >> MaxwellDeviceMemoryManager::AS_BITS) != 0) [[unlikely]] {
-            LOG_ERROR(HW_GPU, "GPU address {:#x} maps outside the device space, to {:#x}", gpu_addr,
-                      dev_addr);
+            LogOutOfRangeGpuAddress(gpu_addr, dev_addr);
             return std::nullopt;
+        }
+        if (map_serial.load(std::memory_order_acquire) == serial) [[likely]] {
+            small_slot = PageTlbEntry{owner_id, serial, small_page, dev_base};
         }
         return dev_addr;
     }
     const DAddr dev_base = DAddr(big_page_table_dev[PageEntryIndex(gpu_addr, true)]) << cpu_page_bits;
     dev_addr = dev_base + (gpu_addr & big_page_mask);
     if ((dev_addr >> MaxwellDeviceMemoryManager::AS_BITS) != 0) [[unlikely]] {
-        LOG_ERROR(HW_GPU, "GPU address {:#x} maps outside the device space, to {:#x}", gpu_addr,
-                  dev_addr);
+        LogOutOfRangeGpuAddress(gpu_addr, dev_addr);
         return std::nullopt;
     }
     if (map_serial.load(std::memory_order_acquire) == serial) [[likely]] {
-        slot = BigPageTlbEntry{owner_id, serial, big_page, dev_base};
+        big_slot = PageTlbEntry{owner_id, serial, big_page, dev_base};
     }
     return dev_addr;
 }
@@ -717,7 +789,7 @@ void MemoryManager::WriteConstantBufferData(DAddr device_addr, const void* data,
     VideoCommon::GpuSplit::Get().StampWrite(device_addr, size,
                                             VideoCommon::GpuSplit::Writer::ConstantData);
     if (single_page_ptr != nullptr) [[likely]] {
-        std::memcpy(single_page_ptr, data, size);
+        SmallCopyBytes(single_page_ptr, data, size);
     } else {
         const auto* src = static_cast<const u8*>(data);
         for (DAddr address = device_addr; address < device_addr + size;) {
