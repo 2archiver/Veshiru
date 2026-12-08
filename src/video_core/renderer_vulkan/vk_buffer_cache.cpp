@@ -635,6 +635,10 @@ u64 BufferCacheRuntime::SubmitForHostRead() {
     return scheduler.Flush();
 }
 
+u64 BufferCacheRuntime::SubmitUnlentHostRead() {
+    return scheduler.Flush();
+}
+
 u64 BufferCacheRuntime::QueueForHostRead() {
     const BufferArena::ImmediateScope immediate{arena};
     arena.OutsideRenderPass();
