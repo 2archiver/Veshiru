@@ -121,6 +121,18 @@ template <class DeviceMemory>
     return nullptr;
 }
 
+[[nodiscard]] inline bool SmallBytesEqual(const u8* a, const u8* b, u32 size) noexcept {
+    if (size >= 8) {
+        u64 x0, y0;
+        std::memcpy(&x0, a, sizeof(u64));
+        std::memcpy(&y0, b, sizeof(u64));
+        if (x0 != y0) {
+            return false;
+        }
+    }
+    return std::memcmp(a, b, size) == 0;
+}
+
 template <class Runtime, class DeviceMemory, class Reuse>
 [[nodiscard]] bool BindUniformSlotReusing(Reuse& reuse, typename Reuse::Slot& slot,
                                           Runtime& runtime, DeviceMemory& device_memory,
@@ -157,7 +169,7 @@ template <class Runtime, class DeviceMemory, class Reuse>
     }
     if (direct_ptr != nullptr) [[likely]] {
         const bool same_bytes =
-            slot.size >= size && std::memcmp(slot.bytes.data(), direct_ptr, size) == 0;
+            slot.size >= size && SmallBytesEqual(slot.bytes.data(), direct_ptr, size);
         if (same_bytes && slot.tick == runtime.CurrentTick()) {
             slot.misses = 0;
             slot.direct_cap = Reuse::DirectBinds;

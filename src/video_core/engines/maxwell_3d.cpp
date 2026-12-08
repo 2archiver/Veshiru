@@ -1621,7 +1621,7 @@ bool Maxwell3D::WriteBoundConstantBuffer(u32 offset, const void* data, u32 bytes
         if (full_fast_draw) {
             FastDraw::NoteConstantData(begin, begin + bytes);
         }
-        FastDraw::NoteDeviceData(device, device + bytes);
+        FastDraw::NoteDeviceDataUnchecked(device, device + bytes);
     }
     if (cached_unchanged && VideoCore::g_read_downloads.load(std::memory_order_relaxed) == 0) {
         return true;
@@ -1771,6 +1771,8 @@ struct Maxwell3D::FrontState {
     bool instance_coalesce_ready{};
     /// Coalesced draw.begin(Subsequent) increments while inside an active instance loop macro.
     u32 pending_instances{};
+    /// Cached value of Nx2FastDraw::DynamicStateMask() used to populate method_flags[].fast_draw_param.
+    u8 cached_dynamic_mask{};
     /// Inline TuringMacroJit byte masks (1 = eligible for x64 inline skip / read).
     std::array<u8, Regs::NUM_REGS> fast_skip_mask{};
     std::array<u8, Regs::NUM_REGS> fast_read_mask{};
@@ -2039,12 +2041,14 @@ Maxwell3D::FrontState& Maxwell3D::FrontSlow(Core::System& system, VideoCommon::G
         front->verify = FrontVerifyEnabled();
         front->split_start = split.Starts();
         front_split_start = front->split_start;
+        const u8 dyn_mask = VideoCommon::Nx2FastDraw::DynamicStateMask();
+        front->cached_dynamic_mask = dyn_mask;
         for (u32 method = 0; method < Regs::NUM_REGS; ++method) {
             auto& f = front->method_flags[method];
             f.dirty0 = dirty.tables[0][method];
             f.dirty1 = dirty.tables[1][method];
             f.executable = execution_mask[method];
-            f.fast_draw_param = IsFastDrawParameter(method);
+            f.fast_draw_param = (kFastDrawParamTable[method] & dyn_mask) != 0;
             switch (method) {
             case MAXWELL3D_REG_INDEX(draw.begin):
             case MAXWELL3D_REG_INDEX(draw.end):
@@ -2069,6 +2073,15 @@ Maxwell3D::FrontState& Maxwell3D::FrontSlow(Core::System& system, VideoCommon::G
         macro_params.clear();
         executing_macro = 0;
         front_macros = true;
+    } else {
+        const u8 dyn_mask = VideoCommon::Nx2FastDraw::DynamicStateMask();
+        if (front->cached_dynamic_mask != dyn_mask) [[unlikely]] {
+            front->cached_dynamic_mask = dyn_mask;
+            for (u32 method = 0; method < Regs::NUM_REGS; ++method) {
+                front->method_flags[method].fast_draw_param =
+                    (kFastDrawParamTable[method] & dyn_mask) != 0;
+            }
+        }
     }
     return *front;
 }
@@ -2127,7 +2140,9 @@ void Maxwell3D::FrontWrite(VideoCommon::GpuSplit& split, FrontState& fs, u32 met
         if (fs.regs[method] == argument && fs.shadow[method] == argument) [[likely]] {
             return;
         }
-        FrontFlushInstances(split, fs);
+        if (fs.pending_instances != 0) [[unlikely]] {
+            FrontFlushInstances(split, fs);
+        }
         if (method != MAXWELL3D_REG_INDEX(draw.end) &&
             method != MAXWELL3D_REG_INDEX(vertex_buffer.first) &&
             method != MAXWELL3D_REG_INDEX(vertex_buffer.count) &&
@@ -2138,7 +2153,7 @@ void Maxwell3D::FrontWrite(VideoCommon::GpuSplit& split, FrontState& fs, u32 met
         fs.shadow[method] = argument;
         fs.regs[method] = argument;
         split.StateWrite(this, method, argument, {flags.dirty0, flags.dirty1},
-                         !IsFastDrawParameter(method), fs.draw_pending);
+                         !flags.fast_draw_param, fs.draw_pending);
         fs.sink_pending = false;
         return;
     }
@@ -2179,7 +2194,9 @@ void Maxwell3D::FrontWrite(VideoCommon::GpuSplit& split, FrontState& fs, u32 met
             }
             return;
         }
-        FrontFlushInstances(split, fs);
+        if (fs.pending_instances != 0) [[unlikely]] {
+            FrontFlushInstances(split, fs);
+        }
         if (method != MAXWELL3D_REG_INDEX(draw.end) &&
             method != MAXWELL3D_REG_INDEX(vertex_buffer.first) &&
             method != MAXWELL3D_REG_INDEX(vertex_buffer.count) &&
@@ -2197,7 +2214,9 @@ void Maxwell3D::FrontWrite(VideoCommon::GpuSplit& split, FrontState& fs, u32 met
             return;
         }
     } else {
-        FrontFlushInstances(split, fs);
+        if (fs.pending_instances != 0) [[unlikely]] {
+            FrontFlushInstances(split, fs);
+        }
         if (method == MAXWELL3D_REG_INDEX(draw.begin)) {
             fs.instance_coalesce_ready = (((value >> 26) & 3) == 1);
         } else if (method != MAXWELL3D_REG_INDEX(draw.end) &&
@@ -2508,7 +2527,9 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
                     if (fs.regs[address] == value && fs.shadow[address] == value) [[likely]] {
                         return Emit::Accepted;
                     }
-                    FrontFlushInstances(split, fs);
+                    if (fs.pending_instances != 0) [[unlikely]] {
+                        FrontFlushInstances(split, fs);
+                    }
                     if (address != MAXWELL3D_REG_INDEX(draw.end) &&
                         address != MAXWELL3D_REG_INDEX(vertex_buffer.first) &&
                         address != MAXWELL3D_REG_INDEX(vertex_buffer.count) &&
@@ -2519,12 +2540,14 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
                     fs.shadow[address] = value;
                     fs.regs[address] = value;
                     split.StateWrite(this, address, value, {flags.dirty0, flags.dirty1},
-                                     !IsFastDrawParameter(address), fs.draw_pending);
+                                     !flags.fast_draw_param, fs.draw_pending);
                     fs.sink_pending = false;
                     return Emit::Accepted;
                 }
                 if (flags.fast_cb_data) {
-                    FrontFlushInstances(split, fs);
+                    if (fs.pending_instances != 0) [[unlikely]] {
+                        FrontFlushInstances(split, fs);
+                    }
                     fs.instance_coalesce_ready = false;
                     fs.shadow[address] = value;
                     fs.regs[address] = value;
