@@ -34,7 +34,7 @@ class Nx2RenderFollower {
 public:
     static constexpr std::chrono::nanoseconds DefaultSpin = std::chrono::microseconds{30};
     static constexpr std::chrono::nanoseconds DefaultRenderSpin = std::chrono::microseconds{4};
-    static constexpr size_t DefaultBytes = size_t{4} << 20;
+    static constexpr size_t DefaultBytes = size_t{8} << 20;
     static constexpr size_t Align = 16;
 
     enum class Kind : u8 { Pad, Packet, Lent, Stop, Wake };

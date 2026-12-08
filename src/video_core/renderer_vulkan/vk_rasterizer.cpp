@@ -4833,10 +4833,17 @@ bool RasterizerVulkan::BackTakesInvalidation(std::span<const std::pair<DAddr, Si
     const bool ampere = Tegra::g_nx2_ampere.load(std::memory_order_relaxed);
     const u64 pipe_gen = pipeline_cache.page_filter.Generation();
     const u64 tex_gen = texture_cache.page_filter.Generation();
-    const u64 qry_gen = check_query ? query_cache.page_filter.Generation() : 0;
+    const u64 qry_gen = query_cache.page_filter.Generation();
     const u64 gpu_gen = ampere ? Tegra::Nx2GpuWrittenGeneration() : 0;
-    if (ampere && !ranges.empty() && (already_stamped || !guarding)) {
+    const CleanInvalGens cur_gens{pipe_gen, tex_gen, qry_gen, gpu_gen};
+    if (clean_inval_gens != cur_gens) [[unlikely]] {
+        clean_inval_gens = cur_gens;
+        clean_inval_count = 0;
+        clean_inval_next = 0;
+    }
+    if (ampere && clean_inval_count != 0 && !ranges.empty() && (already_stamped || !guarding)) {
         bool all_cached_clean = true;
+        const u32 count = clean_inval_count;
         for (const auto& range : ranges) {
             if (!valid(range)) {
                 continue;
@@ -4847,10 +4854,8 @@ bool RasterizerVulkan::BackTakesInvalidation(std::span<const std::pair<DAddr, Si
                 break;
             }
             bool found = false;
-            for (const auto& entry : clean_inval_pages) {
-                if (entry.page == page_idx && entry.pipe_gen == pipe_gen &&
-                    entry.tex_gen == tex_gen && entry.gpu_gen == gpu_gen &&
-                    (!check_query || (entry.checked_query && entry.qry_gen == qry_gen))) {
+            for (u32 i = 0; i < count; ++i) {
+                if (clean_inval_pages[i] == page_idx) {
                     found = true;
                     break;
                 }
@@ -4930,7 +4935,7 @@ bool RasterizerVulkan::BackTakesInvalidation(std::span<const std::pair<DAddr, Si
             }
         }
     }
-    if (!first && !may_be_gpu_written && ampere) {
+    if (!first && !may_be_gpu_written && ampere && check_query) {
         for (const auto& range : ranges) {
             if (!valid(range)) {
                 continue;
@@ -4940,30 +4945,19 @@ bool RasterizerVulkan::BackTakesInvalidation(std::span<const std::pair<DAddr, Si
                 continue;
             }
             bool present = false;
-            for (auto& entry : clean_inval_pages) {
-                if (entry.page == page_idx) {
-                    entry = CleanInvalPage{
-                        .page = page_idx,
-                        .pipe_gen = pipe_gen,
-                        .tex_gen = tex_gen,
-                        .qry_gen = qry_gen,
-                        .gpu_gen = gpu_gen,
-                        .checked_query = check_query,
-                    };
+            for (u32 i = 0; i < clean_inval_count; ++i) {
+                if (clean_inval_pages[i] == page_idx) {
                     present = true;
                     break;
                 }
             }
             if (!present) {
-                clean_inval_pages[clean_inval_next++ & (clean_inval_pages.size() - 1)] =
-                    CleanInvalPage{
-                        .page = page_idx,
-                        .pipe_gen = pipe_gen,
-                        .tex_gen = tex_gen,
-                        .qry_gen = qry_gen,
-                        .gpu_gen = gpu_gen,
-                        .checked_query = check_query,
-                    };
+                if (clean_inval_count < clean_inval_pages.size()) {
+                    clean_inval_pages[clean_inval_count++] = page_idx;
+                } else {
+                    clean_inval_pages[clean_inval_next++ & (clean_inval_pages.size() - 1)] =
+                        page_idx;
+                }
             }
         }
     }

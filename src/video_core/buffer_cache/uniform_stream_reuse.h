@@ -114,13 +114,20 @@ template <class Runtime, class DeviceMemory>
     const u8* direct_ptr = nullptr;
     if constexpr (requires(DeviceMemory& dm, u64 addr) { dm.template GetPointer<u8>(addr); }) {
         constexpr u64 PageSize = 4096;
-        if ((device_addr & (PageSize - 1)) + size <= PageSize) [[likely]] {
+        const u64 page_off = device_addr & (PageSize - 1);
+        if (page_off + size <= PageSize) [[likely]] {
             direct_ptr = device_memory.template GetPointer<u8>(device_addr);
+        } else if (const u8* const p0 = device_memory.template GetPointer<u8>(device_addr)) {
+            const u64 first_chunk = PageSize - page_off;
+            const u8* const p1 = device_memory.template GetPointer<u8>(device_addr + first_chunk);
+            if (p1 == p0 + first_chunk) [[likely]] {
+                direct_ptr = p0;
+            }
         }
     }
     if (slot.direct != 0) {
         // Keeps use the allocation, not its CPU copy. The next comparison and the verifier
-        // still need the previous bind's bytes.
+        // still need the previous bind's bytes. Never read back from `span` (write-combined BAR).
         const bool snapshot = --slot.direct == 0 || verify_keeps;
         slot.size = size;
         const std::span<u8> span = runtime.BindMappedUniformBuffer(stage, binding_index, size);
@@ -129,11 +136,11 @@ template <class Runtime, class DeviceMemory>
             if (snapshot) {
                 std::memcpy(slot.bytes.data(), direct_ptr, size);
             }
+        } else if (snapshot) {
+            device_memory.ReadBlockUnsafe(device_addr, slot.bytes.data(), size);
+            std::memcpy(span.data(), slot.bytes.data(), size);
         } else {
             device_memory.ReadBlockUnsafe(device_addr, span.data(), size);
-            if (snapshot) {
-                std::memcpy(slot.bytes.data(), span.data(), size);
-            }
         }
         slot.ref = runtime.LastStreamUniformRef();
         slot.tick = runtime.CurrentTick();
@@ -150,17 +157,18 @@ template <class Runtime, class DeviceMemory>
                     u32{slot.direct_cap} * 2, Reuse::DirectBindsMax));
             }
         }
+        const bool keep_copy = !enter_direct || verify_keeps;
         const std::span<u8> span = runtime.BindMappedUniformBuffer(stage, binding_index, size);
         if (direct_ptr != nullptr) [[likely]] {
             std::memcpy(span.data(), direct_ptr, size);
-            if (!enter_direct || verify_keeps) {
+            if (keep_copy) {
                 std::memcpy(slot.bytes.data(), direct_ptr, size);
             }
+        } else if (keep_copy) {
+            device_memory.ReadBlockUnsafe(device_addr, slot.bytes.data(), size);
+            std::memcpy(span.data(), slot.bytes.data(), size);
         } else {
             device_memory.ReadBlockUnsafe(device_addr, span.data(), size);
-            if (!enter_direct || verify_keeps) {
-                std::memcpy(slot.bytes.data(), span.data(), size);
-            }
         }
         slot.ref = runtime.LastStreamUniformRef();
         slot.tick = runtime.CurrentTick();

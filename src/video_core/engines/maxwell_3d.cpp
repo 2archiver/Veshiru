@@ -1884,10 +1884,24 @@ void Maxwell3D::FrontCaptureMmeWrite(const FrontState& fs, u32 method, u32 value
 void Maxwell3D::FrontWrite(VideoCommon::GpuSplit& split, FrontState& fs, u32 method,
                            u32 argument, bool is_last_call, bool from_macro) {
     namespace Profile = VideoCommon::Nx2Profile;
+    const auto flags = fs.method_flags[method];
+    if (flags.fast_state && fs.state_blocks && fs.skip_same && !fs.verify &&
+        (fs.control == Regs::ShadowRamControl::Track ||
+         fs.control == Regs::ShadowRamControl::TrackWithFilter) &&
+        !Profile::Enabled() && !VideoCommon::MmeCapture::active) [[likely]] {
+        if (fs.regs[method] == argument && fs.shadow[method] == argument) [[likely]] {
+            return;
+        }
+        fs.shadow[method] = argument;
+        fs.regs[method] = argument;
+        split.StateWrite(this, method, argument, {flags.dirty0, flags.dirty1},
+                         !flags.fast_draw_param, fs.draw_pending);
+        fs.sink_pending = false;
+        return;
+    }
     // As ProcessShadowRam does on the back. A register a macro the back ran may have written is
     // the front's again, and its write is sent even if the front's copies hold the value.
     u32 value = argument;
-    const auto flags = fs.method_flags[method];
     bool shadow_kept = !(flags.back_owned && FrontTakeOver(split, fs, method));
     if (fs.control == Regs::ShadowRamControl::Track ||
         fs.control == Regs::ShadowRamControl::TrackWithFilter) {
