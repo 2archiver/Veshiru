@@ -3270,12 +3270,15 @@ bool RasterizerVulkan::TryUnlendClear(u32 layer_count) {
             .view = maxwell3d->render_view_writes->Pack(*maxwell3d, true),
             .layer_count = layer_count,
         };
-        // The packet raised the forwarded flags: GPURender consumes them on the view. Shaders
-        // stays: the back's next pipeline lookup consumes it (ShaderCache::RefreshStages), and a
-        // clear runs none, so dropping it kept the previous draw's shaders.
+        // The packet raised the forwarded flags: GPURender consumes them on the view. Shaders,
+        // VertexBuffers and VertexInput stay on the back: the next draw's pipeline lookup,
+        // BufferCache::UpdateVertexBuffers and SetVertexRepackLayout consume them there, and a
+        // clear runs none of those, so dropping them kept stale shaders or vertex buffers.
         static const View::Flags taken = [] {
             View::Flags flags = View::Forwarded();
             flags.reset(VideoCommon::Dirty::Shaders);
+            flags.reset(VideoCommon::Dirty::VertexBuffers);
+            flags.reset(Dirty::VertexInput);
             return flags;
         }();
         maxwell3d->dirty.flags &= ~taken;
