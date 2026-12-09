@@ -6515,6 +6515,9 @@ void RasterizerVulkan::TickFrameBackFull() {
 }
 
 void RasterizerVulkan::TickFrameBackLight() {
+    OnBackFrameBoundary();
+    buffer_cache_runtime.Nx2Slots().LandDone(
+        std::bind_front(&RasterizerVulkan::Nx2LandOwedWord, this));
     bool need_full = VideoCore::Nx2Debug::HasRequests();
     if (!need_full) {
         std::scoped_lock lock{buffer_cache.mutex};

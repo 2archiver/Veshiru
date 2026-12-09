@@ -988,6 +988,10 @@ public:
         return on_back_thread && render_terminal_draw &&
                render_posting.load(std::memory_order_relaxed);
     }
+    [[nodiscard]] bool CanPostRenderCallback() const {
+        return on_back_thread && render_follower.has_value() &&
+               render_posting.load(std::memory_order_relaxed);
+    }
     /// Lets the debug server stop and resume posting draws to a running follower, so one scene
     /// can be timed both ways. Returns the previous state.
     bool SetRenderPosting(bool on) {
@@ -1003,6 +1007,15 @@ public:
     template <typename Packet>
     void PostRender(Packet&& packet) {
         ASSERT(CanPostRender());
+        if (render_follower->Post(back_entry_start, std::forward<Packet>(packet))) {
+            CheckRenderLocks();
+        }
+    }
+    /// The back, outside a terminal draw (e.g. async composite from RequestSyncOperation): posts
+    /// a callback into GPURender's follower ring in order without parking GPUBack.
+    template <typename Packet>
+    void PostRenderCallback(Packet&& packet) {
+        ASSERT(CanPostRenderCallback());
         if (render_follower->Post(back_entry_start, std::forward<Packet>(packet))) {
             CheckRenderLocks();
         }
