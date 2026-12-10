@@ -40,13 +40,15 @@ constexpr Instruction Ast(u32 index, u32 address, u32 value, u32 components, boo
 
 class VertexEnvironment final : public Shader::Environment {
 public:
-    explicit VertexEnvironment(std::span<const u64> code_) : code{code_} {
-        stage = Shader::Stage::VertexB;
+    explicit VertexEnvironment(std::span<const u64> code_,
+                               Shader::Stage stage_ = Shader::Stage::VertexB)
+        : code{code_} {
+        stage = stage_;
         is_proprietary_driver = true;
         std::memset(&sph, 0, sizeof(sph));
         sph.common0.sph_type.Assign(1);
         sph.common0.version.Assign(3);
-        sph.common0.shader_type.Assign(1);
+        sph.common0.shader_type.Assign(stage == Shader::Stage::VertexB ? 1 : stage == Shader::Stage::TessellationControl ? 2 : 3);
         sph.vtg.imap_generic_vector[0] = 0x0f;  // generic 0 in
         sph.vtg.omap_systemb.raw = 0xf0;        // position out
         sph.vtg.omap_generic_vector[0] = 0xf0;  // generic 1 out
@@ -152,4 +154,25 @@ TEST_CASE("Ampere attribute indexing stays rejected outside .PHYS", "[video_core
                                  Shader::Ampere::TessellationStage::Control));
     REQUIRE(LowerToMaxwell(control_store, false, false, {},
                            Shader::Ampere::TessellationStage::Evaluation));
+}
+
+TEST_CASE("Maxwell indexed attribute stores stay refused in tessellation control shaders",
+          "[video_core][ampere]") {
+    // Their outputs are per-invocation arrays, which the indexed store does not index.
+    const auto lowered = LowerToMaxwell(std::array{Al2p(16, 7, 0x80), Ast(16, 0, 0, 1, true), Exit},
+                                        false, false, {},
+                                        Shader::Ampere::TessellationStage::Evaluation);
+    REQUIRE(lowered);
+    const auto translate = [&](Shader::Stage stage) {
+        VertexEnvironment env{lowered.instructions, stage};
+        Shader::ObjectPool<Shader::Maxwell::Flow::Block> flow_pool;
+        Shader::Maxwell::Flow::CFG cfg{env, flow_pool, Shader::Maxwell::Location{0x50}};
+        Shader::ObjectPool<IR::Inst> inst_pool;
+        Shader::ObjectPool<IR::Block> block_pool;
+        return Shader::Maxwell::TranslateProgram(inst_pool, block_pool, env, cfg,
+                                                 Shader::HostTranslateInfo{})
+            .info.stores_indexed_attributes;
+    };
+    REQUIRE(translate(Shader::Stage::TessellationEval));
+    REQUIRE_THROWS(translate(Shader::Stage::TessellationControl));
 }
