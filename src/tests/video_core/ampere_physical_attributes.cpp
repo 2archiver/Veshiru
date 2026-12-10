@@ -147,4 +147,9 @@ TEST_CASE("Ampere attribute indexing stays rejected outside .PHYS", "[video_core
          }) {
         REQUIRE_FALSE(LowerToMaxwell(std::array{Al2p(16, 7, 0x80), invalid, Exit}));
     }
+    const std::array control_store{Al2p(16, 7, 0x80), Ast(16, 0, 0, 1, true), Exit};
+    REQUIRE_FALSE(LowerToMaxwell(control_store, false, false, {},
+                                 Shader::Ampere::TessellationStage::Control));
+    REQUIRE(LowerToMaxwell(control_store, false, false, {},
+                           Shader::Ampere::TessellationStage::Evaluation));
 }
