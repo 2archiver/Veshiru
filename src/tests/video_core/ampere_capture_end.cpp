@@ -134,3 +134,23 @@ TEST_CASE("Ampere jump table capture still ends at its unpredicated closing bran
     CHECK(lowered.source_size == 4 * sizeof(Instruction));
     CHECK(Capture(std::array{brx, SelfBranch}) == std::pair{Result::Complete, 1u});
 }
+
+TEST_CASE("Ampere closing self-branch ends a loop whose exits are predicated",
+          "[video_core][ampere][capture]") {
+    const Instruction predicated_exit{{0x094d, 0, 0x03800000, 0}};
+    const Instruction loop_back{{0x7947, 0xffffffd0, 0x0383ffff, 0}};
+    const std::array code{Nop, predicated_exit, loop_back, SelfBranch, Nop, InvalidBranch};
+    CHECK(Capture(code) == std::pair{Result::Complete, 3u});
+    const auto lowered = LowerToMaxwell(code);
+    INFO(lowered.error);
+    REQUIRE(static_cast<bool>(lowered));
+    CHECK(lowered.source_size == 4 * sizeof(Instruction));
+}
+
+TEST_CASE("Ampere uniform-register FSEL (0xc08) lowers cleanly",
+          "[video_core][ampere]") {
+    const Instruction fsel_ur{{0x20207c08, 0x00000005, 0x08800000, 0x000fca00}};
+    const auto lowered = LowerToMaxwell(std::array{fsel_ur, Exit});
+    INFO(lowered.error);
+    REQUIRE(static_cast<bool>(lowered));
+}
