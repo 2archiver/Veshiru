@@ -149,19 +149,19 @@ TEST_CASE("Ampere attribute indexing stays rejected outside .PHYS", "[video_core
          }) {
         REQUIRE_FALSE(LowerToMaxwell(std::array{Al2p(16, 7, 0x80), invalid, Exit}));
     }
-    const std::array control_store{Al2p(16, 7, 0x80), Ast(16, 0, 0, 1, true), Exit};
-    REQUIRE_FALSE(LowerToMaxwell(control_store, false, false, {},
-                                 Shader::Ampere::TessellationStage::Control));
-    REQUIRE(LowerToMaxwell(control_store, false, false, {},
-                           Shader::Ampere::TessellationStage::Evaluation));
+    for (const auto stage : {Shader::Ampere::TessellationStage::Control,
+                             Shader::Ampere::TessellationStage::Evaluation}) {
+        for (const auto access : {Ald(0, 16, 0, 1, true), Ast(16, 0, 0, 1, true)}) {
+            REQUIRE_FALSE(LowerToMaxwell(std::array{Al2p(16, 7, 0x80), access, Exit}, false,
+                                         false, {}, stage));
+        }
+    }
 }
 
 TEST_CASE("Maxwell indexed attribute stores stay refused in tessellation control shaders",
           "[video_core][ampere]") {
     // Their outputs are per-invocation arrays, which the indexed store does not index.
-    const auto lowered = LowerToMaxwell(std::array{Al2p(16, 7, 0x80), Ast(16, 0, 0, 1, true), Exit},
-                                        false, false, {},
-                                        Shader::Ampere::TessellationStage::Evaluation);
+    const auto lowered = LowerToMaxwell(std::array{Al2p(16, 7, 0x80), Ast(16, 0, 0, 1, true), Exit});
     REQUIRE(lowered);
     const auto translate = [&](Shader::Stage stage) {
         VertexEnvironment env{lowered.instructions, stage};

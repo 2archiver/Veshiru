@@ -3170,9 +3170,9 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
             const bool tessellation_coordinates =
                 tessellation_stage == TessellationStage::Evaluation && opcode == 0x321 &&
                 !patch && address >= 0x2f0 && address + components * 4 <= 0x2f8;
-            // Control shader outputs are per-invocation arrays, which the indexed store does not index.
+            // The SPIR-V indexed attribute helpers take no invocation or vertex in tessellation stages.
             if ((physical && (patch || address != 0 || indexing == 255 ||
-                              (opcode == 0x322 && tessellation_stage == TessellationStage::Control))) ||
+                              tessellation_stage != TessellationStage::None)) ||
                 (patch && tessellation_stage == TessellationStage::None) ||
                 (output && ((!patch && !tessellation_coordinates) || opcode != 0x321)) ||
                 (patch && opcode == 0x321 &&
