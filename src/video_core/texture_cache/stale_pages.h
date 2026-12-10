@@ -163,10 +163,11 @@ public:
 
     template <typename OnRun>
     void Mark(DAddr addr, u64 size, OnRun&& on_run) {
-        if (size == 0 || addr > (std::numeric_limits<DAddr>::max)() - size) {
+        constexpr DAddr max_addr = StalePages::MAX_PAGES << PAGE_BITS;
+        if (size == 0 || addr >= max_addr) {
             return;
         }
-        const DAddr end = addr + size;
+        const DAddr end = addr + (std::min<u64>)(size, max_addr - addr);
         const DAddr full_first = (addr + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
         const DAddr full_end = end & ~(PAGE_SIZE - 1);
 
@@ -184,10 +185,11 @@ public:
 
     template <typename OnRun>
     void Clear(DAddr addr, u64 size, OnRun&& on_run) {
-        if (Empty() || size == 0 || addr > (std::numeric_limits<DAddr>::max)() - size) {
+        constexpr DAddr max_addr = StalePages::MAX_PAGES << PAGE_BITS;
+        if (Empty() || size == 0 || addr >= max_addr) {
             return;
         }
-        const DAddr end = addr + size;
+        const DAddr end = addr + (std::min<u64>)(size, max_addr - addr);
         const DAddr first_page = addr & ~(PAGE_SIZE - 1);
         const DAddr last_page_end = (end + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
         const DAddr full_first = (addr + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);

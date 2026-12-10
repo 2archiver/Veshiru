@@ -3199,8 +3199,7 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
             break;
         }
         case 0x307: case 0xb07: { // FRND.F32, round to an integral floating-point value (0xb07: cbuf)
-            if (opcode == 0x307 &&
-                (insn.words[2] == 0x00100800 || insn.words[2] == 0x0010c800)) {
+            if (opcode == 0x307 && (insn.words[2] & ~0xc000U) == 0x00100800U) {
                 if (insn.Bits(24, 8) || (insn.words[1] & ~0x100000ffU) ||
                     (insn.words[3] & 0xc00001ffU))
                     return fail(index, "native half round mode");
@@ -3530,6 +3529,19 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
                 // USHF.R.U64 URd, URlow, URs, URhigh: the low word of URhigh:URlow >> URs, as 0x219
                 // (Drag x Drive: @UP3 USHF.R.U64 UR33, UR32, UR34, UR33).
                 right_shift_u64_low(dst, low, high, shift);
+                break;
+            }
+            if (low == 255 && !(insn.words[1] & ~0xffU) && dst != ~0U && dst != 255 &&
+                shift != ~0U && high != ~0U && (insn.words[2] & ~0x8ffU) == 0x08011400U &&
+                !(insn.words[3] & 0xc00001ffU)) {
+                // USHF.R.S32[.W].HI URd, URZ, URs, URhigh: signed right shift, as 0x219
+                // (Metroid Prime 4 NS2: USHF.R.S32.W.HI UR5, URZ, UR5, UR6).
+                const bool wrap = insn.Bits(75, 1) != 0;
+                if (!wrap)
+                    emit(0x3820000000000000ULL | predicate | 250 | (u64{shift} << 8) |
+                         (u64{31} << 20) | (u64{7} << 39));
+                emit(0x5c28000000000000ULL | predicate | dst | (u64{high} << 8) |
+                     (u64{wrap ? shift : 250U} << 20) | (u64{1} << 39) | (u64{1} << 48));
                 break;
             }
             if (dst == ~0U || dst == 255 || low == ~0U || shift == ~0U || high == ~0U ||

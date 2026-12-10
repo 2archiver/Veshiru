@@ -2019,7 +2019,7 @@ TEST_CASE("SoftwareBlitEngine reports native ranges only for complete nonempty b
 
     SECTION("Empty copy reports nothing") {
         auto src = make_surface(0x100000, 64, 64);
-        auto dst = make_surface(0x110000, 64, 64);
+        auto dst = make_surface(0x108000, 64, 64);
         Tegra::Engines::Fermi2D::Config cfg{};
         cfg.operation = Tegra::Engines::Fermi2D::Operation::SrcCopy;
         std::pair<GPUVAddr, size_t> written{0xDEAD, 0xBEEF};
@@ -2030,7 +2030,7 @@ TEST_CASE("SoftwareBlitEngine reports native ranges only for complete nonempty b
 
     SECTION("Partial 4x1 copy into a 256x8 destination does not report the untouched 8 KiB band") {
         auto src = make_surface(0x100000, 256, 8);
-        auto dst = make_surface(0x110000, 256, 8);
+        auto dst = make_surface(0x108000, 256, 8);
         Tegra::Engines::Fermi2D::Config cfg{};
         cfg.operation = Tegra::Engines::Fermi2D::Operation::SrcCopy;
         cfg.src_x1 = 4;
@@ -2044,7 +2044,7 @@ TEST_CASE("SoftwareBlitEngine reports native ranges only for complete nonempty b
 
     SECTION("Complete 64x8 copy reports its exact 2048-byte native span") {
         auto src = make_surface(0x100000, 64, 8);
-        auto dst = make_surface(0x110000, 64, 8);
+        auto dst = make_surface(0x108000, 64, 8);
         Tegra::Engines::Fermi2D::Config cfg{};
         cfg.operation = Tegra::Engines::Fermi2D::Operation::SrcCopy;
         cfg.src_x1 = 64;
@@ -2053,7 +2053,7 @@ TEST_CASE("SoftwareBlitEngine reports native ranges only for complete nonempty b
         cfg.dst_y1 = 8;
         std::pair<GPUVAddr, size_t> written{};
         REQUIRE(blitter.Blit(src, dst, cfg, &written));
-        CHECK(written.first == 0x110000);
+        CHECK(written.first == 0x108000);
         CHECK(written.second == 2048);
     }
 }
