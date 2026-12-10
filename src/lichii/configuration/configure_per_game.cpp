@@ -1111,10 +1111,12 @@ void ConfigurePerGame::BuildSettings() {
               QStringLiteral("nextendo_sync_core_note")},
              tr("System")},
         });
+    // As at boot: without a catalogue a Switch 1 title stays locked until the download decides.
+    const auto nextendo_catalog = Common::Nextendo::LoadCachedGameCatalog();
     if (Common::Nextendo::OnlinePlayActive() &&
-        Common::Nextendo::IsTitleSupported(
-            Common::Nextendo::LoadCachedGameCatalog().value_or(Common::Nextendo::GameCatalog{}),
-            title_id)) {
+        ((!nextendo_catalog && (title_id >> 56) != 0x04) ||
+         Common::Nextendo::IsTitleSupported(
+             nextendo_catalog.value_or(Common::Nextendo::GameCatalog{}), title_id))) {
         const auto note = ConfigureNetwork::ClockOverrideNote();
         settings_page->AddAdvancedNote(system_category, QStringLiteral("nextendo_cpu_clock_note"),
                                        note);
