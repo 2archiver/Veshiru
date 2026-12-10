@@ -1685,6 +1685,81 @@ TEST_CASE("A hinted Xenoblade colour cube array prefers the authoritative GPU im
     }
 }
 
+TEST_CASE("Zelda NS2E retires native layout override after guest CPU writes",
+          "[video_core][texture_cache][gob_layout]") {
+    using namespace Tegra::Texture;
+    Fixture f;
+    const u64 program_id = Settings::GetCurrentProgramID();
+    SCOPE_EXIT { Settings::SetCurrentProgramID(program_id); };
+    Settings::SetCurrentProgramID(VideoCommon::TotkNs2eProgramId);
+
+    TICEntry tic{};
+    tic.address_low = 0x100000;
+    tic.format.Assign(TextureFormat::A8B8G8R8);
+    tic.r_type.Assign(ComponentType::UNORM);
+    tic.g_type.Assign(ComponentType::UNORM);
+    tic.b_type.Assign(ComponentType::UNORM);
+    tic.a_type.Assign(ComponentType::UNORM);
+    tic.texture_type.Assign(TextureType::Texture2D);
+    tic.header_version.Assign(TICHeaderVersion::BlockLinear);
+    tic.width_minus_one.Assign(63);
+    tic.height_minus_1.Assign(63);
+
+    VideoCommon::ImageInfo native{tic};
+    native.native_tiling = true;
+    const size_t guest_size = VideoCommon::CalculateGuestSizeInBytes(native);
+    const DAddr cpu_addr = *f.memory->GpuToCpuAddress(tic.Address());
+    const auto id = Access::Insert(*f.cache, native, tic.Address(), cpu_addr);
+    Access::WriteGpu(*f.cache, id, {});
+
+    tic.load_store_hint.Assign(1);
+    REQUIRE_FALSE(f.cache->UsesMaxwellGobLayoutAt(tic.Address(), guest_size));
+    REQUIRE(Access::ImageForView(*f.cache, tic) == id);
+
+    SECTION("Guest replacement clears native override while old image is still cached") {
+        f.runtime.allow_cpu_uploads = true;
+        f.cache->WriteMemory(cpu_addr, guest_size);
+
+        CHECK(f.cache->UsesMaxwellGobLayoutAt(tic.Address(), guest_size));
+        const auto hinted_id = Access::ImageForView(*f.cache, tic);
+        REQUIRE(hinted_id);
+        CHECK(hinted_id != id);
+        CHECK(Access::Info(*f.cache, hinted_id).maxwell_gob_layout);
+        CHECK_FALSE(Access::Info(*f.cache, hinted_id).native_tiling);
+    }
+
+    SECTION("Guest replacement clears native override for views, DMA, and deletion") {
+        f.runtime.allow_cpu_uploads = true;
+        f.cache->WriteMemory(cpu_addr, guest_size);
+
+        CHECK(f.cache->UsesMaxwellGobLayoutAt(tic.Address(), guest_size));
+        Access::Delete(*f.cache, id);
+        CHECK(f.cache->UsesMaxwellGobLayoutAt(tic.Address(), guest_size));
+
+        const auto hinted_id = Access::ImageForView(*f.cache, tic);
+        REQUIRE(hinted_id);
+        CHECK(Access::Info(*f.cache, hinted_id).maxwell_gob_layout);
+        CHECK_FALSE(Access::Info(*f.cache, hinted_id).native_tiling);
+    }
+
+    SECTION("Flushed GPU-written target keeps native order across deletion until overwritten") {
+        f.runtime.allow_cpu_uploads = true;
+        Access::Image(*f.cache, id).flags &= ~VideoCommon::ImageFlagBits::GpuModified;
+        CHECK_FALSE(f.cache->UsesMaxwellGobLayoutAt(tic.Address(), guest_size));
+
+        Access::Delete(*f.cache, id);
+        CHECK_FALSE(f.cache->UsesMaxwellGobLayoutAt(tic.Address(), guest_size));
+
+        const auto native_again = Access::ImageForView(*f.cache, tic);
+        REQUIRE(native_again);
+        CHECK_FALSE(Access::Info(*f.cache, native_again).maxwell_gob_layout);
+        CHECK(Access::Info(*f.cache, native_again).native_tiling);
+
+        f.cache->WriteMemory(cpu_addr, guest_size);
+        CHECK(f.cache->UsesMaxwellGobLayoutAt(tic.Address(), guest_size));
+    }
+}
+
 TEST_CASE("Xenoblade hints the rest of its colour formats in the Maxwell GOB order",
           "[video_core][texture_cache][gob_layout]") {
     using namespace VideoCommon;
