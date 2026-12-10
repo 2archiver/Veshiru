@@ -7081,6 +7081,12 @@ bool AccelerateDMA::UsesMaxwellGobLayout(GPUVAddr address, size_t size) {
     return texture_cache.UsesMaxwellGobLayoutAt(address, size);
 }
 
+void AccelerateDMA::MarkNativeLayout(GPUVAddr address, size_t size) {
+    RENDER_LEND(MarkNativeLayout(address, size))
+    std::scoped_lock lock{texture_cache.mutex};
+    texture_cache.MarkNativeOrderAt(address, size);
+}
+
 template <typename F>
 void RasterizerVulkan::RecordDynamic(F&& command, std::source_location location) {
     if (dynamic_commands != nullptr) {

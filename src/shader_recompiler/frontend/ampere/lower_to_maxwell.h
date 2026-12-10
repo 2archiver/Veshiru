@@ -1449,9 +1449,10 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
             const s32 offset = static_cast<s32>(insn.Bits(40, 24) << 8) >> 8;
             // U64 (2) and S64 (5) take an aligned register pair; F32 (3) only adds.
             const bool wide = type == 2 || type == 5;
+            const u32 data = insn.Bits(32, 8);
             if ((insn.words[2] & ~variable) != mode || type == 4 || type > 5 ||
-                (type == 3 && operation != 0) || (wide && (insn.Bits(32, 8) & 1)) ||
-                insn.Bits(32, 8) >= 250)
+                (type == 3 && operation != 0) ||
+                (wide ? ((data & 1) || data >= 250) : (data != 255 && data >= 250)))
                 return fail(index, "native global reduction mode");
             const u32 address = uniform_address ? uniform_register(insn.Bits(64, 6))
                                                 : insn.Bits(24, 8);
@@ -3069,10 +3070,13 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
                     if (i < in_a) return source_a == 255 ? 255U : source_a + i;
                     return source_b == 255 ? 255U : source_b + (i - in_a);
                 };
-                if ((source_a != 255 && source_a + in_a > 246) ||
-                    (count > in_a && source_b != 255 && source_b + (count - in_a) > 246))
+                const u32 limit = uses_uniform_bank ? high_uniform_base : 246U;
+                if ((source_a != 255 && source_a + in_a > limit) ||
+                    (count > in_a && source_b != 255 && source_b + (count - in_a) > limit))
                     return false;
                 const u32 texture_handle = opcode == 0x361 ? value(coordinates) : handle;
+                // 0xf60 passes a uniform-bank register (high_uniform_base..245); 0x361's GPR
+                // handle is already bounded by `limit` above.
                 if (bindless && texture_handle >= 246) return false;
                 // A second descriptor buffer is read bindless: TEX.B takes the handle, loaded from
                 // that buffer, as its first meta register.
@@ -4230,8 +4234,11 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
             const s64 relative = static_cast<s64>(raw << 14) >> 14;
             const s64 target = s64{index} * 16 + 16 + relative;
             if (target < 0 || target % 16) return fail(index, "native branch destination alignment");
-            const bool no_prior_target_at_or_past = std::ranges::none_of(
-                relocations, [index](const Relocation& relocation) {
+            const bool self_branch_candidate = target == s64{index} * 16 && native_predicate == 7 &&
+                                               branch_predicate == (u64{7} << 16);
+            const bool no_prior_target_at_or_past =
+                self_branch_candidate &&
+                std::ranges::none_of(relocations, [index](const Relocation& relocation) {
                     return relocation.target >= index;
                 });
             relocations.push_back({static_cast<u32>(result.instructions.size()), target / 16});
@@ -4239,8 +4246,7 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
             const bool unreachable_after_predicated_exit =
                 predicated_exit_seen && after_unconditional_backward_branch &&
                 no_prior_target_at_or_past && last_reconvergence_target < target;
-            if (target == s64{index} * 16 && native_predicate == 7 &&
-                branch_predicate == (u64{7} << 16) &&
+            if (self_branch_candidate &&
                 (computed_branch ||
                  ((exit_seen || unreachable_after_predicated_exit) &&
                   last_reconvergence_target <= target &&

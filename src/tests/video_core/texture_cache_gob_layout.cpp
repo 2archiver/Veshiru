@@ -1757,6 +1757,10 @@ TEST_CASE("Zelda NS2E retires native layout override after guest CPU writes",
 
         f.cache->WriteMemory(cpu_addr, guest_size);
         CHECK(f.cache->UsesMaxwellGobLayoutAt(tic.Address(), guest_size));
+
+        // Software DMA writing native bytes restores native provenance after WriteMemory.
+        f.cache->MarkNativeOrderAt(tic.Address(), guest_size);
+        CHECK_FALSE(f.cache->UsesMaxwellGobLayoutAt(tic.Address(), guest_size));
     }
 
     SECTION("Partial CPU write to a sparse-tiles target keeps native order until fully replaced") {

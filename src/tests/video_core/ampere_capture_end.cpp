@@ -154,3 +154,32 @@ TEST_CASE("Ampere uniform-register FSEL (0xc08) lowers cleanly",
     INFO(lowered.error);
     REQUIRE(static_cast<bool>(lowered));
 }
+
+TEST_CASE("Ampere scalar RED allows RZ data operand while 64-bit RED rejects odd/RZ",
+          "[video_core][ampere]") {
+    // RED.E.AND.U32.STRONG.GPU [R12], RZ (type=0, op=3 AND, data=255)
+    const Instruction red_u32_rz{{0x0cff798e, 0x000000ff, 0x0190e100, 0x000fea00}};
+    const auto ok = LowerToMaxwell(std::array{red_u32_rz, Exit});
+    INFO(ok.error);
+    REQUIRE(static_cast<bool>(ok));
+
+    // RED.E.ADD.U64.STRONG.GPU [R12], RZ (type=2, op=0 ADD, data=255) must still be rejected
+    const Instruction red_u64_rz{{0x0cff798e, 0x000000ff, 0x0010e500, 0x000fea00}};
+    CHECK_FALSE(static_cast<bool>(LowerToMaxwell(std::array{red_u64_rz, Exit})));
+}
+
+TEST_CASE("Ampere 5-value TEX guards expanded Rb span against uniform register bank",
+          "[video_core][ampere]") {
+    // Use a uniform instruction so uses_uniform_bank is true (UR0 at R216).
+    const Instruction use_ur{{0x20207c08, 0x00000005, 0x08800000, 0x000fca00}};
+    // TEX.LL.DC.ARRAY_2D (0xb60): Ra=4 (3 coords), Rb=214 or 215 (2 meta regs: LOD + ref).
+    // dim=5 (ARRAY_2D: bits 61..63 = 5 -> 0xa0000000), second_dest=0xff, mask=1 (bits 72..75),
+    // dc=1 (bit 78 -> 0x4000), bits 81..83 = 7 (0x000e0000), lod=2 (LL: bits 87..89 -> 0x01000000).
+    const auto make_tex = [](u32 rb) {
+        return Instruction{{0x04007b60, 0xa0000000U | rb, 0x010e41ffU, 0x000fea00}};
+    };
+    const auto ok = LowerToMaxwell(std::array{use_ur, make_tex(214), Exit});
+    INFO(ok.error);
+    REQUIRE(static_cast<bool>(ok));
+    CHECK_FALSE(static_cast<bool>(LowerToMaxwell(std::array{use_ur, make_tex(215), Exit})));
+}

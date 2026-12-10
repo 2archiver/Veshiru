@@ -619,6 +619,9 @@ public:
     /// there; a native GPU-written image anywhere in the range keeps the native order.
     [[nodiscard]] bool UsesMaxwellGobLayoutAt(GPUVAddr gpu_addr, size_t size);
 
+    /// Mark `[gpu_addr, gpu_addr + size)` as holding native-order bytes after a software DMA write.
+    void MarkNativeOrderAt(GPUVAddr gpu_addr, size_t size);
+
     [[nodiscard]] bool IsRescaling() const noexcept;
 
     [[nodiscard]] bool IsRescaling(const ImageViewBase& image_view) const noexcept;
