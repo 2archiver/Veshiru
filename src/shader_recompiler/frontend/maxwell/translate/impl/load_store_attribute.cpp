@@ -108,9 +108,6 @@ void TranslatorVisitor::AST(u64 insn) {
         BitField<47, 2, Size> size;
     } const ast{insn};
 
-    if (ast.index_reg != IR::Reg::RZ) {
-        throw NotImplementedException("Indexed store");
-    }
     const u64 offset{ast.absolute_offset.Value()};
     if (offset % 4 != 0) {
         throw NotImplementedException("Unaligned absolute offset {}", offset);
