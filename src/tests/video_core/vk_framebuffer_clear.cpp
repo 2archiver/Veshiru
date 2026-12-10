@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstring>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
@@ -215,4 +216,92 @@ TEST_CASE("A masked colour clear writes only its guest slot",
     const auto texels = ReadTargets(h, {&slot0, &slot2});
     CHECK(texels[0] == Texel{0, 0, 0, 0});
     CHECK(texels[1] == Texel{255, 0, 0, 0});
+}
+
+// The masked clear's triangle sits at depth 0: with depth and stencil writes on it reset the
+// bound depth buffer under the cleared region.
+TEST_CASE("A masked colour clear leaves the bound depth buffer alone",
+          "[video_core][vulkan][texture_cache]") {
+    ClearHarness h;
+    Target color(h.runtime, 0x100000);
+    VideoCommon::ImageInfo depth_info = TargetInfo();
+    depth_info.format = PixelFormat::D32_FLOAT;
+    Vulkan::Image depth_image(h.runtime, depth_info, 0x200000, 0);
+    REQUIRE_FALSE(depth_image.OutOfMemory());
+    Vulkan::ImageView depth_view(h.runtime,
+                                 VideoCommon::ImageViewInfo(VideoCommon::ImageViewType::e2D,
+                                                            PixelFormat::D32_FLOAT,
+                                                            {{0, 0}, {1, 1}}),
+                                 VideoCommon::ImageId{}, depth_image);
+    std::array<Vulkan::ImageView*, VideoCommon::NUM_RT> color_buffers{};
+    color_buffers[0] = &color.view;
+    Vulkan::Framebuffer framebuffer(h.runtime, color_buffers, &depth_view, TargetsKey());
+
+    ZeroTargets(h.scheduler, {&color});
+    const VkImage depth = depth_image.Handle();
+    h.scheduler.RequestOutsideRenderPassOperationContext();
+    h.scheduler.Record([depth](Vulkan::vk::CommandBuffer cmdbuf) {
+        const VkImageSubresourceRange range{VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1};
+        cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                               0,
+                               VkImageMemoryBarrier{
+                                   .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+                                   .pNext = nullptr,
+                                   .srcAccessMask = 0,
+                                   .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+                                   .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+                                   .newLayout = VK_IMAGE_LAYOUT_GENERAL,
+                                   .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                                   .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                                   .image = depth,
+                                   .subresourceRange = range,
+                               });
+        cmdbuf.ClearDepthStencilImage(depth, VK_IMAGE_LAYOUT_GENERAL,
+                                      VkClearDepthStencilValue{1.0f, 0}, range);
+        cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                               0,
+                               VkMemoryBarrier{
+                                   .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                                   .pNext = nullptr,
+                                   .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+                                   .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT |
+                                                    VK_ACCESS_MEMORY_WRITE_BIT,
+                               });
+    });
+    h.blit.ClearColor(&framebuffer, 0, 0x1, {1.0f, 1.0f, 1.0f, 1.0f}, FULL_REGION);
+
+    const auto download =
+        h.staging.Request(TARGET_SIZE * TARGET_SIZE * 4, Vulkan::MemoryUsage::Download);
+    h.scheduler.RequestOutsideRenderPassOperationContext();
+    h.scheduler.Record([depth, download](Vulkan::vk::CommandBuffer cmdbuf) {
+        cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                               0,
+                               VkMemoryBarrier{
+                                   .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                                   .pNext = nullptr,
+                                   .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT,
+                                   .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT,
+                               });
+        const VkBufferImageCopy copy{
+            .bufferOffset = download.offset,
+            .bufferRowLength = 0,
+            .bufferImageHeight = 0,
+            .imageSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1},
+            .imageOffset = {0, 0, 0},
+            .imageExtent = {TARGET_SIZE, TARGET_SIZE, 1},
+        };
+        cmdbuf.CopyImageToBuffer(depth, VK_IMAGE_LAYOUT_GENERAL, download.buffer, copy);
+        cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0,
+                               VkMemoryBarrier{
+                                   .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                                   .pNext = nullptr,
+                                   .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+                                   .dstAccessMask = VK_ACCESS_HOST_READ_BIT,
+                               });
+    });
+    h.scheduler.Finish();
+    float depth_value{};
+    std::memcpy(&depth_value, download.mapped_span.data(), sizeof(depth_value));
+    CHECK(depth_value == 1.0f);
+    CHECK(ReadTargets(h, {&color})[0] == Texel{255, 0, 0, 0});
 }
