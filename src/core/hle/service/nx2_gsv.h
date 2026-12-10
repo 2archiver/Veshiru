@@ -4133,12 +4133,7 @@ private:
             }
             pictures.clear();
             const auto decode_start = std::chrono::steady_clock::now();
-            if (!config_prefix.empty() && !input.data.empty()) {
-                config_prefix.insert(config_prefix.end(), input.data.begin(), input.data.end());
-                decoder->Decode(config_prefix, input.pts, pictures);
-            } else {
-                decoder->Decode(input.data, input.pts, pictures);
-            }
+            decoder->Decode(input.data, input.pts, pictures, config_prefix);
             if (input.end) {
                 decoder->Drain(pictures);
             }
@@ -5064,7 +5059,10 @@ private:
                 if (!image->second.primary_mapped) {
                     gpu_address = cpu_address;
                     image->second.primary_mapped = true;
+                    // If 426 already owns the backing (e.g. primary was unmapped while an alias
+                    // remained live), the primary GMMU mapping was dropped and must be restored.
                     register_mapping =
+                        image->second.owns_backing ||
                         !Nvidia::Devices::Nx2GpuMemoryRegistry::Get().DeviceAddressOf(cpu_address);
                     image->second.mapped_here |= register_mapping;
                     image->second.owns_backing |= register_mapping;
