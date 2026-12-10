@@ -866,49 +866,6 @@ MainWindow::MainWindow(bool has_broken_vulkan)
     // to prevent the UI from blowing up.
     UpdateUITheme();
 
-    // Once FixProfiles has read the configured NAND and -u may have picked another user.
-    Common::Nextendo::MigrateAccountFile(
-        Service::Account::Nextendo::CurrentProfile(*QtCommon::system));
-    // A default user made for an unreadable profiles.dat would make every account an orphan.
-    auto& profile_manager = QtCommon::system->GetProfileManager();
-    auto orphans =
-        profile_manager.UserSaveFileRead()
-            ? Common::Nextendo::OrphanAccounts(profile_manager.FindExistingProfileUUIDs())
-            : std::vector<Common::UUID>{};
-    std::erase_if(orphans, [kept = Settings::values.nextendo_kept_accounts.GetValue()](
-                               const Common::UUID& profile) {
-        return kept.find(profile.FormattedString()) != std::string::npos;
-    });
-    if (!orphans.empty()) {
-        const auto answer = QMessageBox::question(
-            this, tr("Nextendo Sign-ins"),
-            tr("Lichii found Nextendo sign-ins for %n profile(s) this NAND doesn't have. Profiles "
-               "deleted in an older build left theirs behind.\n\nRemove and sign out those "
-               "sign-ins? Keep them if the profiles are in another NAND folder.",
-               "", static_cast<int>(orphans.size())));
-        if (answer == QMessageBox::Yes) {
-            for (const auto& profile : orphans) {
-                const auto account = Common::Nextendo::LoadAccount(profile);
-                Common::Nextendo::ClearAccount(profile);
-                if (account && !account->refresh_token.empty()) {
-                    void(QtConcurrent::run(
-                        [client_id = Settings::values.nextendo_client_id.GetValue(),
-                         token = account->refresh_token] {
-                            Common::Nextendo::RevokeToken(client_id, token);
-                        }));
-                }
-            }
-        } else {
-            std::string kept = Settings::values.nextendo_kept_accounts.GetValue();
-            for (const auto& profile : orphans) {
-                kept += fmt::format("{}{}", kept.empty() ? "" : ",", profile.FormattedString());
-            }
-            Settings::values.nextendo_kept_accounts = kept;
-        }
-    }
-    nextendo_session_timer.start(std::chrono::minutes{2});
-    KeepNextendoSessionAlive();
-
     if (launch_home) {
         startup_qlaunch_connection = connect(
             game_list, &GameList::PopulatingCompleted, this,
@@ -3290,10 +3247,6 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
     } else if (ui->action_Single_Window_Mode->isChecked()) {
         KeepOnScreen(this);
     }
-    CheckNextendoOnlineStatus();
-    CheckNextendoGameVersion(booted_program_id, std::nullopt);
-    nextendo_social_timer.start(Common::Nextendo::FriendsRefreshInterval);
-    UpdateNextendoSocial();
     OnStartGame();
 }
 
@@ -5313,14 +5266,6 @@ void MainWindow::OnConfigure() {
 #ifdef __unix__
     const bool old_force_x11 = UISettings::values.gui_force_x11.GetValue();
 #endif
-    const bool old_nextendo_sync = Settings::values.nextendo_sync_profile.GetValue();
-    const auto old_current_user = Settings::values.current_user.GetValue();
-    const auto nextendo_pid = [] {
-        const auto account = Common::Nextendo::LoadAccount(
-            Service::Account::Nextendo::CurrentProfile(*QtCommon::system));
-        return account ? account->pid : 0;
-    };
-    const u64 old_nextendo_pid = nextendo_pid();
 #ifdef ENABLE_UPDATE_CHECKER
     const auto old_update_channel = UISettings::values.update_channel.GetValue();
 #endif
@@ -5414,11 +5359,6 @@ void MainWindow::OnConfigure() {
         GraphicsBackend::SetForceX11(UISettings::values.gui_force_x11.GetValue());
     }
 #endif
-    // Just ticked, or a sign-in or another user since.
-    if (!old_nextendo_sync || nextendo_pid() != old_nextendo_pid ||
-        Settings::values.current_user.GetValue() != old_current_user) {
-        SyncNextendoProfile(true);
-    }
 
     if (!multiplayer_state->IsHostingPublicRoom()) {
         multiplayer_state->UpdateCredentials();

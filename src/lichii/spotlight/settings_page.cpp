@@ -655,7 +655,7 @@ QString RowIcon(const QString& title, const QString& section, const QString& fal
         {"graphics|gpu|api settings|renderer", "graphics-card"},
         {"cpu|core", "cpu"},
         {"audio|output", "speaker-high"},
-        {"network|nextendo|web|host redirect", "globe"},
+        {"network|web|host redirect", "globe"},
         {"storage directories|filesystem|patch manager|gamecard", "hard-drives"},
         {"caching", "stack"},
         {"applet mode preference|applets", "squares-four"},
