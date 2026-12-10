@@ -261,6 +261,7 @@ add_executable(tests
     video_core/nx2_perf_texture_writes.cpp
     video_core/texture_cache_memory_limits.cpp
     video_core/h264_packet.cpp
+    video_core/h264_bit_writer.cpp
     video_core/vp9_range_encoder.cpp
     video_core/nx2_gpu_mapping.cpp
     video_core/vertex_repack.cpp
