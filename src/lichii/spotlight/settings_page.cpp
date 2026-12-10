@@ -23,6 +23,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPointer>
 #include <QPushButton>
 #include <QRadioButton>
 #include <QRegularExpression>
@@ -171,9 +172,37 @@ public:
         });
     }
 
+    void SetRowAction(QAbstractButton* action) {
+        row_action = action;
+        setCursor(action != nullptr ? Qt::PointingHandCursor : Qt::ArrowCursor);
+    }
+
 protected:
     void enterEvent(QEnterEvent*) override { update(); }
     void leaveEvent(QEvent*) override { update(); }
+
+    void mousePressEvent(QMouseEvent* event) override {
+        if (row_action != nullptr && row_action->isEnabled() &&
+            event->button() == Qt::LeftButton) {
+            row_pressed = true;
+            event->accept();
+            return;
+        }
+        QWidget::mousePressEvent(event);
+    }
+
+    void mouseReleaseEvent(QMouseEvent* event) override {
+        if (row_pressed && event->button() == Qt::LeftButton) {
+            row_pressed = false;
+            if (row_action != nullptr && row_action->isEnabled() &&
+                rect().contains(event->position().toPoint())) {
+                row_action->click();
+            }
+            event->accept();
+            return;
+        }
+        QWidget::mouseReleaseEvent(event);
+    }
 
     void paintEvent(QPaintEvent*) override {
         QPainter painter(this);
@@ -201,6 +230,9 @@ private:
         }
         return nullptr;
     }
+
+    QPointer<QAbstractButton> row_action;
+    bool row_pressed = false;
 };
 
 class DescriptionLabel final : public QLabel {
@@ -1256,6 +1288,12 @@ SettingsPage::SettingsPage(QWidget* parent, bool per_game) : QWidget(parent) {
     sidebar->setSpacing(2);
     shell->addWidget(navigation);
 
+    auto* sidebar_header = new WindowDragBar(navigation);
+    sidebar_header->setProperty("spotlightTransparent", true);
+    auto* sidebar_header_layout = new QVBoxLayout(sidebar_header);
+    sidebar_header_layout->setContentsMargins(0, 0, 0, 0);
+    sidebar_header_layout->setSpacing(0);
+
     auto* back_row = new QHBoxLayout;
     back_row->setContentsMargins(4, 0, 4, 0);
     back_row->setSpacing(8);
@@ -1264,9 +1302,9 @@ SettingsPage::SettingsPage(QWidget* parent, bool per_game) : QWidget(parent) {
     back->setToolTip(tr("Apply the changes and return to the library"));
     back_row->addWidget(back);
     back_row->addWidget(Text(tr("Library"), 13, 500, true), 1);
-    sidebar->addLayout(back_row);
+    sidebar_header_layout->addLayout(back_row);
     connect(back, &QAbstractButton::clicked, this, &SettingsPage::BackRequested);
-    sidebar->addSpacing(12);
+    sidebar_header_layout->addSpacing(12);
 
     if (per_game) {
         auto* identity = new QHBoxLayout;
@@ -1282,12 +1320,13 @@ SettingsPage::SettingsPage(QWidget* parent, bool per_game) : QWidget(parent) {
         names->addWidget(game_title);
         names->addWidget(Text(tr("Game settings"), 12, 500, true));
         identity->addLayout(names, 1);
-        sidebar->addLayout(identity);
+        sidebar_header_layout->addLayout(identity);
     } else {
         auto* title = DisplayText(tr("Settings"), 22);
         title->setContentsMargins(6, 2, 6, 6);
-        sidebar->addWidget(title);
+        sidebar_header_layout->addWidget(title);
     }
+    sidebar->addWidget(sidebar_header);
 
     search = new QLineEdit;
     search->setFont(Font(13));
@@ -1445,16 +1484,42 @@ int SettingsPage::AddSubPage(int parent, const QString& title, const QString& su
     return index;
 }
 
-void SettingsPage::resizeEvent(QResizeEvent* event) {
-    QWidget::resizeEvent(event);
+void SettingsPage::SyncFrameEdges() {
+    if (edges == nullptr) {
+        return;
+    }
+    edges->setGeometry(rect());
+    edges->setVisible(!window()->isMaximized() && !window()->isFullScreen());
+    edges->raise();
+}
+
+void SettingsPage::showEvent(QShowEvent* event) {
+    QWidget::showEvent(event);
     if (edges != nullptr) {
-        edges->setGeometry(rect());
-        edges->setVisible(!window()->isMaximized() && !window()->isFullScreen());
-        edges->raise();
+        QWidget* top = window();
+        if (top != nullptr && top != watched_window) {
+            if (watched_window != nullptr) {
+                watched_window->removeEventFilter(this);
+            }
+            watched_window = top;
+            watched_window->installEventFilter(this);
+        }
+        SyncFrameEdges();
     }
 }
 
+void SettingsPage::resizeEvent(QResizeEvent* event) {
+    QWidget::resizeEvent(event);
+    SyncFrameEdges();
+}
+
 bool SettingsPage::eventFilter(QObject* watched, QEvent* event) {
+    if (watched == watched_window) {
+        if (event->type() == QEvent::WindowStateChange || event->type() == QEvent::Resize) {
+            SyncFrameEdges();
+        }
+        return false;
+    }
     if (event->type() != QEvent::Wheel && event->type() != QEvent::Show) {
         return QWidget::eventFilter(watched, event);
     }
@@ -2747,6 +2812,16 @@ QLabel* SettingsPage::AddRow(QVBoxLayout* group, const QString& title, const QSt
         }
         control->setAccessibleName(title);
         layout->addWidget(control);
+        if (auto* manage = dynamic_cast<ManageButton*>(control)) {
+            row->SetRowAction(manage);
+        } else {
+            for (auto* child : control->findChildren<QAbstractButton*>()) {
+                if (auto* manage_child = dynamic_cast<ManageButton*>(child)) {
+                    row->SetRowAction(manage_child);
+                    break;
+                }
+            }
+        }
     }
     title_line->addStretch();
     group->addWidget(row);

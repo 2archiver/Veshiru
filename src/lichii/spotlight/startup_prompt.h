@@ -43,7 +43,9 @@ protected:
 
 private:
     QPoint drag_origin;
+    QPoint manual_drag_offset;
     bool drag_pending = false;
+    bool manual_drag = false;
     QVBoxLayout* column;
     QHBoxLayout* buttons;
     QAbstractButton* default_button = nullptr;
