@@ -1468,6 +1468,10 @@ TEST_CASE("The Xenoblade GOB selector covers XC2, DE, X and XC3",
     CHECK_FALSE(VideoCommon::IsZeldaSwitch2Title(0x01007EF00011E000ULL));
     CHECK(VideoCommon::UsesHintedMaxwellGob(0x0400F2C0115B6001ULL));
     CHECK(VideoCommon::UsesHintedMaxwellGob(0x04007EF00011E001ULL));
+    CHECK(VideoCommon::UsesAllFormatHintedMaxwellGob(VideoCommon::Mp4Ns2eProgramId));
+    CHECK(VideoCommon::UsesHintedMaxwellGob(VideoCommon::Mp4Ns2eProgramId));
+    CHECK_FALSE(VideoCommon::UsesAllFormatHintedMaxwellGob(0x010019A01E2F2000ULL));
+    CHECK_FALSE(VideoCommon::UsesHintedMaxwellGob(0x010019A01E2F2000ULL));
 }
 
 TEST_CASE("The collector writes its victims back after one GPU wait",
@@ -1761,6 +1765,27 @@ TEST_CASE("Zelda NS2E retires native layout override after guest CPU writes",
         // Software DMA writing native bytes restores native provenance after WriteMemory.
         f.cache->MarkNativeOrderAt(tic.Address(), guest_size);
         CHECK_FALSE(f.cache->UsesMaxwellGobLayoutAt(tic.Address(), guest_size));
+    }
+
+    SECTION("Software blit marking native order overrides a previously hinted Maxwell-GOB view") {
+        f.runtime.allow_cpu_uploads = true;
+        Settings::SetCurrentProgramID(VideoCommon::Mp4Ns2eProgramId);
+        // Replace with guest bytes so a hinted lookup builds a Maxwell-GOB image first.
+        f.cache->WriteMemory(cpu_addr, guest_size);
+        const auto gob_id = Access::ImageForView(*f.cache, tic);
+        REQUIRE(gob_id);
+        REQUIRE(Access::Info(*f.cache, gob_id).maxwell_gob_layout);
+
+        // Software 2D blit overwrites guest memory with native-tiled bytes and marks native order.
+        f.cache->WriteMemory(cpu_addr, guest_size);
+        f.cache->MarkNativeOrderAt(tic.Address(), guest_size);
+        CHECK_FALSE(f.cache->UsesMaxwellGobLayoutAt(tic.Address(), guest_size));
+
+        const auto native_after_blit = Access::ImageForView(*f.cache, tic);
+        REQUIRE(native_after_blit);
+        CHECK(native_after_blit != gob_id);
+        CHECK_FALSE(Access::Info(*f.cache, native_after_blit).maxwell_gob_layout);
+        CHECK(Access::Info(*f.cache, native_after_blit).native_tiling);
     }
 
     SECTION("Partial CPU write to a sparse-tiles target keeps native order until fully replaced") {
