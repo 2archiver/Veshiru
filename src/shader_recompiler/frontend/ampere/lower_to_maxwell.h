@@ -3238,23 +3238,36 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
             }
             break;
         }
+        case 0x920: { // AL2P Rd, Ra, offset: the physical address of attribute offset indexed by Ra
+            if (insn.Bits(32, 8) || insn.Bits(51, 13) || insn.words[2])
+                return fail(index, "native attribute to physical mode");
+            emit(base(0xefa0000000000000ULL) | (u64{insn.Bits(24, 8)} << 8) |
+                 (u64{insn.Bits(40, 11)} << 20));
+            break;
+        }
         case 0x321: // ALD
         case 0x322: { // AST
             const bool patch = insn.Bits(76, 1) != 0;
+            // .PHYS: Ra holds the whole address, an AL2P result.
+            const bool physical = insn.Bits(77, 1) != 0;
             const bool output = insn.Bits(79, 1) != 0;
             const u32 address = insn.Bits(40, 10);
+            const u32 indexing = insn.Bits(24, 8);
             const u32 components = insn.Bits(74, 2) + 1;
             const bool tessellation_coordinates =
                 tessellation_stage == TessellationStage::Evaluation && opcode == 0x321 &&
                 !patch && address >= 0x2f0 && address + components * 4 <= 0x2f8;
-            if (insn.Bits(77, 1) || (patch && tessellation_stage == TessellationStage::None) ||
+            // The SPIR-V indexed attribute helpers take no invocation or vertex in tessellation stages.
+            if ((physical && (patch || address != 0 || indexing == 255 ||
+                              tessellation_stage != TessellationStage::None)) ||
+                (patch && tessellation_stage == TessellationStage::None) ||
                 (output && ((!patch && !tessellation_coordinates) || opcode != 0x321)) ||
                 (patch && opcode == 0x321 &&
                  output != (tessellation_stage == TessellationStage::Control)) ||
                 (patch && opcode == 0x322 && tessellation_stage != TessellationStage::Control)) {
                 return fail(index, "native indexed/patch attribute access");
             }
-            if (address % 4 || address + components * 4 > 0x400 || insn.Bits(24, 8) != 255) {
+            if (address % 4 || address + components * 4 > 0x400 || (!physical && indexing != 255)) {
                 return fail(index, "native attribute address or indexing");
             }
             // a[0x5c] has no Maxwell meaning (Ampere uses it for a per-primitive hint such as the
@@ -3270,7 +3283,7 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
             if (value_reg + components > 255) return fail(index, "native attribute register range");
             const u32 vertex = opcode == 0x321 ? insn.Bits(32, 8) : insn.Bits(64, 8);
             const u64 translated = (opcode == 0x321 ? 0xefd8000000000000ULL : 0xeff0000000000000ULL) |
-                predicate | value_reg | (u64{255} << 8) | (u64{address} << 20) |
+                predicate | value_reg | (u64{physical ? indexing : 255U} << 8) | (u64{address} << 20) |
                 (u64{patch} << 31) | (u64{output} << 32) |
                 (u64{vertex} << 39) | (u64{components - 1} << 47);
             result.instructions.push_back(translated);
