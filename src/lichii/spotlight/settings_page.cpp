@@ -300,6 +300,7 @@ public:
         setFocusPolicy(Qt::StrongFocus);
         setCursor(Qt::PointingHandCursor);
         setProperty("spotlightTransparent", true);
+        setProperty("spotlightManageRow", true);
         setFixedSize(fontMetrics().horizontalAdvance(label) + (label.isEmpty() ? 32 : 46), 36);
     }
 
@@ -2812,12 +2813,13 @@ QLabel* SettingsPage::AddRow(QVBoxLayout* group, const QString& title, const QSt
         }
         control->setAccessibleName(title);
         layout->addWidget(control);
-        if (auto* manage = dynamic_cast<ManageButton*>(control)) {
+        if (auto* manage = qobject_cast<QAbstractButton*>(control);
+            manage != nullptr && manage->property("spotlightManageRow").toBool()) {
             row->SetRowAction(manage);
         } else {
             for (auto* child : control->findChildren<QAbstractButton*>()) {
-                if (auto* manage_child = dynamic_cast<ManageButton*>(child)) {
-                    row->SetRowAction(manage_child);
+                if (child->property("spotlightManageRow").toBool()) {
+                    row->SetRowAction(child);
                     break;
                 }
             }

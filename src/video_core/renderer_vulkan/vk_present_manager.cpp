@@ -491,12 +491,9 @@ void PresentManager::PresentThread(std::stop_token token) {
                 } else {
                     swapchain.MarkOutdated();
                 }
-                try {
-                    DiscardFrame(frame);
-                } catch (const vk::Exception& discard_exception) {
-                    LOG_ERROR(Render_Vulkan, "Discarding failed present frame failed with {}",
-                              discard_exception.what());
-                }
+                // Only recycle the frame if discarding succeeds (signalling present_done);
+                // otherwise propagate so GetRenderFrame never deadlocks on an unsignalled fence.
+                DiscardFrame(frame);
             }
             next_present = start + frame->present_spacing;
             if (Common::DkbFrameTrace::Enabled()) {

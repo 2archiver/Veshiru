@@ -435,6 +435,7 @@ void WindowsWindowFrame::SetHoveredMaximize(WindowButton* button) {
 FrameEdges::FrameEdges(QWidget* parent) : QWidget(parent) {
     setAttribute(Qt::WA_NoSystemBackground);
     setMouseTracking(true);
+    setProperty("spotlightFrameEdges", true);
 }
 
 void FrameEdges::paintEvent(QPaintEvent*) {
@@ -836,8 +837,9 @@ void RunningTitleBar::SetFloating(bool value) {
         setGeometry(0, 0, parentWidget()->width(), height());
         raise();
         for (auto* child : parentWidget()->children()) {
-            if (auto* frame_edges = dynamic_cast<FrameEdges*>(child)) {
-                frame_edges->raise();
+            if (auto* widget = qobject_cast<QWidget*>(child);
+                widget != nullptr && widget->property("spotlightFrameEdges").toBool()) {
+                widget->raise();
                 break;
             }
         }
