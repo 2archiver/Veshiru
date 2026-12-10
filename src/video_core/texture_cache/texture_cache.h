@@ -1531,7 +1531,7 @@ bool TextureCache<P>::WriteBackImage(const ImageBase& image,
     }
     SwizzleKeeping(*memory, image.gpu_addr, image.info, copies, data, keep);
     const bool clear_native_order = !image.info.native_tiling;
-    if (stale_pages.Count() == 0 && (!clear_native_order || native_order_pages.Count() == 0)) {
+    if (stale_pages.Count() == 0 && (!clear_native_order || native_order_pages.Empty())) {
         return true;
     }
     if (False(image.flags & ImageFlagBits::Sparse)) {
@@ -1545,7 +1545,7 @@ bool TextureCache<P>::WriteBackImage(const ImageBase& image,
 template <class P>
 void TextureCache<P>::ClearStaleGpu(Tegra::MemoryManager& memory, GPUVAddr gpu_addr, size_t size,
                                     bool clear_native_order) {
-    if (stale_pages.Count() == 0 && (!clear_native_order || native_order_pages.Count() == 0)) {
+    if (stale_pages.Count() == 0 && (!clear_native_order || native_order_pages.Empty())) {
         return;
     }
     // Each piece is contiguous in device memory (GetSubmappedRange splits where it is not).
@@ -4266,7 +4266,8 @@ void TextureCache<P>::MarkNativeOrderAt(GPUVAddr gpu_addr, size_t size) {
             device_memory.UpdatePagesCachedCount(addr, run_size, 1);
         });
         ForEachImageInRegion(piece_addr, piece_size, [&](ImageId, ImageBase& image) {
-            if (image.info.maxwell_gob_layout) {
+            if (image.info.maxwell_gob_layout &&
+                image.cpu_addr < piece_addr + piece_size && image.cpu_addr_end > piece_addr) {
                 InvalidateXenobladeGobViews(image);
             }
             return false;
