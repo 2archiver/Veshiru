@@ -481,7 +481,23 @@ void PresentManager::PresentThread(std::stop_token token) {
             // speed (#1772).
             const auto start = (std::max)(next_present, ready);
             SleepUntil(start);
-            CopyToSwapchain(frame);
+            try {
+                CopyToSwapchain(frame);
+            } catch (const vk::Exception& exception) {
+                LOG_ERROR(Render_Vulkan, "Present failed with {}, discarding frame",
+                          exception.what());
+                if (RecoverableAtPresent(exception.GetResult())) {
+                    swapchain.MarkSurfaceLost();
+                } else {
+                    swapchain.MarkOutdated();
+                }
+                try {
+                    DiscardFrame(frame);
+                } catch (const vk::Exception& discard_exception) {
+                    LOG_ERROR(Render_Vulkan, "Discarding failed present frame failed with {}",
+                              discard_exception.what());
+                }
+            }
             next_present = start + frame->present_spacing;
             if (Common::DkbFrameTrace::Enabled()) {
                 const auto presented = std::chrono::steady_clock::now();
