@@ -337,6 +337,12 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
     INSERT(Settings, frame_gen_flyhigh_protect_hud, tr("Keep HUD Still (FlyHigh)"),
            tr("Pixels that have not changed for several frames, such as a HUD, are shown as they "
               "are instead of being interpolated."));
+    INSERT(Settings, frame_gen_flyhigh_precise_motion, tr("Precise Motion (FlyHigh)"),
+           tr("Refines fast motion above 1280 px wide on 800 lines instead of 400. Costs more GPU "
+              "time per pair."));
+    INSERT(Settings, frame_gen_flyhigh_gpu_priority, tr("GPU Priority (FlyHigh)"),
+           tr("Windows only: Lichii's GPU work goes ahead of other programs', so the generated "
+              "frames reach the screen in time. Needs no administrator rights."));
     INSERT(Settings, frame_gen_dump_flow, tr("Dump Optical Flow"), QString());
 
     // Renderer (Advanced Graphics)

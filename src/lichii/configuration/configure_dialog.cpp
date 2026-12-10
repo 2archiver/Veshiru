@@ -902,6 +902,36 @@ void ConfigureDialog::SetupGraphics(int graphics) {
     const QString main = tr("Graphics");
     const QString advanced = tr("Advanced");
     const QString extras = tr("Extras");
+    QStringList removed_settings{
+        QStringLiteral("game_dlss_network"),
+        QStringLiteral("nvidia_dlss"),
+        QStringLiteral("amd_fsr4"),
+        QStringLiteral("anti_aliasing"),
+        QStringLiteral("ocarina_fsr"),
+        QStringLiteral("oot_anti_aliasing"),
+        QStringLiteral("mkw_30fps"),
+        QStringLiteral("mkw_60fps"),
+        QStringLiteral("mkw_60fps_fallback"),
+        QStringLiteral("mkw_dynamic_fps"),
+        QStringLiteral("hyrule_dynamic_fps"),
+        QStringLiteral("hyrule_30fps"),
+        QStringLiteral("frame_gen_dump_flow"),
+        QStringLiteral("use_asynchronous_gpu_emulation"),
+        QStringLiteral("bg_button"),
+        QStringLiteral("use_disk_shader_cache"),
+        QStringLiteral("use_vulkan_driver_pipeline_cache"),
+        QStringLiteral("barrier_feedback_loops"),
+        QStringLiteral("vertex_input_dynamic_state"),
+        QStringLiteral("async_presentation"),
+        QStringLiteral("native_compute_write_mark"),
+        QStringLiteral("skip_unbuilt_mesh_draws"),
+        QStringLiteral("gpu_unswizzle_texture_size"),
+        QStringLiteral("gpu_unswizzle_stream_size"),
+        QStringLiteral("gpu_unswizzle_chunk_size"),
+        QStringLiteral("frame_pacing_mode")};
+#ifndef _WIN32
+    removed_settings.append(QStringLiteral("frame_gen_flyhigh_gpu_priority"));
+#endif
     settings_page->SetAdvancedSections(
         graphics,
         {
@@ -958,7 +988,11 @@ void ConfigureDialog::SetupGraphics(int graphics) {
                  QStringLiteral(">frame_gen_flow_scale"),
                  QStringLiteral("frame_gen_queue_target|%1").arg(tr("Queue target")),
                  QStringLiteral("frame_gen_flyhigh_protect_hud|%1|%2")
-                     .arg(tr("Keep the HUD still"), tr("FlyHigh only"))},
+                     .arg(tr("Keep the HUD still"), tr("FlyHigh only")),
+                 QStringLiteral("frame_gen_flyhigh_precise_motion|%1|%2")
+                     .arg(tr("Precise motion"), tr("FlyHigh only. More GPU time per pair")),
+                 QStringLiteral("frame_gen_flyhigh_gpu_priority|%1|%2")
+                     .arg(tr("GPU priority"), tr("FlyHigh only. Windows only"))},
                 main},
             AdvancedSection{
                 tr("HDR"),
@@ -1056,32 +1090,7 @@ void ConfigureDialog::SetupGraphics(int graphics) {
                  QStringLiteral("sample_shading_fraction|%1").arg(tr("Sample shading"))},
                 extras},
         },
-        {QStringLiteral("game_dlss_network"),
-         QStringLiteral("nvidia_dlss"),
-         QStringLiteral("amd_fsr4"),
-         QStringLiteral("anti_aliasing"),
-         QStringLiteral("ocarina_fsr"),
-         QStringLiteral("oot_anti_aliasing"),
-         QStringLiteral("mkw_30fps"),
-         QStringLiteral("mkw_60fps"),
-         QStringLiteral("mkw_60fps_fallback"),
-         QStringLiteral("mkw_dynamic_fps"),
-         QStringLiteral("hyrule_dynamic_fps"),
-         QStringLiteral("hyrule_30fps"),
-         QStringLiteral("frame_gen_dump_flow"),
-         QStringLiteral("use_asynchronous_gpu_emulation"),
-         QStringLiteral("bg_button"),
-         QStringLiteral("use_disk_shader_cache"),
-         QStringLiteral("use_vulkan_driver_pipeline_cache"),
-         QStringLiteral("barrier_feedback_loops"),
-         QStringLiteral("vertex_input_dynamic_state"),
-         QStringLiteral("async_presentation"),
-         QStringLiteral("native_compute_write_mark"),
-         QStringLiteral("skip_unbuilt_mesh_draws"),
-         QStringLiteral("gpu_unswizzle_texture_size"),
-         QStringLiteral("gpu_unswizzle_stream_size"),
-         QStringLiteral("gpu_unswizzle_chunk_size"),
-         QStringLiteral("frame_pacing_mode")});
+        removed_settings);
     settings_page->SetBuilder(graphics, [this, graphics] { BuildGraphics(graphics); });
     settings_page->AddPage(graphics, graphics_tab.get(), main);
     settings_page->AddPage(graphics, [this] { return graphics_advanced_tab.get(); }, advanced);
