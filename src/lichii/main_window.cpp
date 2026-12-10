@@ -49,6 +49,8 @@
 #include "lichii/mod_store/mod_store_dialog.h"
 #include "lichii/nup_dialogs.h"
 #include "lichii/recommended_settings_dialog.h"
+#include "lichii/settings_transfer_dialog.h"
+#include "lichii/util/settings_archive.h"
 #include "lichii/shader_warm_dialog.h"
 #include "lichii/spotlight/confirm.h"
 #include "lichii/spotlight/dialog.h"
@@ -121,6 +123,7 @@
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFileDialog>
+#include <QStandardPaths>
 #include <QFileInfo>
 #include <QFutureWatcher>
 #include <QGuiApplication>
@@ -212,6 +215,7 @@ static void KeepOnScreen(QWidget* window) {
 // Frontend //
 #include "frontend_common/play_time_manager.h"
 #include "frontend_common/recommended_settings.h"
+#include "frontend_common/settings_transfer.h"
 
 #ifdef ENABLE_UPDATE_CHECKER
 #include "frontend_common/update_checker.h"
@@ -2009,7 +2013,10 @@ void MainWindow::RestoreUIState() {
     render_window->restoreGeometry(UISettings::values.renderwindow_geometry);
 
     game_list->LoadInterfaceLayout();
+    SyncUIActions();
+}
 
+void MainWindow::SyncUIActions() {
     ui->action_Single_Window_Mode->setChecked(UISettings::values.single_window_mode.GetValue());
     ToggleWindowMode();
 
@@ -2312,6 +2319,15 @@ void MainWindow::ConnectMenuEvents() {
             !Settings::values.recommended_settings_backup.GetValue().empty());
     });
     connect_menu(ui->action_Data_Manager, &MainWindow::OnDataDialog);
+    connect_menu(ui->action_Export_Settings, &MainWindow::OnExportSettings);
+    connect_menu(ui->action_Import_Settings, &MainWindow::OnImportSettings);
+    connect_menu(ui->action_Undo_Settings_Import, &MainWindow::OnUndoSettingsImport);
+    connect(ui->menu_Tools, &QMenu::aboutToShow, this, [this] {
+        ui->action_Export_Settings->setEnabled(!emulation_running);
+        ui->action_Import_Settings->setEnabled(!emulation_running);
+        ui->action_Undo_Settings_Import->setEnabled(!emulation_running);
+        ui->action_Undo_Settings_Import->setVisible(FrontendCommon::SettingsTransfer::HasBackup());
+    });
 
 #if defined(ENABLE_UPDATE_CHECKER) && (defined(__linux__) || defined(_WIN32))
     auto* restore_action = ui->menu_Help->addAction(tr("Restore Previous Version..."));
@@ -5080,7 +5096,9 @@ void MainWindow::HideFullscreen() {
 void MainWindow::ToggleWindowMode() {
     if (ui->action_Single_Window_Mode->isChecked()) {
         // Render in the main window...
-        render_window->BackupGeometry();
+        if (ui->horizontalLayout->indexOf(render_window) < 0) {
+            render_window->BackupGeometry();
+        }
         ui->horizontalLayout->addWidget(render_window);
         render_window->setFocusPolicy(Qt::StrongFocus);
         if (emulation_running) {
@@ -6115,6 +6133,131 @@ void MainWindow::OnDataDialog() {
     if (library_dirs() != before) {
         OnGameListRefresh();
     }
+}
+
+void MainWindow::OnExportSettings() {
+    namespace ST = FrontendCommon::SettingsTransfer;
+    if (emulation_running) {
+        return;
+    }
+    OnSaveConfig();
+    const auto collected = ST::Collect();
+    if (!collected) {
+        SettingsTransferDialog::ShowReadFailed(this);
+        return;
+    }
+    const auto& bundle = *collected;
+    if (!SettingsTransferDialog::AskExport(this, bundle)) {
+        return;
+    }
+    const QString extension = QString::fromLatin1(ST::Extension);
+    const QString suggested =
+        QDir(QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation))
+            .filePath(QStringLiteral("lichii-settings-%1.%2")
+                          .arg(QDate::currentDate().toString(Qt::ISODate), extension));
+    QString path = QFileDialog::getSaveFileName(
+        this, tr("Export Settings"), suggested,
+        tr("Lichii settings (*.%1)").arg(extension));
+    if (path.isEmpty()) {
+        return;
+    }
+    if (!path.endsWith(QLatin1Char{'.'} + extension, Qt::CaseInsensitive)) {
+        path += QLatin1Char{'.'} + extension;
+    }
+    if (!SettingsArchive::Write(path, ST::Pack(bundle))) {
+        SettingsTransferDialog::ShowExportFailed(this, path);
+        return;
+    }
+    LOG_INFO(Frontend, "Exported {} settings files", bundle.files.size());
+    SettingsTransferDialog::ShowExported(this, path);
+}
+
+void MainWindow::OnImportSettings() {
+    namespace ST = FrontendCommon::SettingsTransfer;
+    if (emulation_running) {
+        return;
+    }
+    const QString path = QFileDialog::getOpenFileName(
+        this, tr("Import Settings"),
+        QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation),
+        tr("Lichii settings (*.%1);;All files (*)").arg(QString::fromLatin1(ST::Extension)));
+    if (path.isEmpty()) {
+        return;
+    }
+    ST::Opened opened;
+    if (const auto entries = SettingsArchive::Read(path)) {
+        opened = ST::Unpack(*entries);
+    } else {
+        opened.error = ST::OpenError::NotSettingsFile;
+    }
+    if (!opened.bundle) {
+        LOG_WARNING(Frontend, "Not importing settings: {} (format {})",
+                    opened.error == ST::OpenError::NewerFormat ? "newer format"
+                                                               : "not a settings file",
+                    opened.manifest.format_version);
+        SettingsTransferDialog::ShowOpenError(this, opened);
+        return;
+    }
+    // A game can start behind the dialogs; leave its settings alone then.
+    OnSaveConfig();
+    const auto plan = ST::Plan(*opened.bundle);
+    if (!SettingsTransferDialog::AskImport(this, opened.bundle->manifest, plan) ||
+        emulation_running) {
+        return;
+    }
+    LOG_INFO(Frontend, "Importing settings from {} ({}): {} files, {} paths moved, {} dropped",
+             opened.bundle->manifest.build, opened.bundle->manifest.os, plan.files.size(),
+             plan.moved.size(), plan.dropped.size());
+    if (ReplaceSettingsFiles([&] { return ST::Apply(plan); })) {
+        SettingsTransferDialog::ShowImported(this, plan);
+    } else {
+        SettingsTransferDialog::ShowImportFailed(this);
+    }
+}
+
+void MainWindow::OnUndoSettingsImport() {
+    if (emulation_running || !SettingsTransferDialog::AskUndo(this) || emulation_running) {
+        return;
+    }
+    SettingsTransferDialog::ShowUndone(
+        this, ReplaceSettingsFiles(FrontendCommon::SettingsTransfer::RestoreBackup));
+}
+
+bool MainWindow::ReplaceSettingsFiles(const std::function<bool()>& replace) {
+    OnSaveConfig();
+    // The library scan reads the settings cleared below.
+    const bool scan_enabled = game_list->IsScanEnabled();
+    game_list->SetScanEnabled(false);
+    const bool old_dev_keys = Settings::values.use_dev_keys.GetValue();
+    // The config saves itself when destroyed, so it goes before the files change.
+    config.reset();
+    const bool replaced = replace();
+
+    // Reading the config appends to these lists.
+    UISettings::values.game_dirs.clear();
+    UISettings::values.favorited_ids.clear();
+    UISettings::values.ryujinx_link_paths.clear();
+    UISettings::values.shortcuts.clear();
+    Settings::values.external_content_dirs.clear();
+    Settings::values.disabled_addons.clear();
+    config = std::make_unique<QtConfig>();
+
+    Settings::UpdateGPUAccuracy();
+    QtCommon::system->ApplySettings();
+    QtCommon::system->HIDCore().ReloadInputDevices();
+    InitializeHotkeys();
+    UpdateRecentFiles();
+    SyncUIActions();
+    SetDiscordEnabled(UISettings::values.enable_discord_presence.GetValue());
+    SetGamemodeEnabled(UISettings::values.enable_gamemode.GetValue());
+    UpdateUITheme();
+    emit UpdateThemedIcons();
+    UpdateStatusButtons();
+    // The NAND and SD card folders may have changed with the files.
+    game_list->SetScanEnabled(scan_enabled);
+    game_list->RefreshContent(Settings::values.use_dev_keys.GetValue() != old_dev_keys);
+    SetFirmwareVersion();
+    return replaced;
 }
 
 void MainWindow::OnFocusLibrarySearch() {
@@ -8112,7 +8255,7 @@ static QPalette LichiiPalette() {
 }
 
 void MainWindow::UpdateMenuIcons() {
-    const std::array<std::pair<QAction*, const char*>, 56> icons{{
+    const std::array<std::pair<QAction*, const char*>, 59> icons{{
         {ui->action_Install_File_NAND, "download"},
         {ui->action_Load_File, "file"},
         {ui->action_Load_Folder, "folder"},
@@ -8146,6 +8289,9 @@ void MainWindow::UpdateMenuIcons() {
         {ui->action_Firmware_From_ZIP, "archive"},
         {ui->action_Verify_installed_contents, "check"},
         {ui->action_Data_Manager, "hdd"},
+        {ui->action_Export_Settings, "share"},
+        {ui->action_Import_Settings, "download"},
+        {ui->action_Undo_Settings_Import, "restart"},
         {ui->action_Mod_Store, "puzzle"},
         {ui->menu_cabinet_applet->menuAction(), "star"},
         {ui->menu_Applets->menuAction(), "apps"},

@@ -281,6 +281,8 @@ private:
 
     void SetDefaultUIGeometry();
     void RestoreUIState();
+    /// Checks the window and view actions as UISettings says and applies them.
+    void SyncUIActions();
 
     void ConnectWidgetEvents();
     void ConnectMenuEvents();
@@ -429,6 +431,11 @@ private slots:
     void OnApplyRecommendedSettings();
     void OnRestorePreviousSettings();
     void OnDataDialog();
+    void OnExportSettings();
+    void OnImportSettings();
+    void OnUndoSettingsImport();
+    /// Writes the settings files with replace and loads them again in the running launcher.
+    bool ReplaceSettingsFiles(const std::function<bool()>& replace);
     void OnFocusLibrarySearch();
     void OnToggleStatusBar();
     void OnTogglePerfOverlay();
