@@ -1426,11 +1426,14 @@ private:
             return;
         }
         ++m_tile_maps;
-        if (m_sparse_regions.contains(region)) {
+        const bool is_lazy_gpu_only = m_sparse_regions.contains(region);
+        if (is_lazy_gpu_only &&
+            (request.cacheable == 0 || request.kind != request.fallback_kind ||
+             size > Tegra::Nx2SparseTileSize)) {
             ++m_tile_kept;
             return;
         }
-        if (m_shared_regions.contains(region)) {
+        if (!is_lazy_gpu_only && m_shared_regions.contains(region)) {
             m_shared_memory[{request.memory_handle, request.offset}] = region;
             ++m_tile_kept;
             return;
@@ -1441,26 +1444,33 @@ private:
                         gpu_address, size, request.memory_handle, request.offset);
             return;
         }
-        if (const auto other = RegionSharing(request.memory_handle, request.offset, size, region)) {
-            ++m_tile_kept;
-            for (const u64 shared : {region, *other}) {
-                if (m_shared_regions.insert(shared).second) {
-                    const auto range = m_gpu_only_ranges.find(shared);
-                    if (range != m_gpu_only_ranges.end()) {
-                        DropGpuOnlyTiles(shared, range->second, true);
+        if (!is_lazy_gpu_only) {
+            if (const auto other =
+                    RegionSharing(request.memory_handle, request.offset, size, region)) {
+                ++m_tile_kept;
+                for (const u64 shared : {region, *other}) {
+                    if (m_shared_regions.insert(shared).second) {
+                        const auto range = m_gpu_only_ranges.find(shared);
+                        if (range != m_gpu_only_ranges.end()) {
+                            DropGpuOnlyTiles(shared, range->second, true);
+                        }
+                        LOG_INFO(Service,
+                                 "nx2:gpu GPU-only region at {:#x} shares memory with another: "
+                                 "it keeps its own",
+                                 shared);
                     }
-                    LOG_INFO(Service, "nx2:gpu GPU-only region at {:#x} shares memory with another: "
-                                      "it keeps its own",
-                             shared);
                 }
+                return;
             }
-            return;
         }
         DropGpuOnlyTiles(gpu_address, size, false);
         registry.MapAt(gpu_address, memory->second.address + request.offset, size);
         m_gpu_only_tiles[gpu_address] = {size, region, request.memory_handle, request.offset};
-        m_gpu_only_memory[{request.memory_handle, request.offset}] = {request.offset + size, region};
-        m_gpu_only_tile_max = (std::max)(m_gpu_only_tile_max, size);
+        if (!is_lazy_gpu_only) {
+            m_gpu_only_memory[{request.memory_handle, request.offset}] = {request.offset + size,
+                                                                          region};
+            m_gpu_only_tile_max = (std::max)(m_gpu_only_tile_max, size);
+        }
         m_gpu_only_tile_bytes += size;
     }
 
