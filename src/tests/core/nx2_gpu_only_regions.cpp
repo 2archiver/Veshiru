@@ -292,6 +292,7 @@ TEST_CASE("nx2:gpu 216 maps cacheable uncompressed 64 KiB tiles into lazily-back
     };
     Kernel::Svc::CreateProcessParameter parameters{};
     parameters.flags = Kernel::Svc::CreateProcessFlag::AddressSpace64Bit;
+    parameters.program_id = 0x040019A01E2F2001ULL;
     REQUIRE(
         process.Initialize(kernel, parameters, kernel.GetSystemResourceLimit(), false).IsSuccess());
     SCOPE_EXIT {

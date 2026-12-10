@@ -1119,6 +1119,16 @@ private:
         return process != nullptr && process->GetProgramId() == 0x0400D1D02399A000ULL;
     }
 
+    // Metroid Prime 4: Beyond NS2 creates its 3D SH irradiance volume pools via 214 without
+    // SparseRegionFlag and streams 64 KiB uncompressed cacheable tiles into them via 216.
+    // Other titles (such as Mario Kart World) also send 64 KiB 216 maps into lazily-backed
+    // GPU-only regions whose backing memory is untouched or shared across render targets,
+    // which faults in hundreds of MiB and triggers per-frame CPU-read / render-target flushes.
+    bool MapsTilesInGpuOnlyRegions() const {
+        const auto* const process = system.ApplicationProcess();
+        return process != nullptr && process->GetProgramId() == 0x040019A01E2F2001ULL;
+    }
+
     static bool LazyGpuOnlyRegions() {
         static const bool lazy = [] {
             const char* value = std::getenv("EDEN_NX2_GPU_ONLY_LAZY");
@@ -1428,8 +1438,8 @@ private:
         ++m_tile_maps;
         const bool is_lazy_gpu_only = m_sparse_regions.contains(region);
         if (is_lazy_gpu_only &&
-            (request.cacheable == 0 || request.kind != request.fallback_kind ||
-             size > Tegra::Nx2SparseTileSize)) {
+            (!MapsTilesInGpuOnlyRegions() || request.cacheable == 0 ||
+             request.kind != request.fallback_kind || size > Tegra::Nx2SparseTileSize)) {
             ++m_tile_kept;
             return;
         }
