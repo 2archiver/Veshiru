@@ -25,8 +25,8 @@ namespace {
 using VideoCore::Surface::PixelFormat;
 using Texel = std::array<u8, 4>;
 
-constexpr u32 SIZE = 4;
-constexpr VideoCommon::Region2D FULL_REGION{{0, 0}, {s32(SIZE), s32(SIZE)}};
+constexpr u32 TARGET_SIZE = 4;
+constexpr VideoCommon::Region2D FULL_REGION{{0, 0}, {s32(TARGET_SIZE), s32(TARGET_SIZE)}};
 
 struct ClearHarness {
     ClearHarness()
@@ -54,7 +54,7 @@ VideoCommon::ImageInfo TargetInfo() {
     VideoCommon::ImageInfo info;
     info.format = PixelFormat::A8B8G8R8_UNORM;
     info.type = VideoCommon::ImageType::e2D;
-    info.size = {SIZE, SIZE, 1};
+    info.size = {TARGET_SIZE, TARGET_SIZE, 1};
     info.resources = {1, 1};
     return info;
 }
@@ -117,7 +117,7 @@ std::vector<Texel> ReadTargets(ClearHarness& h, std::vector<Target*> targets) {
     std::vector<Vulkan::StagingBufferRef> downloads;
     for (const Target* target : targets) {
         images.push_back(target->image.Handle());
-        downloads.push_back(h.staging.Request(SIZE * SIZE * 4, Vulkan::MemoryUsage::Download));
+        downloads.push_back(h.staging.Request(TARGET_SIZE * TARGET_SIZE * 4, Vulkan::MemoryUsage::Download));
     }
     h.scheduler.RequestOutsideRenderPassOperationContext();
     h.scheduler.Record([images, downloads](Vulkan::vk::CommandBuffer cmdbuf) {
@@ -136,7 +136,7 @@ std::vector<Texel> ReadTargets(ClearHarness& h, std::vector<Target*> targets) {
                 .bufferImageHeight = 0,
                 .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
                 .imageOffset = {0, 0, 0},
-                .imageExtent = {SIZE, SIZE, 1},
+                .imageExtent = {TARGET_SIZE, TARGET_SIZE, 1},
             };
             cmdbuf.CopyImageToBuffer(images[i], VK_IMAGE_LAYOUT_GENERAL, downloads[i].buffer,
                                      copy);
@@ -159,7 +159,7 @@ std::vector<Texel> ReadTargets(ClearHarness& h, std::vector<Target*> targets) {
 
 VideoCommon::RenderTargets TargetsKey() {
     VideoCommon::RenderTargets key{};
-    key.size = {SIZE, SIZE};
+    key.size = {TARGET_SIZE, TARGET_SIZE};
     return key;
 }
 
@@ -189,7 +189,7 @@ TEST_CASE("An in-pass colour clear names the guest slot of its target",
             .clearValue = value,
         };
         const VkClearRect rect{
-            .rect = {{0, 0}, {SIZE, SIZE}},
+            .rect = {{0, 0}, {TARGET_SIZE, TARGET_SIZE}},
             .baseArrayLayer = 0,
             .layerCount = 1,
         };
