@@ -209,6 +209,7 @@ bool Puller::CanResumeAcquire(DmaPusher& dma_pusher) {
         return true;
     }
     auto& stats = VideoCommon::g_acquire_stats;
+    bool valve = false;
     switch (const AcquireCheck check = CheckWithoutDrain(dma_pusher, *pending_acquire); check) {
     case AcquireCheck::MetByQueued:
         // What the front reads after the acquire waits for the work sent before the release.
@@ -235,7 +236,7 @@ bool Puller::CanResumeAcquire(DmaPusher& dma_pusher) {
             VerifyWithoutDrain(dma_pusher, *pending_acquire, check);
             return false;
         }
-        pending_acquire->last_drain = now;
+        valve = true;
         VideoCommon::Count(stats.valve_drains);
         break;
     }
@@ -288,6 +289,10 @@ bool Puller::CanResumeAcquire(DmaPusher& dma_pusher) {
                     dma_pusher.memory_manager.Read<u32>((pending_acquire->address & ~GPUVAddr{0xf}) + 4),
                     dma_pusher.memory_manager.Read<u32>((pending_acquire->address & ~GPUVAddr{0xf}) + 8),
                     dma_pusher.memory_manager.Read<u32>((pending_acquire->address & ~GPUVAddr{0xf}) + 12));
+    }
+    if (valve) {
+        // From the end of the drain and fences: a back slower than 1 ms drained on every poll.
+        pending_acquire->last_drain = std::chrono::steady_clock::now();
     }
     return false;
 }
@@ -488,6 +493,8 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
         }
         ReleaseFences(dma_pusher);
         if (!waiters.Latched(this) && !acquire.Matches(ReadSemaphoreWord(dma_pusher, acquire.address))) {
+            // The valve counts from the end of this drain and its fences (CanResumeAcquire).
+            acquire.last_drain = std::chrono::steady_clock::now();
             pending_acquire = acquire;
             dma_pusher.suspensions.fetch_add(1, std::memory_order_release);
             VideoCommon::Nx2Profile::Add(VideoCommon::Nx2Profile::Counter::AcquireWaits, 1);
