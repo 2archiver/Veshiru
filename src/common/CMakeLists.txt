@@ -116,6 +116,8 @@ add_library(
     fs/save_import.cpp
     fs/save_import.h
     hash.h
+    hardware_profile.cpp
+    hardware_profile.h
     heap_tracker.cpp
     heap_tracker.h
     hex_util.cpp

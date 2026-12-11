@@ -11,6 +11,7 @@
 #include <utility>
 
 #include "common/logging.h"
+#include "common/settings.h"
 #include "video_core/nx2.h"
 #include "video_core/renderer_vulkan/nvn/nvn_sparse.h"
 
@@ -80,7 +81,12 @@ u64 SparsePagePool::SpillCapFromEnvironment() {
     constexpr u64 MIB = u64{1} << 20;
     const char* const text = std::getenv("EDEN_NX2_NVN_SPARSE_SPILL_MIB");
     if (text == nullptr) {
-        return DEFAULT_SPILL_BYTES;
+        // No override: the performance profile's budget, or the default with -1 (automatic).
+        const int setting = Settings::values.nvn_sparse_spill_mib.GetValue();
+        if (setting < 0) {
+            return DEFAULT_SPILL_BYTES;
+        }
+        return setting == 0 ? NoSpill : static_cast<u64>(setting) * MIB;
     }
     const long long mib = std::strtoll(text, nullptr, 10);
     return mib <= 0 ? NoSpill : static_cast<u64>(mib) * MIB;

@@ -179,6 +179,9 @@ ENUM(ColdHintMode, Off, WhenRamIsLow, Always);
 ENUM(UpdateChannel, Unset, Stable, ReleaseCandidate, Daily);
 
 ENUM(GraphicsPath, Hle, Emulated);
+// How the emulator budgets itself for the host. Auto picks Light, Balanced or Quality from the
+// CPU, RAM and GPU found at start; Manual leaves every setting as the user set it.
+ENUM(PerformanceProfile, Auto, Light, Balanced, Quality, Manual);
 // VTX-HLE upscaler choices (video_core/upscaler.h); no setting selects one yet, the replay uses Auto.
 ENUM(Upscaler, Auto, Game, Fsr, Bilinear, Dlss, Dlaa);
 

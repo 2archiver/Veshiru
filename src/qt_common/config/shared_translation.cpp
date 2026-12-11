@@ -211,6 +211,13 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
               "Use to test black areas that appear after continued play. May cause brief stutters; "
               "draws wait for compilation. Existing disk caches are left untouched. VTX-HLE only. "
               "Takes effect at the next game start."));
+    INSERT(Settings, performance_profile, tr("Performance Profile:"),
+           tr("Sets resolution, video memory use, ASTC texture recompression, anisotropic "
+              "filtering and the sparse texture spill for this PC.\nAuto picks Light, Balanced "
+              "or Quality from the CPU cores, system RAM and GPU memory found at start.\nA profile "
+              "is applied once, and again only when the hardware or the profile changes, so "
+              "what you change afterwards stays. Manual never changes them."));
+    INSERT(Settings, hardware_profile_fingerprint, QString(), QString());
     INSERT(Settings, resolution_setup, tr("Resolution:"),
            tr("Forces to render at a different resolution.\n"
               "Higher resolutions require more VRAM and bandwidth.\n"
@@ -344,6 +351,10 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
            tr("Selects whether the emulator should prefer to conserve memory or make maximum usage "
               "of available video memory for performance.\nAggressive mode may impact performance "
               "of other applications such as recording software."));
+    INSERT(Settings, nvn_sparse_spill_mib, tr("Sparse texture spill (RAM):"),
+           tr("System memory in MiB that VTX-HLE sparse textures may use once the GPU's own "
+              "memory is full.\nAuto follows the performance profile (512 MiB on most PCs). "
+              "0 never spills, which can leave textures missing on 4 GiB GPUs."));
     INSERT(Settings, vram_reserve_mib, tr("VRAM Reserve:"),
            tr("Video memory kept free of what the driver allows the emulator, in MiB.\nAuto keeps "
               "an eighth of the driver budget, at most 1024 MiB. Lower values leave more room for "
@@ -670,6 +681,14 @@ std::unique_ptr<ComboboxTranslationMap> ComboboxEnumeration(QObject* parent) {
                               PAIR(ColdHintMode, Off, tr("Off")),
                               PAIR(ColdHintMode, WhenRamIsLow, tr("When RAM is low")),
                               PAIR(ColdHintMode, Always, tr("Always")),
+                          }});
+    translations->insert({Settings::EnumMetadata<Settings::PerformanceProfile>::Index(),
+                          {
+                              PAIR(PerformanceProfile, Auto, tr("Auto (detect this PC)")),
+                              PAIR(PerformanceProfile, Light, tr("Light")),
+                              PAIR(PerformanceProfile, Balanced, tr("Balanced")),
+                              PAIR(PerformanceProfile, Quality, tr("Quality")),
+                              PAIR(PerformanceProfile, Manual, tr("Manual")),
                           }});
     translations->insert({Settings::EnumMetadata<Settings::VramUsageMode>::Index(),
                           {

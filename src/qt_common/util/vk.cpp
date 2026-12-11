@@ -130,6 +130,8 @@ void PopulateRecords(std::vector<Record>& records, QWindow* window) try {
                                     device_local_memory, max_device_memory);
         record.capabilities.vendor_id = properties.properties.vendorID;
         record.capabilities.driver_id = static_cast<u32>(driverID);
+        record.capabilities.integrated =
+            properties.properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
         for (const VkExtensionProperties& extension :
              physical_device.EnumerateDeviceExtensionProperties()) {
             record.capabilities.extensions.emplace_back(extension.extensionName);

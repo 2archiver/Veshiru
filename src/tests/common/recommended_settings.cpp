@@ -177,3 +177,93 @@ TEST_CASE("A backup only restores recommended settings", "[recommended_settings]
     after[label] = before.at(label);
     CHECK(after == before);
 }
+
+namespace {
+
+Common::HostHardware TestLaptop() {
+    // i7-10750H, 32 GB, GTX 1650 4 GB.
+    return {.cpu_cores = 6,
+            .cpu_threads = 12,
+            .ram_bytes = u64{31} << 30,
+            .vram_bytes = u64{3996} << 20,
+            .gpu_vendor_id = 0x10DE,
+            .gpu_integrated = false};
+}
+
+Common::HostHardware TestIntegrated() {
+    return {.cpu_cores = 4,
+            .cpu_threads = 8,
+            .ram_bytes = u64{15} << 30,
+            .vram_bytes = u64{8} << 30,
+            .gpu_vendor_id = 0x8086,
+            .gpu_integrated = true};
+}
+
+} // Anonymous namespace
+
+TEST_CASE("The first profile on a laptop with default settings changes only the spill",
+          "[recommended_settings]") {
+    auto settings = std::make_unique<Settings::Values>();
+    const auto before = GlobalValues(*settings);
+
+    const auto changes = Settings::ApplyPerformanceProfile(*settings, TestLaptop());
+    REQUIRE(changes.size() == 1);
+    CHECK(changes[0].setting == &settings->nvn_sparse_spill_mib);
+    CHECK(settings->nvn_sparse_spill_mib.GetValue() == 512);
+    CHECK_FALSE(settings->hardware_profile_fingerprint.GetValue().empty());
+
+    // The same hardware and profile again: nothing to do.
+    CHECK(Settings::ApplyPerformanceProfile(*settings, TestLaptop()).empty());
+
+    for (const auto& [key, value] : GlobalValues(*settings)) {
+        if (key != settings->nvn_sparse_spill_mib.GetLabel() &&
+            key != settings->hardware_profile_fingerprint.GetLabel()) {
+            INFO(key);
+            CHECK(value == before.at(key));
+        }
+    }
+}
+
+TEST_CASE("The first profile after an upgrade keeps values the user chose",
+          "[recommended_settings]") {
+    auto settings = std::make_unique<Settings::Values>();
+    settings->resolution_setup.SetValue(Settings::ResolutionSetup::Res2X);
+
+    Settings::ApplyPerformanceProfile(*settings, TestIntegrated());
+    CHECK(settings->resolution_setup.GetValue() == Settings::ResolutionSetup::Res2X);
+    CHECK(settings->max_anisotropy.GetValue() == Settings::AnisotropyMode::Default);
+    CHECK(settings->nvn_sparse_spill_mib.GetValue() == 256);
+
+    // Picking a profile applies all of it.
+    settings->performance_profile.SetValue(Settings::PerformanceProfile::Light);
+    const auto changes = Settings::ApplyPerformanceProfile(*settings, TestIntegrated());
+    CHECK(changes.size() == 1);
+    CHECK(settings->resolution_setup.GetValue() == Settings::ResolutionSetup::Res3_4X);
+}
+
+TEST_CASE("A new GPU applies the profile again, Manual never does", "[recommended_settings]") {
+    auto settings = std::make_unique<Settings::Values>();
+    Settings::ApplyPerformanceProfile(*settings, TestLaptop());
+    settings->resolution_setup.SetValue(Settings::ResolutionSetup::Res2X);
+    CHECK(Settings::ApplyPerformanceProfile(*settings, TestLaptop()).empty());
+    CHECK(settings->resolution_setup.GetValue() == Settings::ResolutionSetup::Res2X);
+
+    CHECK_FALSE(Settings::ApplyPerformanceProfile(*settings, TestIntegrated()).empty());
+    CHECK(settings->resolution_setup.GetValue() == Settings::ResolutionSetup::Res3_4X);
+
+    settings->performance_profile.SetValue(Settings::PerformanceProfile::Manual);
+    settings->resolution_setup.SetValue(Settings::ResolutionSetup::Res2X);
+    const std::string fingerprint = settings->hardware_profile_fingerprint.GetValue();
+    CHECK(Settings::ApplyPerformanceProfile(*settings, TestLaptop(), true).empty());
+    CHECK(settings->resolution_setup.GetValue() == Settings::ResolutionSetup::Res2X);
+    CHECK(settings->hardware_profile_fingerprint.GetValue() == fingerprint);
+}
+
+TEST_CASE("A forced profile rewrites what the recommended settings set", "[recommended_settings]") {
+    auto settings = std::make_unique<Settings::Values>();
+    Settings::ApplyPerformanceProfile(*settings, TestIntegrated());
+    Settings::ApplyRecommendedSettings(*settings);
+    CHECK(settings->max_anisotropy.GetValue() == Settings::AnisotropyMode::Automatic);
+    Settings::ApplyPerformanceProfile(*settings, TestIntegrated(), true);
+    CHECK(settings->max_anisotropy.GetValue() == Settings::AnisotropyMode::Default);
+}

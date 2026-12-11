@@ -61,6 +61,7 @@ namespace VkDeviceInfo {
 struct Capabilities {
     u32 vendor_id{};                    ///< VkPhysicalDeviceProperties::vendorID
     u32 driver_id{};                    ///< VkDriverId, 0 when unknown
+    bool integrated{};                  ///< VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU
     std::vector<std::string> extensions; ///< Device extension names
 
     [[nodiscard]] bool HasExtension(std::string_view extension) const {

@@ -6,6 +6,7 @@
 #include <string>
 #include <type_traits>
 #include <vector>
+#include "common/hardware_profile.h"
 #include "common/settings.h"
 
 namespace Settings {
@@ -109,6 +110,21 @@ std::vector<RecommendedSettingChange> ApplyRecommendedSettings(Values& settings)
 /// Puts back the global values recommended_settings_backup holds, clears it and returns the
 /// settings that changed. Only settings in the recommended table are restored.
 std::vector<RecommendedSettingChange> RestorePreviousSettings(Values& settings);
+
+/// Writes a hardware budget to the global settings, as ApplyRecommendedSettings writes the
+/// recommended values, and returns the settings that changed. It keeps no backup. With
+/// only_defaults, a setting whose global value is not its default stays as it is.
+std::vector<RecommendedSettingChange> ApplyHardwareBudget(Values& settings,
+                                                          const Common::HardwareBudget& budget,
+                                                          bool only_defaults = false);
+
+/// Applies the budget performance_profile asks for on this hardware when the hardware or the
+/// profile differs from hardware_profile_fingerprint, or always with force. Manual applies
+/// nothing. With no fingerprint yet (a new config, or one from before profiles), only settings
+/// still at their defaults change. Returns the settings that changed.
+std::vector<RecommendedSettingChange> ApplyPerformanceProfile(Values& settings,
+                                                              const Common::HostHardware& hardware,
+                                                              bool force = false);
 
 /// Parses a backup of "label:value,label:value", with values as BasicSetting::ToString gives
 /// them. Entries without a value are dropped.

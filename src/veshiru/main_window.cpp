@@ -197,9 +197,11 @@ static FileSys::VirtualFile VfsDirectoryCreateFileWrapper(const FileSys::Virtual
 
 // Common //
 #include "common/fs/fs.h"
+#include "common/hardware_profile.h"
 #include "common/logging.h"
 #include "common/memory_detect.h"
 #include "common/nextendo.h"
+#include "common/recommended_settings.h"
 #include "common/scm_rev.h"
 #include "common/scope_exit.h"
 #include "common/string_util.h"
@@ -631,6 +633,9 @@ MainWindow::MainWindow(const QStringList& launch_arguments)
                     device_index);
     } else {
         LOG_INFO(Frontend, "Configured graphics: {}", Settings::CanonicalizeEnum(backend));
+    }
+    if (!ApplyHostPerformanceProfile(false).empty()) {
+        config->SaveAllValues();
     }
 
     // On macOS, SDL video would pump AppKit events alongside Qt and disrupt native menus.
@@ -4324,6 +4329,12 @@ void MainWindow::OpenConfigureDialog(bool select_profiles) {
 
     UISettings::values.configuration_applied = false;
 
+    // A profile picked in the dialog takes effect now; while a game runs it waits for the next
+    // start.
+    if (!emulation_running) {
+        ApplyHostPerformanceProfile(false);
+    }
+
     config->SaveAllValues();
 
 #ifdef ENABLE_UPDATE_CHECKER
@@ -4796,12 +4807,57 @@ void MainWindow::OnApplyRecommendedSettings() {
     if (!RecommendedSettingsDialog::Ask(this) || emulation_running) {
         return;
     }
-    const auto changes = FrontendCommon::ApplyRecommendedSettings(Settings::values);
+    auto changes = FrontendCommon::ApplyRecommendedSettings(Settings::values);
+    // The recommended table holds Balanced values for the memory settings; the profile then puts
+    // back what this PC's budget asks for, so a weaker or stronger PC is not pulled to the middle.
+    for (auto& budget_change : ApplyHostPerformanceProfile(true)) {
+        const auto it = std::ranges::find_if(changes, [&](const auto& change) {
+            return change.setting == budget_change.setting && change.game.empty();
+        });
+        if (it == changes.end()) {
+            changes.push_back(std::move(budget_change));
+        } else if (it->previous == budget_change.current) {
+            changes.erase(it);
+        } else {
+            it->current = std::move(budget_change.current);
+        }
+    }
     LOG_INFO(Config, "Applied the recommended settings: {} changed", changes.size());
     Settings::UpdateGPUAccuracy();
     OnSaveConfig();
     UpdateStatusButtons();
     RecommendedSettingsDialog::ShowApplied(this, changes);
+}
+
+std::vector<Settings::RecommendedSettingChange> MainWindow::ApplyHostPerformanceProfile(
+    bool force) {
+    Common::HostHardware hardware;
+    hardware.cpu_threads = std::thread::hardware_concurrency();
+#ifdef ARCHITECTURE_x86_64
+    hardware.cpu_cores = static_cast<u32>(std::max(Common::GetProcessorCount().value_or(0), 0));
+#endif
+    hardware.ram_bytes = Common::GetMemInfo().TotalPhysicalMemory;
+    const auto device_index = static_cast<std::size_t>(Settings::values.vulkan_device.GetValue());
+    if (device_index < vk_device_records.size()) {
+        const auto& device = vk_device_records[device_index];
+        hardware.vram_bytes = device.device_local_memory;
+        hardware.gpu_vendor_id = device.capabilities.vendor_id;
+        hardware.gpu_integrated = device.capabilities.integrated;
+    }
+    auto changes = Settings::ApplyPerformanceProfile(Settings::values, hardware, force);
+    const auto profile = Settings::values.performance_profile.GetValue();
+    if (profile != Settings::PerformanceProfile::Manual) {
+        const auto resolved = Common::ResolveProfile(hardware, profile);
+        LOG_INFO(Config, "[profile] {} -> {}: {}; {} changed", Settings::CanonicalizeEnum(profile),
+                 Settings::CanonicalizeEnum(resolved),
+                 Common::DescribeBudget(hardware, Common::PlanBudget(hardware, profile)),
+                 changes.size());
+    }
+    for (const auto& change : changes) {
+        LOG_INFO(Config, "[profile] {}: {} -> {}", change.setting->GetLabel(), change.previous,
+                 change.current);
+    }
+    return changes;
 }
 
 void MainWindow::OnRestorePreviousSettings() {

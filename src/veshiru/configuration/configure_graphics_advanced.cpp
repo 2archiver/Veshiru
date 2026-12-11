@@ -29,7 +29,8 @@ namespace {
 bool IsExpertOnly(const Settings::BasicSetting& setting) {
     return setting.Id() == Settings::values.texture_cache_memory_limit.Id() ||
            setting.Id() == Settings::values.vram_reserve_mib.Id() ||
-           setting.Id() == Settings::values.vram_usage_mode.Id();
+           setting.Id() == Settings::values.vram_usage_mode.Id() ||
+           setting.Id() == Settings::values.nvn_sparse_spill_mib.Id();
 }
 
 } // namespace
@@ -69,7 +70,8 @@ void ConfigureGraphicsAdvanced::Setup(const ConfigurationShared::Builder& builde
         const bool is_expert = IsExpertOnly(*setting);
         const bool is_memory_limit =
             setting->Id() == Settings::values.texture_cache_memory_limit.Id();
-        const bool is_vram_reserve = setting->Id() == Settings::values.vram_reserve_mib.Id();
+        const bool is_vram_reserve = setting->Id() == Settings::values.vram_reserve_mib.Id() ||
+                                     setting->Id() == Settings::values.nvn_sparse_spill_mib.Id();
         ConfigurationShared::Widget* widget =
             (is_memory_limit || is_vram_reserve)
                 ? builder.BuildWidget(setting, apply_funcs, ConfigurationShared::RequestType::Default,

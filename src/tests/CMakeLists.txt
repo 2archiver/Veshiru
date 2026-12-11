@@ -488,6 +488,7 @@ if (NOT ANDROID)
 
     add_executable(config_tests
         common/first_run_config.cpp
+        common/hardware_profile.cpp
         common/recommended_settings.cpp
         common/vram_policy.cpp
         ../frontend_common/profile_import.cpp

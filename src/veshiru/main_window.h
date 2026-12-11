@@ -12,6 +12,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <vector>
 
 #include <filesystem>
 #include <QElapsedTimer>
@@ -52,6 +53,10 @@
 #include <QFutureWatcher>
 #include "frontend_common/update_checker.h"
 #endif
+
+namespace Settings {
+struct RecommendedSettingChange;
+}
 
 class QtConfig;
 class EmuThread;
@@ -512,6 +517,10 @@ private:
     void UpdateStatusBar();
     void UpdateGPUAccuracyButton();
     void UpdateStatusButtons();
+    /// Applies the performance profile's budget for this PC (common/hardware_profile.h) when the
+    /// hardware or the profile changed since the last one, or always with force. Returns the
+    /// settings that changed.
+    std::vector<Settings::RecommendedSettingChange> ApplyHostPerformanceProfile(bool force);
     void UpdateMenuIcons();
     void UpdateUISettings();
     void UpdateInputDrivers();

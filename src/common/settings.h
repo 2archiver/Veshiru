@@ -691,6 +691,25 @@ struct Values {
         true,
         true};
 
+    /// Auto budgets resolution, VRAM use, ASTC recompression, anisotropy and the sparse spill
+    /// for the CPU, RAM and GPU found at start (common/hardware_profile.h); Manual leaves them.
+    Setting<PerformanceProfile, true> performance_profile{
+        linkage, PerformanceProfile::Auto, "performance_profile", Category::Renderer};
+
+    /// The hardware and profile the last budget was applied for; empty until the first one.
+    Setting<std::string> hardware_profile_fingerprint{
+        linkage, {}, "hardware_profile_fingerprint", Category::Miscellaneous};
+
+    /// System memory in MiB the VTX-HLE sparse page pool may spill into when the GPU budget is
+    /// full. -1: automatic (512 MiB); 0: never. EDEN_NX2_NVN_SPARSE_SPILL_MIB overrides it.
+    SwitchableSetting<int, true> nvn_sparse_spill_mib{linkage,
+                                                      -1,
+                                                      -1,
+                                                      8192,
+                                                      "nvn_sparse_spill_mib",
+                                                      Category::RendererAdvanced,
+                                                      Specialization::Countable};
+
     SwitchableSetting<VramUsageMode, true> vram_usage_mode{linkage,
                                                            VramUsageMode::Conservative,
                                                            "vram_usage_mode",

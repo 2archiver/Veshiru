@@ -61,7 +61,8 @@ public:
     /// A pool that stops at its device budget, the behaviour before 4.1.1.
     static constexpr u64 NoSpill = 0;
 
-    /// EDEN_NX2_NVN_SPARSE_SPILL_MIB in bytes: DEFAULT_SPILL_BYTES when unset, 0 when it says 0.
+    /// EDEN_NX2_NVN_SPARSE_SPILL_MIB in bytes, 0 when it says 0. Unset: nvn_sparse_spill_mib,
+    /// and DEFAULT_SPILL_BYTES when that is -1 (automatic).
     [[nodiscard]] static u64 SpillCapFromEnvironment();
 
     SparsePagePool(const MemoryAllocator& allocator, u64 budget_bytes,

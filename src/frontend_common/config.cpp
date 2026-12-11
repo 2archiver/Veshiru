@@ -252,7 +252,10 @@ void Config::SetUpIni() {
         // 32 GB RAM. It is written only for a brand-new global config; imported Eglantine/Eden
         // settings and every existing per-game override are left untouched. 2.9: the profile
         // also carries the VTX-HLE path and its pipeline-library/async defaults, the set the
-        // 2.8 MKW and OoT measurements on this card came from.
+        // 2.8 MKW and OoT measurements on this card came from. 4.2: resolution, VRAM use, ASTC
+        // recompression, anisotropy and the sparse spill are then budgeted for the PC it runs on
+        // by the Auto performance profile (common/hardware_profile.h); on this laptop the budget
+        // matches these values.
         const auto seed = [this](const Settings::BasicSetting& setting, const std::string& value) {
             WriteStringSetting(setting.GetLabel(), value);
             WriteBooleanSetting(setting.GetLabel() + "\\default", false);
