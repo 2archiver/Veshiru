@@ -8,6 +8,51 @@ go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them into a version
 
 ## [Unreleased]
 
+## [4.2.0] - 2026-12-11
+
+### Added
+
+- **Performance Profile (Graphics > Performance Profile).** `common/hardware_profile.h` classifies
+  the host from its physical cores, system RAM and the selected Vulkan device's memory (integrated
+  GPUs count as low) and the weakest part picks Light, Balanced or Quality; Auto, the default, does
+  this at every start. A profile sets resolution, VRAM usage mode, ASTC recompression and decoding,
+  anisotropy, the VRAM reserve and texture cache limit (both automatic) and the new sparse spill.
+  It is applied only when the hardware or the profile changes (`hardware_profile_fingerprint`), so
+  later changes by hand stay; on a config from before profiles only settings still at their
+  defaults change, so an upgrade keeps the user's values. Manual never applies one. Apply
+  Recommended Settings applies the profile after the recommended table, so a weaker or stronger PC
+  is not pulled to the Balanced values. The i7-10750H / GTX 1650 4 GB / 32 GB laptop resolves to
+  Balanced, which equals the first-run and recommended values. Each application logs
+  `[profile] Auto -> Balanced: ...` and every setting it changed.
+- **`nvn_sparse_spill_mib`** (Advanced graphics, expert): the sparse page pool's system-memory spill
+  was only settable through `EDEN_NX2_NVN_SPARSE_SPILL_MIB`; -1 (Auto) keeps 512 MiB, the profile
+  sets 256 MiB on Light and 1024 MiB on Quality with 32 GB, never more than 1/32 of system RAM. The
+  environment variable still wins.
+
+### Fixed
+
+Ported from Lichii (zortos293/Lichii, GPL-3.0) build 596 to build 650; each commit cites its source.
+
+- Shader translation: SHF.W masked 64-bit shifts with 62 instead of 63; BFE and BFI passed fields
+  past bit 31 to SPIR-V; TXQ levels of a multisampled image emitted `OpImageQueryLevels` on an MS
+  image; DMNMX failed on hosts without float64; I2F.F16 of a negated signed integer and
+  HMUL2/HFMA2.FMZ of half operands threw; ATOM/RED INC/DEC on 32-bit words only loaded the word;
+  Ampere AL2P and physical ALD/AST, double ops, SGXT, 64-bit RED and five-value TEX coordinates
+  failed to translate; SPIR-V 1.3 listed shared memory in the entry point interface.
+- FSR 3.1 rebuilt its resources on every dynamic-resolution change; they are reused.
+- The H.264 Exp-Golomb writer shifted by -1 for `ue(0xffffffff)`.
+- The 1 ms acquire drain valve was stamped before the drain and its fences, so on a back slower
+  than 1 ms every poll drained again; it is stamped when that work ends (hand port of Lichii
+  e08c0b3).
+- `GetAddressInfo` and the OpenSSL backend used `ASSERT_OR_EXECUTE(..., continue)`, which only left
+  the macro's loop; a plain check skips the entry, and `GetAddressInfo` now checks the current
+  entry rather than the list head.
+
+### Verified
+
+`hardware_profile` and `recommended_settings` tests (19 cases) pass with GCC 13 and Clang 18 on
+Linux. A full build and game runs have not been done for this change: CI must build it.
+
 ## [4.1.1] - 2026-12-05
 
 ### Fixed
