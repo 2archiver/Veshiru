@@ -1,0 +1,100 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Measures how much of each PGO profile a Veshiru Windows build can use: for each profile, the
+# Veshiru Windows release build is compiled with it, and clang reports every function whose
+# profile record is missing or out of date. Runs only on pushes to claude/pgo-probe* branches.
+name: PGO profile probe
+
+on:
+  push:
+    branches: ['claude/pgo-probe*']
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: ${{ matrix.name }}
+    runs-on: windows-2022
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: veshiru
+          - name: lichii
+          - name: merged
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
+      - name: Install LLVM
+        shell: pwsh
+        run: ./tools/windows/install-llvm.ps1
+      - name: Prepare profile
+        shell: bash
+        run: |
+          set -euo pipefail
+          pd="$LLVM_ROOT/bin/llvm-profdata.exe"
+          python tools/pgo/unpad_profdata.py veshiru-windows.profdata "$RUNNER_TEMP/veshiru.profdata"
+          python tools/pgo/unpad_profdata.py tools/pgo/upstream/lichii-windows.profdata "$RUNNER_TEMP/lichii.profdata"
+          # Veshiru's own runs count three times as much as Lichii's where both have a function.
+          "$pd" merge -o "$RUNNER_TEMP/merged.profdata" \
+            -weighted-input=3,"$RUNNER_TEMP/veshiru.profdata" -weighted-input=1,"$RUNNER_TEMP/lichii.profdata"
+          for p in veshiru lichii merged; do
+            echo "== $p"; "$pd" show "$RUNNER_TEMP/$p.profdata" | tail -n 4
+          done
+          echo "PROFILE=$(cygpath -m "$RUNNER_TEMP/${{ matrix.name }}.profdata")" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: matrix.name == 'merged'
+        with:
+          name: merged-profdata
+          path: ${{ runner.temp }}/merged.profdata
+      - uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4
+        with:
+          version: "6.8.3"
+          host: windows
+          target: desktop
+          arch: win64_msvc2022_64
+          modules: qtcharts
+          cache: true
+      - name: Install Vulkan SDK
+        shell: pwsh
+        run: ./tools/windows/install-vulkan-sdk.ps1
+      - name: Restore CPM downloads
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: .cache/cpm
+          key: cpm-windows-x86_64-pgo-v2-${{ hashFiles('cpmfile.json', 'CMakeLists.txt', 'CMakeModules/CPM*.cmake', 'externals/**/CMakeLists.txt', 'src/**/CMakeLists.txt') }}
+          restore-keys: |
+            cpm-windows-x86_64-pgo-v2-
+            cpm-windows-x86_64-v2-
+            cpm-Windows-
+      - name: Configure
+        shell: bash
+        run: |
+          set -euo pipefail
+          flags="-DWIN32 -D_WINDOWS -DNOMINMAX -flto=thin -fprofile-use=$PROFILE"
+          flags+=" -Wno-error=profile-instr-out-of-date -Wno-error=profile-instr-unprofiled -Wno-error=backend-plugin"
+          flags+=" -mllvm -pgo-warn-missing-function"
+          cmake -S . -B build/probe -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_TESTING=OFF -DVESHIRU_TESTS=OFF -DVESHIRU_CMD=ON -DVESHIRU_ROOM=OFF \
+            -DVESHIRU_ROOM_STANDALONE=OFF -DVESHIRU_USE_BUNDLED_QT=OFF -DENABLE_QT_TRANSLATION=OFF \
+            -DVESHIRU_USE_BUNDLED_SDL3=ON -DENABLE_UPDATE_CHECKER=ON -DVESHIRU_PGO_BUILD=ON \
+            -DUSE_DISCORD_PRESENCE=ON -DENABLE_RENHDRUM=OFF \
+            "-DCMAKE_C_COMPILER=$LLVM_ROOT/bin/clang-cl.exe" "-DCMAKE_CXX_COMPILER=$LLVM_ROOT/bin/clang-cl.exe" \
+            "-DCMAKE_LINKER=$LLVM_ROOT/bin/lld-link.exe" "-DCMAKE_AR=$LLVM_ROOT/bin/llvm-lib.exe" \
+            "-DCMAKE_C_FLAGS=$flags" "-DCMAKE_CXX_FLAGS=-EHsc $flags"
+      - name: Compile with the profile
+        shell: bash
+        run: |
+          set -o pipefail
+          # Objects only: profile matching happens when each file is compiled, before the ThinLTO link.
+          cmake --build build/probe --target veshiru veshiru-cmd --parallel -- -k 0 > build-log.txt 2>&1 || echo "build exit $?"
+          grep -c 'error' build-log.txt || true
+          python tools/pgo/count_pgo_matches.py build-log.txt '${{ matrix.name }}' | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: log-${{ matrix.name }}
+          path: build-log.txt
