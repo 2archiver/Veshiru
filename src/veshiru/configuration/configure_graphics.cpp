@@ -780,7 +780,7 @@ void ConfigureGraphics::UpdatePerformanceProfileSummary() {
     const Settings::PerformanceProfile resolved = Common::ResolveProfile(hardware, profile);
     const Common::HardwareBudget budget = Common::PlanBudget(hardware, profile);
 
-    const auto profile_name = [this](Settings::PerformanceProfile value) {
+    const auto profile_name = [](Settings::PerformanceProfile value) {
         switch (value) {
         case Settings::PerformanceProfile::Light:
             return tr("Light");

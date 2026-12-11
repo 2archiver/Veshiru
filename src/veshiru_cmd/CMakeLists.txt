@@ -44,7 +44,7 @@ if (ENABLE_OPENGL)
 endif()
 target_link_libraries(veshiru-cmd PRIVATE ${PLATFORM_LIBRARIES} Threads::Threads)
 
-create_resource("../../dist/eden.bmp" "veshiru_cmd/veshiru_icon.h" "veshiru_icon")
+create_resource("../../dist/veshiru.bmp" "veshiru_cmd/veshiru_icon.h" "veshiru_icon")
 target_include_directories(veshiru-cmd PRIVATE ${RESOURCES_DIR})
 
 target_link_libraries(veshiru-cmd PRIVATE SDL3::SDL3)
