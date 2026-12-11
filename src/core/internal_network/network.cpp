@@ -823,9 +823,14 @@ std::variant<std::vector<AddrInfo>, GetAddrInfoError> GetAddressInfo(
     std::vector<AddrInfo> ret;
     for (auto* current = addrinfo; current; current = current->ai_next) {
         // We should only get AF_INET results due to the hints value.
-        ASSERT_OR_EXECUTE(addrinfo->ai_family == AF_INET &&
-                              addrinfo->ai_addrlen == sizeof(sockaddr_in),
-                          continue;);
+        // ASSERT_OR_EXECUTE(..., continue) only left the macro's do/while, and the check read the
+        // list head instead of this entry: skip an unexpected entry with a plain if.
+        const bool expected =
+            current->ai_family == AF_INET && current->ai_addrlen == sizeof(sockaddr_in);
+        ASSERT(expected);
+        if (!expected) {
+            continue;
+        }
 
         AddrInfo& out = ret.emplace_back();
         out.family = TranslateDomainFromNative(current->ai_family);
