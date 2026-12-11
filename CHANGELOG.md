@@ -23,7 +23,10 @@ go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them into a version
   Recommended Settings applies the profile after the recommended table, so a weaker or stronger PC
   is not pulled to the Balanced values. The i7-10750H / GTX 1650 4 GB / 32 GB laptop resolves to
   Balanced, which equals the first-run and recommended values. Each application logs
-  `[profile] Auto -> Balanced: ...` and every setting it changed.
+  `[profile] Auto -> Balanced: ...` and every setting it changed. The profile sits at the top of
+  Graphics with a line under it in plain words, for example "This PC has 6 CPU cores, 32 GB of
+  RAM, a 4 GB GPU, so Auto picked Balanced: 1x resolution, compressed textures and room left in
+  video memory for other programs."
 - **`nvn_sparse_spill_mib`** (Advanced graphics, expert): the sparse page pool's system-memory spill
   was only settable through `EDEN_NX2_NVN_SPARSE_SPILL_MIB`; -1 (Auto) keeps 512 MiB, the profile
   sets 256 MiB on Light and 1024 MiB on Quality with 32 GB, never more than 1/32 of system RAM. The

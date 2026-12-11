@@ -4831,19 +4831,8 @@ void MainWindow::OnApplyRecommendedSettings() {
 
 std::vector<Settings::RecommendedSettingChange> MainWindow::ApplyHostPerformanceProfile(
     bool force) {
-    Common::HostHardware hardware;
-    hardware.cpu_threads = std::thread::hardware_concurrency();
-#ifdef ARCHITECTURE_x86_64
-    hardware.cpu_cores = static_cast<u32>(std::max(Common::GetProcessorCount().value_or(0), 0));
-#endif
-    hardware.ram_bytes = Common::GetMemInfo().TotalPhysicalMemory;
-    const auto device_index = static_cast<std::size_t>(Settings::values.vulkan_device.GetValue());
-    if (device_index < vk_device_records.size()) {
-        const auto& device = vk_device_records[device_index];
-        hardware.vram_bytes = device.device_local_memory;
-        hardware.gpu_vendor_id = device.capabilities.vendor_id;
-        hardware.gpu_integrated = device.capabilities.integrated;
-    }
+    const Common::HostHardware hardware = VkDeviceInfo::HostHardwareFor(
+        vk_device_records, static_cast<std::size_t>(Settings::values.vulkan_device.GetValue()));
     auto changes = Settings::ApplyPerformanceProfile(Settings::values, hardware, force);
     const auto profile = Settings::values.performance_profile.GetValue();
     if (profile != Settings::PerformanceProfile::Manual) {

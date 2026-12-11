@@ -7,6 +7,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -14,6 +15,9 @@
 
 #include "common/dynamic_library.h"
 #include "common/logging.h"
+#ifdef ARCHITECTURE_x86_64
+#include "common/cpu_features.h"
+#endif
 #include "common/memory_detect.h"
 #include "common/settings.h"
 #include "qt_common/util/vk.h"
@@ -140,6 +144,22 @@ void PopulateRecords(std::vector<Record>& records, QWindow* window) try {
     }
 } catch (const Vulkan::vk::Exception& exception) {
     LOG_ERROR(Frontend, "Failed to enumerate devices with error: {}", exception.what());
+}
+
+Common::HostHardware HostHardwareFor(const std::vector<Record>& records, std::size_t device_index) {
+    Common::HostHardware hardware;
+    hardware.cpu_threads = std::thread::hardware_concurrency();
+#ifdef ARCHITECTURE_x86_64
+    hardware.cpu_cores = static_cast<u32>((std::max)(Common::GetProcessorCount().value_or(0), 0));
+#endif
+    hardware.ram_bytes = Common::GetMemInfo().TotalPhysicalMemory;
+    if (device_index < records.size()) {
+        const Record& device = records[device_index];
+        hardware.vram_bytes = device.device_local_memory;
+        hardware.gpu_vendor_id = device.capabilities.vendor_id;
+        hardware.gpu_integrated = device.capabilities.integrated;
+    }
+    return hardware;
 }
 
 } // namespace VkDeviceInfo

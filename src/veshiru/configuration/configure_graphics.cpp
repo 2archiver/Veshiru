@@ -21,6 +21,7 @@
 #include <QPixmap>
 #include <QPushButton>
 #include <QSlider>
+#include <QStringList>
 #include <QStringLiteral>
 #include <QtCore/qobjectdefs.h>
 #include <qabstractbutton.h>
@@ -103,7 +104,9 @@ ConfigureGraphics::ConfigureGraphics(
                 UpdateDeviceSelection(device);
                 PopulateVSyncModeSelection(false);
                 emit DeviceMemoryChanged(SelectedDeviceMemory(), SelectedMaxDeviceMemory());
+                UpdatePerformanceProfileSummary();
             });
+    UpdatePerformanceProfileSummary();
     connect(ui->bg_button, &QPushButton::clicked, this, [this] {
         const QColor new_bg_color = QColorDialog::getColor(bg_color);
         if (!new_bg_color.isValid()) {
@@ -426,6 +429,23 @@ void ConfigureGraphics::Setup(const ConfigurationShared::Builder& builder) {
             group_layout->addWidget(nvidia_dlss_panel);
             hold_graphics.emplace(setting->Id(), group);
 #endif
+        } else if (setting->Id() == Settings::values.performance_profile.Id()) {
+            // The profile and what it sets on this PC, above the settings it changes.
+            performance_profile_group = new QWidget(this);
+            QVBoxLayout* group_layout = new QVBoxLayout(performance_profile_group);
+            group_layout->setContentsMargins(0, 0, 0, 0);
+            group_layout->setSpacing(2);
+            group_layout->addWidget(widget);
+            performance_profile_summary = new QLabel(performance_profile_group);
+            performance_profile_summary->setWordWrap(true);
+            performance_profile_summary->setContentsMargins(4, 0, 4, 6);
+            group_layout->addWidget(performance_profile_summary);
+            performance_profile_combobox = widget->combobox;
+            if (performance_profile_combobox != nullptr) {
+                connect(performance_profile_combobox,
+                        QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+                        [this](int) { UpdatePerformanceProfileSummary(); });
+            }
         } else if (setting->Id() == Settings::values.amd_fsr4.Id()) {
             // AMD's files and a download button under the checkbox, shown for GPUs FSR 4 runs on.
             amd_fsr4_group = new QWidget(this);
@@ -491,6 +511,13 @@ void ConfigureGraphics::Setup(const ConfigurationShared::Builder& builder) {
         }
     }
 
+    if (performance_profile_group != nullptr) {
+        if (auto* box = qobject_cast<QBoxLayout*>(&graphics_layout)) {
+            box->insertWidget(0, performance_profile_group);
+        } else {
+            graphics_layout.addWidget(performance_profile_group);
+        }
+    }
     for (const auto& [id, widget] : hold_graphics) {
         graphics_layout.addWidget(widget);
     }
@@ -732,4 +759,92 @@ Settings::RendererBackend ConfigureGraphics::GetCurrentGraphicsBackend() const {
         UISettings::values.has_broken_vulkan)
         return Settings::RendererBackend::OpenGL_GLSL;
     return selected_backend;
+}
+
+void ConfigureGraphics::UpdatePerformanceProfileSummary() {
+    if (performance_profile_summary == nullptr || performance_profile_combobox == nullptr) {
+        return;
+    }
+    const auto profile = static_cast<Settings::PerformanceProfile>(
+        performance_profile_combobox->currentData().toUInt());
+    if (profile == Settings::PerformanceProfile::Manual) {
+        performance_profile_summary->setText(
+            tr("Veshiru leaves resolution, video memory and texture settings exactly as you set "
+               "them."));
+        return;
+    }
+    const int device =
+        vulkan_device_combobox != nullptr ? vulkan_device_combobox->currentIndex() : -1;
+    const Common::HostHardware hardware = VkDeviceInfo::HostHardwareFor(
+        records, device < 0 ? records.size() : static_cast<std::size_t>(device));
+    const Settings::PerformanceProfile resolved = Common::ResolveProfile(hardware, profile);
+    const Common::HardwareBudget budget = Common::PlanBudget(hardware, profile);
+
+    const auto profile_name = [this](Settings::PerformanceProfile value) {
+        switch (value) {
+        case Settings::PerformanceProfile::Light:
+            return tr("Light");
+        case Settings::PerformanceProfile::Quality:
+            return tr("Quality");
+        default:
+            return tr("Balanced");
+        }
+    };
+    const auto gib = [](u64 bytes) { return QString::number((bytes + (u64{1} << 29)) >> 30); };
+
+    QStringList found;
+    const u32 cores = hardware.cpu_cores != 0 ? hardware.cpu_cores : hardware.cpu_threads / 2;
+    if (cores != 0) {
+        found << tr("%n CPU core(s)", "", static_cast<int>(cores));
+    }
+    if (hardware.ram_bytes != 0) {
+        found << tr("%1 GB of RAM").arg(gib(hardware.ram_bytes));
+    }
+    if (hardware.gpu_integrated) {
+        found << tr("a built-in GPU");
+    } else if (hardware.vram_bytes != 0) {
+        found << tr("a %1 GB GPU").arg(gib(hardware.vram_bytes));
+    }
+
+    QString resolution;
+    switch (budget.resolution) {
+    case Settings::ResolutionSetup::Res3_4X:
+        resolution = tr("0.75x resolution");
+        break;
+    case Settings::ResolutionSetup::Res3_2X:
+        resolution = tr("1.5x resolution");
+        break;
+    default:
+        resolution = tr("1x resolution");
+        break;
+    }
+    QString textures;
+    switch (budget.astc_recompression) {
+    case Settings::AstcRecompression::Bc1:
+        textures = tr("smallest texture compression");
+        break;
+    case Settings::AstcRecompression::Uncompressed:
+        textures = tr("uncompressed textures");
+        break;
+    default:
+        textures = tr("compressed textures");
+        break;
+    }
+    const QString memory = budget.vram_usage_mode == Settings::VramUsageMode::Aggressive
+                               ? tr("full use of video memory")
+                               : tr("room left in video memory for other programs");
+    const QString sets = tr("%1, %2 and %3.").arg(resolution, textures, memory);
+
+    QString text;
+    if (profile == Settings::PerformanceProfile::Auto) {
+        text = found.isEmpty() ? tr("Auto picked %1: %2").arg(profile_name(resolved), sets)
+                               : tr("This PC has %1, so Auto picked %2: %3")
+                                     .arg(found.join(tr(", ")), profile_name(resolved), sets);
+    } else {
+        text = tr("%1 sets %2").arg(profile_name(resolved), sets);
+    }
+    text += QLatin1Char(' ');
+    text += tr("It is applied when you save, and again only if the PC or the profile changes, so "
+               "what you change by hand afterwards stays.");
+    performance_profile_summary->setText(text);
 }

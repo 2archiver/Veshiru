@@ -26,6 +26,7 @@ class QPushButton;
 class QEvent;
 class QObject;
 class QComboBox;
+class QLabel;
 
 namespace Settings {
 enum class NvdecEmulation : u32;
@@ -83,6 +84,8 @@ private:
     void UpdateVtxHle();
     void UpdateDeviceSelection(int device);
     void UpdateAmdFsr4Visibility();
+    /// Says in plain words what the selected performance profile sets on this PC.
+    void UpdatePerformanceProfileSummary();
 
     void RetrieveVulkanDevices();
 
@@ -126,4 +129,7 @@ private:
     QComboBox* path_combobox{};
     ConfigurationShared::VtxHleGrey* vtx_hle{};
     QWidget* amd_fsr4_group{}; ///< The FSR 4 setting and AmdFsr4Panel
+    QWidget* performance_profile_group{}; ///< The profile dropdown and its summary, kept on top
+    QComboBox* performance_profile_combobox{};
+    QLabel* performance_profile_summary{};
 };

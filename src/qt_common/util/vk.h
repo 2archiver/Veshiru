@@ -12,6 +12,7 @@
 #include <string_view>
 #include <vector>
 #include "common/common_types.h"
+#include "common/hardware_profile.h"
 #include "common/settings_enums.h"
 #include "vulkan/vulkan_core.h"
 
@@ -93,4 +94,8 @@ public:
 
 // TODO(crueter): Port some configure_graphics.cpp stuff
 void PopulateRecords(std::vector<Record>& records, QWindow* window);
+
+/// The host's cores, RAM and the memory of records[device_index] (unknown past the list), for the
+/// performance profile.
+Common::HostHardware HostHardwareFor(const std::vector<Record>& records, std::size_t device_index);
 } // namespace VkDeviceInfo
