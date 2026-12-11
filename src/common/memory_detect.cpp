@@ -15,6 +15,7 @@
 #else
 #include <unistd.h>
 #endif
+#include <sys/resource.h>
 #endif
 
 #ifdef __linux__
@@ -147,6 +148,23 @@ std::optional<u64> GetSystemCommitRoom() {
     }
 #endif
     return std::nullopt;
+}
+
+u64 GetProcessPageFaults() {
+#ifdef _WIN32
+    PROCESS_MEMORY_COUNTERS counters{};
+    counters.cb = sizeof(counters);
+    if (!GetProcessMemoryInfo(GetCurrentProcess(), &counters, sizeof(counters))) {
+        return 0;
+    }
+    return counters.PageFaultCount;
+#else
+    rusage usage{};
+    if (getrusage(RUSAGE_SELF, &usage) != 0) {
+        return 0;
+    }
+    return static_cast<u64>(usage.ru_minflt) + static_cast<u64>(usage.ru_majflt);
+#endif
 }
 
 u64 GetAvailablePhysicalMemory() {

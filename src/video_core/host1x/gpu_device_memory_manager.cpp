@@ -16,6 +16,12 @@ struct MaxwellDeviceMethods {
                                           size_t size) {
         interface->RasterizerArmReadTraps(address, size);
     }
+
+    static inline bool CanBridgeCachedProtection(Core::Memory::Memory* interface) noexcept {
+        // Veshiru's core memory keeps per-page protection, so never bridge cached runs.
+        (void)interface;
+        return false;
+    }
 };
 
 } // namespace Tegra

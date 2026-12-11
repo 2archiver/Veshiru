@@ -53,8 +53,12 @@ inline RegisterPressure PrepareRegisterPressure(const Instruction& input, u32 re
         operand(32);
         break;
     case 0x807:
+    case 0xa07:
+    case 0xc07:
     case 0x808:
     case 0x920:
+    case 0xa08:
+    case 0xc08:
     case 0x923:
     case 0x820:
     case 0xa20:
@@ -108,6 +112,12 @@ inline RegisterPressure PrepareRegisterPressure(const Instruction& input, u32 re
     case 0x9a8: // ATOMG: result in Rd, data operand at bit 32.
         operand(16);
         operand(32);
+        break;
+    case 0x38d: // ATOMS.CAS: result in Rd, address in Ra, compare in Rb, new value in Rc.
+        operand(16);
+        operand(24);
+        operand(32);
+        operand(64);
         break;
     case 0xb6c:
     case 0xf6c: // TXD: results in Rd/Rd+1 and the second pair, coordinates in Ra (Ra+2 is the layer
@@ -216,6 +226,7 @@ inline RegisterPressure PrepareRegisterPressure(const Instruction& input, u32 re
         break;
     case 0x419:
     case 0x819:
+    case 0xc19: // SHF with a uniform shift amount: Rd and the low and high words are registers
         operand(16);
         operand(24);
         operand(64);

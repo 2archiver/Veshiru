@@ -138,6 +138,7 @@ private:
     vk::Instance instance;
 
     vk::DebugUtilsMessenger debug_messenger;
+    vk::DebugUtilsMessenger address_messenger;
 
     vk::SurfaceKHR surface;
 
@@ -163,6 +164,9 @@ private:
     VkSurfaceFormatKHR output_format{};
     f32 output_reference_white{};
     f32 output_peak{};
+
+    // DrawToFrame recreates the image when the layout size or format changes.
+    Frame screenshot_frame{};
 
     /// VTX-HLE's replay; only constructed while the game runs on it. Declared last: it waits for
     /// the device to go idle when it is destroyed.

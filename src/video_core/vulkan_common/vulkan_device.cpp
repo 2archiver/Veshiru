@@ -7,6 +7,7 @@
 #include <array>
 #include <atomic>
 #include <bitset>
+#include <cctype>
 #include <chrono>
 #include <condition_variable>
 #include <cstdlib>
@@ -15,6 +16,7 @@
 #include <filesystem>
 #include <fstream>
 #include <optional>
+#include <string_view>
 #include <thread>
 #include <tuple>
 #include "common/container/unordered_map.h"
@@ -27,6 +29,7 @@
 #include "common/assert.h"
 #include "common/fs/fs.h"
 #include "common/fs/path_util.h"
+#include "common/literals.h"
 #include "common/logging.h"
 #include "common/memory_detect.h"
 #include <ranges>
@@ -37,12 +40,17 @@
 #include "video_core/texture_cache/memory_limits.h"
 #include "video_core/vulkan_common/nsight_aftermath_tracker.h"
 #include "video_core/vulkan_common/vma.h"
+#include "video_core/vulkan_common/vulkan_address_map.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 #include "video_core/gpu_logging/gpu_logging.h"
 #include "video_core/shader_cache_v2/cache.h"
 #ifdef EGLANTINE_STREAMLINE
 #include "video_core/vulkan_common/streamline.h"
+#endif
+
+#ifdef _WIN32
+#include <windows.h>
 #endif
 
 #if defined(__ANDROID__) && defined(ARCHITECTURE_arm64)
@@ -52,6 +60,23 @@
 
 namespace Vulkan {
 namespace {
+// Matches Mesa's boolean parsing of its environment options.
+bool EnvFlagSet(const char* name) {
+    const char* value = std::getenv(name);
+    if (value == nullptr) {
+        return false;
+    }
+    const std::string_view v{value};
+    for (const std::string_view truthy : {"1", "true", "t", "yes", "y"}) {
+        if (std::ranges::equal(v, truthy, [](char a, char b) {
+                return std::tolower(static_cast<unsigned char>(a)) == b;
+            })) {
+            return true;
+        }
+    }
+    return false;
+}
+
 namespace Alternatives {
 constexpr std::array STENCIL8_UINT{
     VK_FORMAT_D16_UNORM_S8_UINT,
@@ -120,6 +145,9 @@ constexpr std::array B10G11R11_UFLOAT_PACK32{
 };
 
 } // namespace Alternatives
+
+// VK_ENABLE_BETA_EXTENSIONS is not defined, so vulkan_core.h leaves this value out.
+constexpr auto PORTABILITY_SUBSET_FEATURES_STYPE = static_cast<VkStructureType>(1000163000);
 
 template <typename T>
 void SetNext(void**& next, T& data) {
@@ -445,8 +473,29 @@ VKAPI_ATTR VkResult VKAPI_CALL TimedAllocateMemory(VkDevice device,
                                                    const VkAllocationCallbacks* allocator,
                                                    VkDeviceMemory* memory) {
     using namespace VideoCommon::StutterTrace;
-    const SiteScope site{Site::MemoryAllocate};
-    return g_vma_allocate_memory(device, allocate_info, allocator, memory);
+    if (!Enabled() || t_thread != static_cast<size_t>(Thread::Back)) {
+        const SiteScope site{Site::MemoryAllocate};
+        return g_vma_allocate_memory(device, allocate_info, allocator, memory);
+    }
+    const auto start = std::chrono::steady_clock::now();
+    const u64 start_ticks = SiteScope::Now();
+    const VkResult result = g_vma_allocate_memory(device, allocate_info, allocator, memory);
+    const u64 end_ticks = SiteScope::Now();
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+    AddSite(Site::MemoryAllocate, start_ticks, end_ticks);
+    if (elapsed >= std::chrono::milliseconds{2}) {
+        bool dedicated_info = false;
+        for (auto* next = static_cast<const VkBaseInStructure*>(allocate_info->pNext); next;
+             next = next->pNext) {
+            dedicated_info |= next->sType == VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO;
+        }
+        LOG_INFO(Render_Vulkan,
+                 "GPUBack vkAllocateMemory: ms={:.2f} bytes={} memory_type={} dedicated_info={} result={}",
+                 std::chrono::duration<double, std::milli>(elapsed).count(),
+                 allocate_info->allocationSize, allocate_info->memoryTypeIndex, dedicated_info,
+                 static_cast<int>(result));
+    }
+    return result;
 }
 
 struct PendingFreeMetadata {
@@ -605,6 +654,17 @@ VKAPI_ATTR void VKAPI_CALL TimedFreeMemory(VkDevice device, VkDeviceMemory memor
 
 } // Anonymous namespace
 
+VkFlags AllocatorCreateFlags(bool memory_budget, bool buffer_device_address) {
+    VmaAllocatorCreateFlags flags = 0;
+    if (memory_budget) {
+        flags |= VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT;
+    }
+    if (buffer_device_address) {
+        flags |= VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT;
+    }
+    return flags;
+}
+
 void Device::RemoveExtension(bool& extension, const std::string& extension_name) {
     extension = false;
     loaded_extensions.erase(extension_name);
@@ -690,6 +750,21 @@ Device::Device(VkInstance instance_, vk::PhysicalDevice physical_, VkSurfaceKHR 
     if (!is_suitable)
         LOG_WARNING(Render_Vulkan, "Unsuitable driver - continuing anyways");
 
+    if (is_radv) {
+        // Mesa splits debug options on commas and spaces.
+        const char* const radv_debug = std::getenv("RADV_DEBUG");
+        std::string_view options{radv_debug ? radv_debug : ""};
+        while (!options.empty() && !radv_hang_report) {
+            const size_t end = (std::min)(options.find_first_of(", "), options.size());
+            radv_hang_report = options.substr(0, end) == "hang";
+            options.remove_prefix((std::min)(end + 1, options.size()));
+        }
+        if (radv_hang_report) {
+            LOG_INFO(Render_Vulkan, "RADV_DEBUG=hang: shaders carry their program hash, and a "
+                                    "device loss waits for RADV's GPU hang report");
+        }
+    }
+
     if (is_nvidia) {
         nvidia_arch = GetNvidiaArchitecture(physical, supported_extensions);
     }
@@ -732,6 +807,15 @@ Device::Device(VkInstance instance_, vk::PhysicalDevice physical_, VkSurfaceKHR 
                  "system memory");
     }
 
+    if (driver_id == VK_DRIVER_ID_AMD_PROPRIETARY) {
+        // AMD hardware has no 24-bit depth (GPUOpen AMD-Gfx-Drivers#64). The D24 formats this
+        // driver can report don't round two passes' depths to the same value as the guest does,
+        // so store Z24 as D32 and round shader-written depth instead.
+        for (const VkFormat format : {VK_FORMAT_D24_UNORM_S8_UINT, VK_FORMAT_X8_D24_UNORM_PACK32}) {
+            format_properties[format] = {};
+        }
+    }
+
     is_blit_depth24_stencil8_supported = TestDepthStencilBlits(VK_FORMAT_D24_UNORM_S8_UINT);
     is_blit_depth32_stencil8_supported = TestDepthStencilBlits(VK_FORMAT_D32_SFLOAT_S8_UINT);
     is_optimal_astc_supported = ComputeIsOptimalAstcSupported();
@@ -746,8 +830,12 @@ Device::Device(VkInstance instance_, vk::PhysicalDevice physical_, VkSurfaceKHR 
     supports_d24_depth =
         IsFormatSupported(VK_FORMAT_D24_UNORM_S8_UINT,
                           VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT, FormatType::Optimal);
+    if (!supports_d24_depth) {
+        LOG_INFO(Render_Vulkan, "No D24S8 depth attachments: Z24 depth is stored as a float");
+    }
 
-    supports_conditional_barriers = !is_intel_windows;
+    supports_conditional_barriers =
+        !is_intel_windows && driver_id != VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA;
 
     // Drivers whose pipeline compiles share one internal lock. Running more than one driver
     // worker then only adds waiters holding their shaders' memory, so the queue keeps one.
@@ -850,6 +938,17 @@ Device::Device(VkInstance instance_, vk::PhysicalDevice physical_, VkSurfaceKHR 
     // off for newer AMD drivers below: checked after that, every AMD GPU looked like GCN4 and lost
     // VK_EXT_sampler_filter_minmax (an RDNA3 Radeon 780M logged it).
     const bool amd_gcn4_or_older = is_amd && !features.shader_float16_int8.shaderFloat16;
+    // CheezyEmu 132cc46c9e: Polaris by device ID, since newer AMD drivers report shaderFloat16 on
+    // Polaris and the float16 test above misses them. Polaris 10/11/20/21/30 (RX 470-590),
+    // Polaris 12 (RX 540/550) and the RX 580 2048SP. Only limits pipeline build threads.
+    {
+        const u32 device_id = properties.properties.deviceID;
+        const bool is_polaris = properties.properties.vendorID == 0x1002 &&
+                                ((device_id >= 0x67C0 && device_id <= 0x67FF) ||
+                                 (device_id >= 0x6980 && device_id <= 0x699F) ||
+                                 device_id == 0x6FDF);
+        is_amd_legacy_gcn = is_amd_driver && (is_polaris || amd_gcn4_or_older);
+    }
     const bool device_float16 = features.shader_float16_int8.shaderFloat16;
     if (is_amd_driver) {
         // AMD drivers need a higher amount of Sets per Pool in certain circumstances like in XC2.
@@ -1120,12 +1219,9 @@ VmaAllocator Device::CreateAllocator(bool externally_synchronized) const {
     functions.vkFreeMemory = TimedFreeMemory;
 
     VmaAllocatorCreateFlags flags =
-        externally_synchronized ? VMA_ALLOCATOR_CREATE_EXTERNALLY_SYNCHRONIZED_BIT : 0;
-    if (extensions.memory_budget) {
-        flags |= VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT;
-    }
-    if (extensions.buffer_device_address) {
-        flags |= VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT;
+        AllocatorCreateFlags(extensions.memory_budget, extensions.buffer_device_address);
+    if (externally_synchronized) {
+        flags |= VMA_ALLOCATOR_CREATE_EXTERNALLY_SYNCHRONIZED_BIT;
     }
     // EDEN_NX2_VRAM_LIMIT_MIB: VMA fails allocations past the limit, like a smaller card.
     std::array<VkDeviceSize, VK_MAX_MEMORY_HEAPS> heap_size_limits;
@@ -1200,8 +1296,9 @@ VideoCommon::Fsr4PortDevice Device::Fsr4PortDevice() const {
         .mixed_dot4_accelerated = properties.integer_dot_product
                                       .integerDotProduct4x8BitPackedMixedSignednessAccelerated !=
                                   VK_FALSE,
-        .descriptor_buffer = extensions.descriptor_buffer && extensions.buffer_device_address &&
-                             features.descriptor_indexing.runtimeDescriptorArray,
+        .descriptor_buffer = VideoCommon::HasFsr4PortDescriptorFeatures(
+            extensions.descriptor_buffer, features.buffer_device_address.bufferDeviceAddress,
+            features.descriptor_indexing.runtimeDescriptorArray),
         .synchronization2 = extensions.synchronization2,
         .compute_wave32 = extensions.subgroup_size_control &&
                           features.subgroup_size_control.computeFullSubgroups &&
@@ -1390,35 +1487,52 @@ VkFormat Device::GetSupportedFormat(VkFormat wanted_format, VkFormatFeatureFlags
 }
 
 namespace {
-// The first thread to report a lost or unresponsive device claims the report.
-bool ClaimDeviceReport() {
+// The first thread to report a lost or unresponsive device ends the process; the others park.
+void ClaimDeviceReport() {
     static std::atomic_flag reported;
-    return !reported.test_and_set();
-}
-} // Anonymous namespace
-
-void Device::ReportUnresponsive() const {
-    if (!ClaimDeviceReport()) {
+    if (reported.test_and_set()) {
         for (;;) {
             std::this_thread::sleep_for(std::chrono::hours{1});
         }
     }
+}
+} // Anonymous namespace
+
+void Device::ReportUnresponsive() const {
+    ClaimDeviceReport();
     LOG_CRITICAL(Render_Vulkan,
                  "Closing Veshiru: the GPU stopped making progress (EDEN_NX2_GPU_WATCHDOG)");
     Common::Log::Flush();
 #ifdef _WIN32
-    std::exit(EXIT_FAILURE);
-#else
-    std::_Exit(EXIT_FAILURE);
+    TerminateProcess(GetCurrentProcess(), EXIT_FAILURE);
 #endif
+    std::_Exit(EXIT_FAILURE);
 }
 
-void Device::ReportLoss() const {
-    LOG_CRITICAL(Render_Vulkan, "Device loss occurred!");
+void Device::ReportLoss(std::source_location location) const {
+    ClaimDeviceReport();
+    LOG_CRITICAL(Render_Vulkan, "Device loss occurred! First seen at {}:{} ({}) on thread {}",
+                 location.file_name(), location.line(), location.function_name(),
+                 std::hash<std::thread::id>{}(std::this_thread::get_id()));
     ReportDeviceFault();
-
-    // Wait for the log to flush and for Nsight Aftermath to dump the results
-    std::this_thread::sleep_for(std::chrono::seconds{15});
+    if (nsight_aftermath_tracker) {
+        // Give Nsight Aftermath time to write its dump.
+        std::this_thread::sleep_for(std::chrono::seconds{15});
+    }
+    if (radv_hang_report) {
+        // RADV writes the report on the thread whose submit hung, then aborts. Another thread
+        // that sees the loss first would end the process before the report is written.
+        LOG_CRITICAL(Render_Vulkan, "Waiting for RADV's GPU hang report in $HOME/radv_dumps_*");
+        Common::Log::Flush();
+        std::this_thread::sleep_for(std::chrono::seconds{60});
+    }
+    LOG_CRITICAL(Render_Vulkan, "Closing Veshiru: the GPU driver lost the Vulkan device");
+    Common::Log::Flush();
+#ifdef _WIN32
+    // Skips DLL detach, which runs the GPU driver's teardown on the lost device.
+    TerminateProcess(GetCurrentProcess(), EXIT_FAILURE);
+#endif
+    std::_Exit(EXIT_FAILURE);
 }
 
 void Device::ReportDeviceFault() const {
@@ -1481,6 +1595,10 @@ void Device::ReportDeviceFault() const {
         const VkDeviceSize lower = address.reportedAddress & ~(precision - 1);
         LOG_CRITICAL(Render_Vulkan, "Device fault address {}: {} at {:#x} (range [{:#x}, {:#x}))",
                      i, type, address.reportedAddress, lower, lower + precision);
+        if (address_binding_report) {
+            LOG_CRITICAL(Render_Vulkan, "Device fault address {}: {}", i,
+                         AddressMap::Get().Describe(address.reportedAddress));
+        }
     }
     for (u32 i = 0; i < counts.vendorInfoCount; ++i) {
         const VkDeviceFaultVendorInfoEXT& vendor = vendor_infos[i];
@@ -1492,6 +1610,28 @@ void Device::ReportDeviceFault() const {
 void Device::SaveShader(std::span<const u32> spirv) const {
     if (nsight_aftermath_tracker) {
         nsight_aftermath_tracker->SaveShader(spirv);
+    }
+}
+
+bool Device::DriverCachesPipelines() const noexcept {
+    switch (properties.driver.driverID) {
+    case VK_DRIVER_ID_NVIDIA_PROPRIETARY:
+    case VK_DRIVER_ID_AMD_PROPRIETARY:
+        return true;
+    case VK_DRIVER_ID_MESA_RADV:
+        // RADV uses Mesa's on-disk shader cache unless the user turns it off.
+        return !EnvFlagSet("MESA_SHADER_CACHE_DISABLE") && !EnvFlagSet("MESA_GLSL_CACHE_DISABLE");
+    case VK_DRIVER_ID_MOLTENVK:
+        // MoltenVK's VkPipelineCache holds MSL, not Metal binaries. Reading one compiles every
+        // library in it, one after the other, before vkCreatePipelineCache returns: with Metal's
+        // shader cache cold, Ocarina of Time's 160 MB took 90 s on an M4 Pro, whatever the session
+        // went on to use. While pipelines build, the cache's one lock is held through each SPIR-V
+        // to MSL conversion and Metal compile, so a shared cache builds one pipeline at a time.
+        // Without it, each build converts its shaders again (a few ms) and Metal's shader cache
+        // serves the compile.
+        return true;
+    default:
+        return false;
     }
 }
 
@@ -1546,6 +1686,20 @@ bool Device::IsFormatSupported(VkFormat wanted_format, VkFormatFeatureFlags want
     }
     const auto supported_usage = GetFormatFeatures(it->second, format_type);
     return (supported_usage & wanted_usage) == wanted_usage;
+}
+
+VkDeviceSize Device::GetTexelBufferOffsetAlignment(VkDeviceSize texel_alignment) const {
+    const auto& limits = properties.texel_buffer_alignment;
+    if (limits.sType == 0) {
+        return properties.properties.limits.minTexelBufferOffsetAlignment;
+    }
+    const auto effective = [texel_alignment](VkDeviceSize alignment, VkBool32 single_texel) {
+        return single_texel ? (std::min)(alignment, texel_alignment) : alignment;
+    };
+    return (std::max)(effective(limits.uniformTexelBufferOffsetAlignmentBytes,
+                                limits.uniformTexelBufferOffsetSingleTexelAlignment),
+                      effective(limits.storageTexelBufferOffsetAlignmentBytes,
+                                limits.storageTexelBufferOffsetSingleTexelAlignment));
 }
 
 std::string Device::GetDriverName() const {
@@ -1647,6 +1801,11 @@ bool Device::GetSuitability(bool requires_swapchain) {
             loaded_extensions.erase(VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME);
             extensions.external_memory_host = false;
         }
+    }
+
+    // The spec requires enabling VK_KHR_portability_subset on devices that expose it.
+    if (supported_extensions.contains(VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME)) {
+        loaded_extensions.insert(VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME);
     }
 
     extensions.depth_stencil_resolve =
@@ -1781,6 +1940,75 @@ bool Device::GetSuitability(bool requires_swapchain) {
         device_fault_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT;
         SetNext(next, device_fault_features);
     }
+    // VK_EXT_device_address_binding_report: what each faulting address belonged to
+    // (EDEN_NX2_FAULT_MAP).
+    const bool has_address_binding_report =
+        AddressMap::Wanted() &&
+        supported_extensions.contains(VK_EXT_DEVICE_ADDRESS_BINDING_REPORT_EXTENSION_NAME);
+    if (has_address_binding_report) {
+        address_binding_report_features.sType =
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ADDRESS_BINDING_REPORT_FEATURES_EXT;
+        SetNext(next, address_binding_report_features);
+    }
+
+    // VK_KHR_present_id + VK_KHR_present_wait: the presenter learns when the display shows a
+    // present. Each pair is asked for on its own and chained for device creation only when its
+    // extensions are enabled. Only host vsync uses them.
+    const auto probe_present_wait = [this, &next](auto& id_features, auto& wait_features,
+                                                  VkBool32& id, VkBool32& wait,
+                                                  const char* id_name, const char* wait_name) {
+        id_features.pNext = &wait_features;
+        VkPhysicalDeviceFeatures2 probe{
+            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
+            .pNext = &id_features,
+            .features = {},
+        };
+        physical.GetFeatures2(probe);
+        id_features.pNext = nullptr;
+        const bool enabled = id && wait;
+        if (enabled) {
+            loaded_extensions.insert(id_name);
+            loaded_extensions.insert(wait_name);
+            SetNext(next, id_features);
+            SetNext(next, wait_features);
+        } else {
+            id = VK_FALSE;
+            wait = VK_FALSE;
+        }
+        LOG_INFO(Render_Vulkan, "{}/{}: {}", id_name, wait_name,
+                 enabled ? "enabled" : "not supported by the device");
+    };
+    const bool wants_present_wait =
+        requires_swapchain &&
+        loaded_extensions.contains(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
+    if (wants_present_wait && supported_extensions.contains(VK_KHR_PRESENT_ID_EXTENSION_NAME) &&
+        supported_extensions.contains(VK_KHR_PRESENT_WAIT_EXTENSION_NAME)) {
+        present_id_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_FEATURES_KHR;
+        present_wait_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_WAIT_FEATURES_KHR;
+        probe_present_wait(present_id_features, present_wait_features,
+                           present_id_features.presentId, present_wait_features.presentWait,
+                           VK_KHR_PRESENT_ID_EXTENSION_NAME, VK_KHR_PRESENT_WAIT_EXTENSION_NAME);
+    }
+    // VK_KHR_present_id2 + VK_KHR_present_wait2: the same per surface, preferred where the
+    // surface supports them. They need VK_KHR_get_surface_capabilities2 on the instance.
+    if (wants_present_wait &&
+        dld.vkGetPhysicalDeviceSurfaceCapabilities2KHR != nullptr &&
+        supported_extensions.contains(VK_KHR_PRESENT_ID_2_EXTENSION_NAME) &&
+        supported_extensions.contains(VK_KHR_PRESENT_WAIT_2_EXTENSION_NAME)) {
+        present_id2_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_2_FEATURES_KHR;
+        present_wait2_features.sType =
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_WAIT_2_FEATURES_KHR;
+        probe_present_wait(present_id2_features, present_wait2_features,
+                           present_id2_features.presentId2, present_wait2_features.presentWait2,
+                           VK_KHR_PRESENT_ID_2_EXTENSION_NAME,
+                           VK_KHR_PRESENT_WAIT_2_EXTENSION_NAME);
+    }
+
+    // The features the driver reports are enabled through the same chain at device creation.
+    if (loaded_extensions.contains(VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME)) {
+        portability_subset_features.sType = PORTABILITY_SUBSET_FEATURES_STYPE;
+        SetNext(next, portability_subset_features);
+    }
 
     // Perform the feature test.
     physical.GetFeatures2(features2);
@@ -1788,6 +2016,14 @@ bool Device::GetSuitability(bool requires_swapchain) {
     if (has_device_fault_extension) {
         loaded_extensions.insert(VK_EXT_DEVICE_FAULT_EXTENSION_NAME);
         device_fault_features.deviceFaultVendorBinary = VK_FALSE;
+    }
+    if (has_address_binding_report) {
+        loaded_extensions.insert(VK_EXT_DEVICE_ADDRESS_BINDING_REPORT_EXTENSION_NAME);
+        address_binding_report = address_binding_report_features.reportAddressBinding == VK_TRUE;
+    }
+    if (AddressMap::Wanted()) {
+        LOG_INFO(Render_Vulkan, "EDEN_NX2_FAULT_MAP: device address binding reports {}",
+                 address_binding_report ? "on" : "not supported by the driver");
     }
 
     // Base Vulkan 1.0 features are always valid regardless of instance version.
@@ -1833,6 +2069,10 @@ bool Device::GetSuitability(bool requires_swapchain) {
     properties.driver.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES;
     SetNext(next, properties.driver);
 
+    // Largest single allocation, for a dense image the backing limits would otherwise refuse.
+    properties.maintenance3.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_3_PROPERTIES;
+    SetNext(next, properties.maintenance3);
+
     // Retrieve subgroup properties.
     properties.subgroup_properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES;
     SetNext(next, properties.subgroup_properties);
@@ -1847,6 +2087,11 @@ bool Device::GetSuitability(bool requires_swapchain) {
         properties.push_descriptor.sType =
             VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PUSH_DESCRIPTOR_PROPERTIES_KHR;
         SetNext(next, properties.push_descriptor);
+    }
+    if (extensions.descriptor_indexing || instance_version >= VK_API_VERSION_1_2) {
+        properties.descriptor_indexing.sType =
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_PROPERTIES;
+        SetNext(next, properties.descriptor_indexing);
     }
     if (extensions.depth_stencil_resolve || instance_version >= VK_API_VERSION_1_2) {
         properties.depth_stencil_resolve.sType =
@@ -1863,10 +2108,21 @@ bool Device::GetSuitability(bool requires_swapchain) {
             VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_PROPERTIES;
         SetNext(next, properties.descriptor_indexing);
     }
+    if (extensions.graphics_pipeline_library) {
+        properties.graphics_pipeline_library.sType =
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GRAPHICS_PIPELINE_LIBRARY_PROPERTIES_EXT;
+        SetNext(next, properties.graphics_pipeline_library);
+    }
     if (extensions.subgroup_size_control || features.subgroup_size_control.subgroupSizeControl) {
         properties.subgroup_size_control.sType =
             VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_PROPERTIES;
         SetNext(next, properties.subgroup_size_control);
+    }
+    if (instance_version >= VK_API_VERSION_1_3 ||
+        features.texel_buffer_alignment.texelBufferAlignment) {
+        properties.texel_buffer_alignment.sType =
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TEXEL_BUFFER_ALIGNMENT_PROPERTIES;
+        SetNext(next, properties.texel_buffer_alignment);
     }
     if (extensions.transform_feedback) {
         properties.transform_feedback.sType =
@@ -1986,6 +2242,18 @@ bool Device::GetSuitability(bool requires_swapchain) {
 }
 
 void Device::RemoveUnsuitableExtensions() {
+    // VK_EXT_image_compression_control: only to create colour images without DCC on RADV before
+    // GFX10 (wave64 only). There DCC is never compressed in the GENERAL layout Lichii keeps its
+    // images in, and each copy's TRANSFER_SRC/DST -> GENERAL transition decompresses the whole
+    // image. RADV_DEBUG=nodcc: 9.5 -> 21 fps in Ocarina of Time's Kokiri Forest on an RX 580.
+    extensions.image_compression_control =
+        features.image_compression_control.imageCompressionControl &&
+        properties.driver.driverID == VK_DRIVER_ID_MESA_RADV &&
+        properties.subgroup_size_control.minSubgroupSize == 64;
+    RemoveExtensionFeatureIfUnsuitable(extensions.image_compression_control,
+                                       features.image_compression_control,
+                                       VK_EXT_IMAGE_COMPRESSION_CONTROL_EXTENSION_NAME);
+
     // VK_EXT_color_write_enable
     extensions.color_write_enable = features.color_write_enable.colorWriteEnable;
     RemoveExtensionFeatureIfUnsuitable(extensions.color_write_enable, features.color_write_enable,
@@ -2165,6 +2433,8 @@ void Device::RemoveUnsuitableExtensions() {
                                VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME);
     }
 
+    // Graphics pipeline libraries: Veshiru decides below (gpl_allowed, nvn_pipeline_library).
+
     // VK_EXT_mesh_shader: Switch 2 titles draw some geometry with task and mesh programs. Only
     // the two stages are used; the multiview, shading rate and query features need more.
     features.mesh_shader.multiviewMeshShader = VK_FALSE;
@@ -2177,17 +2447,23 @@ void Device::RemoveUnsuitableExtensions() {
         LOG_WARNING(Render_Vulkan, "EDEN_NX2_FORCE_MESH_FALLBACK: VK_EXT_mesh_shader disabled");
         extensions.mesh_shader = false;
     }
-    // AMD runs task shaders on a compute queue ganged with the graphics queue. With the guest's
-    // task programs that hangs the GPU (RDNA2 on RADV 26.2: gfx ring timeout, device lost),
-    // while the compute fallback runs the same draws fine. NVIDIA and Intel have task and mesh
-    // stages in the graphics pipe. EDEN_NX2_NATIVE_MESH=1 keeps the extension for testing.
+    // Native task/mesh draws hang RDNA2 GPUs, while the compute fallback runs there. RADV faults
+    // the TCP at one fixed address per machine, then times out a ring, often with a MODE1 reset.
+    // AMD's own driver loses the device. RADV exposes mesh shaders from GFX10.3 on and reports
+    // accelerated 16-bit dot products only before GFX11. AMD's driver exposes them from RDNA2 on
+    // and reports accelerated mixed-signedness dot4 from RDNA3 on, so RDNA3 keeps native mesh
+    // draws (Lichii build 650). NVIDIA and Intel have task and mesh stages in the graphics pipe.
+    // EDEN_NX2_NATIVE_MESH=1 keeps the extension on RDNA2 for testing.
     const VkDriverId mesh_driver{properties.driver.driverID};
-    const bool amd_task_on_compute_queue{mesh_driver == VK_DRIVER_ID_MESA_RADV ||
-                                         mesh_driver == VK_DRIVER_ID_AMD_PROPRIETARY ||
-                                         mesh_driver == VK_DRIVER_ID_AMD_OPEN_SOURCE};
-    if (extensions.mesh_shader && amd_task_on_compute_queue &&
-        std::getenv("EDEN_NX2_NATIVE_MESH") == nullptr) {
-        LOG_INFO(Render_Vulkan, "AMD driver: VK_EXT_mesh_shader disabled, task/mesh draws use the "
+    const auto& dot_product = properties.integer_dot_product;
+    const bool rdna2_mesh =
+        (mesh_driver == VK_DRIVER_ID_MESA_RADV &&
+         dot_product.integerDotProduct16BitUnsignedAccelerated) ||
+        ((mesh_driver == VK_DRIVER_ID_AMD_PROPRIETARY ||
+          mesh_driver == VK_DRIVER_ID_AMD_OPEN_SOURCE) &&
+         !dot_product.integerDotProduct4x8BitPackedMixedSignednessAccelerated);
+    if (extensions.mesh_shader && rdna2_mesh && std::getenv("EDEN_NX2_NATIVE_MESH") == nullptr) {
+        LOG_INFO(Render_Vulkan, "AMD RDNA2: VK_EXT_mesh_shader disabled, task/mesh draws use the "
                                 "compute fallback (EDEN_NX2_NATIVE_MESH=1 keeps it)");
         extensions.mesh_shader = false;
     }
@@ -2275,7 +2551,21 @@ void Device::RemoveUnsuitableExtensions() {
                      "VK_KHR_cooperative_matrix is emulated on this AMD GPU: guest tensor "
                      "operations stay in shader emulation");
         }
+        // NVIDIA's compiler miscompiles some cooperative matrix shaders on Turing only, a bug
+        // NVIDIA confirmed without a workaround (llama.cpp#19290 keeps its coopmat1 flash
+        // attention off Turing for it). Ocarina of Time's anti-aliasing network then shows green
+        // and red speckles (#1102). The self-test passes there, so it cannot catch this.
+        const bool turing_matrices = extensions.cooperative_matrix &&
+                                     driver_id == VK_DRIVER_ID_NVIDIA_PROPRIETARY &&
+                                     GetNvidiaArchitecture(physical, supported_extensions) ==
+                                         NvidiaArchitecture::Arch_Turing;
+        if (turing_matrices) {
+            LOG_INFO(Render_Vulkan,
+                     "VK_KHR_cooperative_matrix is miscompiled on Turing: guest tensor operations "
+                     "stay in shader emulation");
+        }
         const bool usable = extensions.cooperative_matrix && !emulated_amd_matrices &&
+                            !turing_matrices &&
                             features.cooperative_matrix.cooperativeMatrix &&
                             (properties.cooperative_matrix.cooperativeMatrixSupportedStages &
                              VK_SHADER_STAGE_COMPUTE_BIT) != 0 &&
@@ -2294,6 +2584,25 @@ void Device::RemoveUnsuitableExtensions() {
             properties.subgroup_size_control.maxSubgroupSize == GuestWarpSize;
         cooperative_hmma_16x16x16 =
             usable && has_shape(16) && IsGuestWarpSizeSupported(VK_SHADER_STAGE_COMPUTE_BIT);
+        // Apple GPUs through MoltenVK have 8x8x8 shapes only. HMMA then runs on 8x8 tiles with
+        // fp16 inputs and an fp32 accumulator, which it rounds to fp16 as Ampere does. Other
+        // drivers keep the paths above.
+        cooperative_hmma_8x8x8 =
+            usable && driver_id == VK_DRIVER_ID_MOLTENVK &&
+            std::ranges::any_of(shapes,
+                                [](const VkCooperativeMatrixPropertiesKHR& shape) {
+                                    return shape.MSize == 8 && shape.NSize == 8 &&
+                                           shape.KSize == 8 &&
+                                           shape.AType == VK_COMPONENT_TYPE_FLOAT16_KHR &&
+                                           shape.BType == VK_COMPONENT_TYPE_FLOAT16_KHR &&
+                                           shape.CType == VK_COMPONENT_TYPE_FLOAT32_KHR &&
+                                           shape.ResultType == VK_COMPONENT_TYPE_FLOAT32_KHR &&
+                                           shape.saturatingAccumulation == VK_FALSE &&
+                                           shape.scope == VK_SCOPE_SUBGROUP_KHR;
+                                }) &&
+            // Apple GPUs run compute shaders in 32-lane SIMD-groups. MoltenVK cannot require a
+            // subgroup size and reports 4 as its guess of the minimum.
+            properties.subgroup_properties.subgroupSize == GuestWarpSize;
         const auto has_fp32_result_shape = [&](VkComponentTypeKHR input) {
             return std::ranges::any_of(shapes, [=](const VkCooperativeMatrixPropertiesKHR& shape) {
                 return shape.MSize == 16 && shape.NSize == 16 && shape.KSize == 16 &&
@@ -2306,7 +2615,8 @@ void Device::RemoveUnsuitableExtensions() {
         };
         fp8_matrix_shapes = has_fp32_result_shape(VK_COMPONENT_TYPE_FLOAT16_KHR) &&
                             has_fp32_result_shape(VK_COMPONENT_TYPE_FLOAT8_E4M3_EXT);
-        extensions.cooperative_matrix = cooperative_hmma_16x8x16 || cooperative_hmma_16x16x16;
+        extensions.cooperative_matrix =
+            cooperative_hmma_16x8x16 || cooperative_hmma_16x16x16 || cooperative_hmma_8x8x8;
         features.cooperative_matrix.cooperativeMatrixRobustBufferAccess = VK_FALSE;
         RemoveExtensionFeatureIfUnsuitable(extensions.cooperative_matrix,
                                            features.cooperative_matrix,
@@ -2347,6 +2657,11 @@ void Device::RemoveUnsuitableExtensions() {
     // disk cache of their own (DriverCachesPipelines) that don't prefer their internal cache: the
     // store would only duplicate it there (PipelineBinaries). NVIDIA 610.88 also gave ~7.8 MB of
     // blobs a pipeline: one Ocarina of Time session stored 2.3 GB.
+    // AMD's proprietary driver is the exception: its disk cache never keeps graphics pipelines
+    // with VK_DYNAMIC_STATE_VERTEX_INPUT_EXT (#770), so an RX 6650 XT rebuilt ~5,800 boot
+    // pipelines at ~120 ms each (12-15 min to the first frame) at every boot, and turning dynamic
+    // vertex input off lost the device on the first pipeline. The store keeps them instead.
+    const bool amd_binaries = properties.driver.driverID == VK_DRIVER_ID_AMD_PROPRIETARY;
     if (extensions.pipeline_binary) {
         LOG_INFO(Render_Vulkan,
                  "VK_KHR_pipeline_binary: pipelineBinaries {}, internal cache {}, prefers internal "
@@ -2358,7 +2673,8 @@ void Device::RemoveUnsuitableExtensions() {
     }
     extensions.pipeline_binary =
         features.pipeline_binary.pipelineBinaries && extensions.maintenance5 &&
-        !properties.pipeline_binary.pipelineBinaryPrefersInternalCache && !DriverCachesPipelines();
+        !properties.pipeline_binary.pipelineBinaryPrefersInternalCache &&
+        (!DriverCachesPipelines() || amd_binaries);
     RemoveExtensionFeatureIfUnsuitable(extensions.pipeline_binary, features.pipeline_binary,
                                        VK_KHR_PIPELINE_BINARY_EXTENSION_NAME);
 
@@ -2516,6 +2832,20 @@ void Device::FlushPendingMemoryFrees() const {
 }
 
 u64 Device::GetDeviceMemoryBudget() const {
+    u64 result = GetDeviceHeapMemoryBudget();
+    if (is_integrated) {
+        // An integrated GPU's device-local heap is system memory: Veshiru's clamp (the share
+        // CollectPhysicalMemoryInfo gives it, an explicit texture cache limit, and the reserve).
+        const u32 explicit_limit_mib = Settings::values.texture_cache_memory_limit.GetValue();
+        const u64 reserve = Settings::GetVramReserve(
+            (std::max)(device_access_memory, integrated_max_memory));
+        result = VideoCommon::TextureCacheMemory::ClampIntegratedGpuBudget(
+            result, device_access_memory, integrated_max_memory, explicit_limit_mib, reserve);
+    }
+    return result;
+}
+
+u64 Device::GetDeviceHeapMemoryBudget() const {
     if (!extensions.memory_budget) {
         return 0;
     }
@@ -2549,13 +2879,6 @@ u64 Device::GetDeviceMemoryBudget() const {
         const u64 add = is_shared_unified ? static_cast<u64>(budget.heapBudget[heap])
                                           : adjusted_usage(heap);
         result = result <= ~u64{0} - add ? result + add : ~u64{0};
-    }
-    if (is_integrated) {
-        const u32 explicit_limit_mib = Settings::values.texture_cache_memory_limit.GetValue();
-        const u64 reserve = Settings::GetVramReserve(
-            (std::max)(device_access_memory, integrated_max_memory));
-        result = VideoCommon::TextureCacheMemory::ClampIntegratedGpuBudget(
-            result, device_access_memory, integrated_max_memory, explicit_limit_mib, reserve);
     }
     return result;
 }

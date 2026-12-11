@@ -90,7 +90,8 @@ struct Pool {
 
     void Delete(ImageId id) {
         for (const ImageId other : images[id].overlapping_images) {
-            std::erase(images[other].overlapping_images, id);
+            auto& others = images[other].overlapping_images;
+            others.erase(std::remove(others.begin(), others.end(), id), others.end());
         }
         images.erase(id);
     }

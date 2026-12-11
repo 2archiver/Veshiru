@@ -51,6 +51,14 @@ struct ProcessMemoryUsage {
 [[nodiscard]] std::optional<u64> GetSystemCommitRoom();
 
 /// Physical memory the host can hand out now without paging anything out (0 when unknown).
+/// Page faults this process has taken since it started, soft and hard, in every thread.
+[[nodiscard]] u64 GetProcessPageFaults();
+
+/// Commit this process can still take, in bytes (Lichii's name for GetSystemCommitRoom).
+[[nodiscard]] inline std::optional<u64> GetProcessCommitRoom() {
+    return GetSystemCommitRoom();
+}
+
 [[nodiscard]] u64 GetAvailablePhysicalMemory();
 
 /// Whether the host is short of RAM: less than a quarter of it, and less than 4 GiB, free.

@@ -33,48 +33,48 @@ QProgressBar::chunk {})";
 
 constexpr char PROGRESSBAR_STYLE_BUILD[] = R"(
 QProgressBar {
-  background-color: #0E2140;
-  border: 1px solid #274C74;
+  background-color: #0C1729;
+  border: 1px solid #22395A;
   border-radius: 6px;
   padding: 2px;
 }
 QProgressBar::chunk {
-  background-color: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #4FA8FF, stop:1 #5FE1FA);
+  background-color: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #3D8DFF, stop:1 #5CD8FF);
   border-radius: 4px;
 })";
 
 constexpr char SKIP_BUTTON_STYLE[] = R"(
 QPushButton {
-  background-color: #0E2140;
-  color: #EDF6FF;
-  border: 1px solid #274C74;
+  background-color: #0C1729;
+  color: #F1F6FD;
+  border: 1px solid #22395A;
   border-radius: 8px;
   padding: 7px 26px;
   font-size: 11pt;
   font-weight: 600;
 }
 QPushButton:hover {
-  background-color: #1C3D63;
-  border-color: #4FA8FF;
+  background-color: #1A2F4D;
+  border-color: #3D8DFF;
   color: #FFFFFF;
 }
 QPushButton:pressed {
-  background-color: #0A1526;
+  background-color: #080F1C;
 }
 QPushButton:disabled {
-  color: #4A6180;
-  border-color: #1A3355;
+  color: #4A5D78;
+  border-color: #182A44;
 })";
 
 constexpr char PROGRESSBAR_STYLE_COMPLETE[] = R"(
 QProgressBar {
-  background-color: #0E2140;
-  border: 1px solid #4FA8FF;
+  background-color: #0C1729;
+  border: 1px solid #3D8DFF;
   border-radius: 6px;
   padding: 2px;
 }
 QProgressBar::chunk {
-  background-color: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #4FA8FF, stop:1 #5FE1FA);
+  background-color: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #3D8DFF, stop:1 #5CD8FF);
   border-radius: 4px;
 })";
 

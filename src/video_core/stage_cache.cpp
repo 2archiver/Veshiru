@@ -312,6 +312,9 @@ std::vector<u8> StageCache::RuntimeKey(const Shader::RuntimeInfo& info,
         writer.Put(word);
     }
     writer.Put(static_cast<u32>(info.per_primitive_generics.to_ulong()));
+    writer.Put(info.per_primitive_flat);
+    writer.Put(info.primitive_id_location);
+    writer.Put(info.mesh_primitive_id_base);
     writer.Put(info.mesh_as_compute);
     writer.Put(static_cast<u32>(info.noperspective_outputs.to_ulong()));
     writer.Put(info.scaled_noperspective_inputs);

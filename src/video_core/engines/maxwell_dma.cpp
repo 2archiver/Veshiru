@@ -3,11 +3,15 @@
 
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
+#include <bit>
 #include <cstdlib>
+#include <cstring>
+#include <ranges>
 #include "common/algorithm.h"
+#include "common/alignment.h"
 #include "common/assert.h"
 #include "common/logging.h"
-#include <ranges>
 #include "common/settings.h"
 #include "core/core.h"
 #include "video_core/engines/maxwell_3d.h"
@@ -32,6 +36,79 @@ MaxwellDMA::~MaxwellDMA() = default;
 
 void MaxwellDMA::BindRasterizer(VideoCore::RasterizerInterface* rasterizer_) {
     rasterizer = rasterizer_;
+}
+
+MaxwellDMA::LaunchWrites MaxwellDMA::WritesOfLaunch(std::span<const u32, RegisterCount> registers) {
+    const auto word = [registers](size_t offset) { return registers[offset / sizeof(u32)]; };
+    const auto address = [&word](size_t offset) {
+        return static_cast<GPUVAddr>(PackedGPUVAddr{word(offset), word(offset + sizeof(u32))});
+    };
+    // The power of two bytes a swizzling copy moves per element (as the copies compute it).
+    const auto bpp_shift = [](auto... values) {
+        return Common::FoldRight(
+            4U, [](u32 x, u32 y) { return (std::min)(x, static_cast<u32>(std::countr_zero(y))); },
+            static_cast<u32>(values)...);
+    };
+    LaunchWrites writes{};
+    const auto launch = std::bit_cast<LaunchDMA>(word(offsetof(Regs, launch_dma)));
+    if (launch.semaphore_type == LaunchDMA::SemaphoreType::RELEASE_ONE_WORD_SEMAPHORE) {
+        writes.semaphore = {address(offsetof(Regs, semaphore)), sizeof(u32)};
+    } else if (launch.semaphore_type == LaunchDMA::SemaphoreType::RELEASE_FOUR_WORD_SEMAPHORE) {
+        writes.semaphore = {address(offsetof(Regs, semaphore)), 4 * sizeof(u32)};
+    }
+    const GPUVAddr in = address(offsetof(Regs, offset_in));
+    const GPUVAddr out = address(offsetof(Regs, offset_out));
+    const s32 pitch_out = static_cast<s32>(word(offsetof(Regs, pitch_out)));
+    const u32 length = word(offsetof(Regs, line_length_in));
+    const u32 lines = word(offsetof(Regs, line_count));
+    RemapConst remap;
+    std::memcpy(&remap, &registers[offsetof(Regs, remap_const) / sizeof(u32)], sizeof(remap));
+    DMA::Parameters dst;
+    std::memcpy(&dst, &registers[offsetof(Regs, dst_params) / sizeof(u32)], sizeof(dst));
+    DMA::Parameters src;
+    std::memcpy(&src, &registers[offsetof(Regs, src_params) / sizeof(u32)], sizeof(src));
+    const bool remapping = launch.remap_enable != 0;
+    const u32 base_bpp = !remapping ? 1U
+                                    : (remap.num_dst_components_minus_one + 1) *
+                                          (remap.component_size_minus_one + 1);
+    if (launch.multi_line_enable) {
+        const bool src_pitch = launch.src_memory_layout == LaunchDMA::MemoryLayout::PITCH;
+        const bool dst_pitch = launch.dst_memory_layout == LaunchDMA::MemoryLayout::PITCH;
+        if (!dst_pitch) {
+            // Swizzled into the destination surface (CopyBlockLinearToBlockLinear,
+            // CopyPitchToBlockLinear, or the texture cache's BufferToImage).
+            u32 shift = 0;
+            if (!remapping) {
+                shift = src_pitch ? bpp_shift(dst.width, length, dst.origin.x.Value(), out)
+                                  : bpp_shift(src.width, dst.width, length, src.origin.x.Value(),
+                                              dst.origin.x.Value(), in, out);
+            }
+            writes.destination = {out, CalculateSize(true, base_bpp << shift, dst.width >> shift,
+                                                     dst.height, dst.depth, dst.block_size.height,
+                                                     dst.block_size.depth)};
+        } else if (!src_pitch) {
+            // Lines the pitch apart (CopyBlockLinearToPitch, or the cache's ImageToBuffer).
+            const u64 pitch = static_cast<u64>(std::abs(s64{pitch_out}));
+            writes.destination = {out, (std::max)(pitch, u64{length}) * lines};
+        } else if (lines != 0 && length != 0) {
+            // Lines from the first to the last, whichever way the pitch goes.
+            const s64 last = s64{lines - 1} * pitch_out;
+            const u64 span = static_cast<u64>(last < 0 ? -last : last);
+            writes.destination = {last < 0 ? out - span : out, span + length};
+        }
+    } else if (length != 0) {
+        if (remapping && remap.dst_x == RemapConst::Swizzle::CONST_A) {
+            // A fill: BufferClear counts words, the guest memory write takes length components.
+            writes.destination = {out, u64{length} * sizeof(u32)};
+        } else {
+            // A copy; with a block linear page kind on either side, in 16-byte pieces swizzled
+            // within their 512-byte blocks.
+            const GPUVAddr begin = out & ~GPUVAddr{0x1ff};
+            const GPUVAddr end = Common::AlignUp(out + length, GPUVAddr{0x200});
+            writes.destination = {begin, end - begin};
+        }
+    }
+    return writes;
 }
 
 void MaxwellDMA::ConsumeSinkImpl(Core::System& system) {
@@ -242,6 +319,8 @@ void MaxwellDMA::CopyBlockLinearToPitch() {
 
     const size_t dst_size = dst_operand.pitch * regs.line_count;
 
+    // Before the read below, which can flush a GPU-written image and clear what this checks.
+    const bool src_native = NativeTilingAt(src_operand.address, src_size);
     Tegra::Memory::GpuGuestMemory<u8, Tegra::Memory::GuestMemoryFlags::SafeRead> tmp_read_buffer(
         memory_manager, src_operand.address, src_size, &read_buffer);
     Tegra::Memory::GpuGuestMemoryScoped<u8, Tegra::Memory::GuestMemoryFlags::UnsafeReadCachedWrite>
@@ -249,7 +328,15 @@ void MaxwellDMA::CopyBlockLinearToPitch() {
 
     UnswizzleSubrect(tmp_write_buffer, tmp_read_buffer, bytes_per_pixel, width, height, depth,
                      x_offset, src_params.origin.y, x_elements, regs.line_count, block_height,
-                     block_depth, dst_operand.pitch, memory_manager.UsesNativeTiling());
+                     block_depth, dst_operand.pitch, src_native);
+}
+
+bool MaxwellDMA::NativeTilingAt(GPUVAddr address, size_t size) {
+    // An image the texture cache reads in the Maxwell GOB order (TotK's movie textures, which
+    // the game fills with pitch-to-block copies each frame) is written in that order too, and so
+    // is memory no image covers yet in a title whose hinted textures all take that order.
+    return memory_manager.UsesNativeTiling() &&
+           !rasterizer->AccessAccelerateDMA().UsesMaxwellGobLayout(address, size);
 }
 
 void MaxwellDMA::CopyPitchToBlockLinear() {
@@ -306,15 +393,23 @@ void MaxwellDMA::CopyPitchToBlockLinear() {
 
     GPUVAddr src_addr = regs.offset_in;
     GPUVAddr dst_addr = regs.offset_out;
-    Tegra::Memory::GpuGuestMemory<u8, Tegra::Memory::GuestMemoryFlags::SafeRead> tmp_read_buffer(
-        memory_manager, src_addr, src_size, &read_buffer);
-    Tegra::Memory::GpuGuestMemoryScoped<u8, Tegra::Memory::GuestMemoryFlags::UnsafeReadCachedWrite>
-        tmp_write_buffer(memory_manager, dst_addr, dst_size, &write_buffer);
+    const bool dst_native = NativeTilingAt(dst_addr, dst_size);
+    {
+        Tegra::Memory::GpuGuestMemory<u8, Tegra::Memory::GuestMemoryFlags::SafeRead>
+            tmp_read_buffer(memory_manager, src_addr, src_size, &read_buffer);
+        Tegra::Memory::GpuGuestMemoryScoped<u8,
+                                            Tegra::Memory::GuestMemoryFlags::UnsafeReadCachedWrite>
+            tmp_write_buffer(memory_manager, dst_addr, dst_size, &write_buffer);
 
-    //  If the input is linear and the output is tiled, swizzle the input and copy it over.
-    SwizzleSubrect(tmp_write_buffer, tmp_read_buffer, bytes_per_pixel, width, height, depth,
-                   x_offset, dst_params.origin.y, x_elements, regs.line_count, block_height,
-                   block_depth, regs.pitch_in, memory_manager.UsesNativeTiling());
+        //  If the input is linear and the output is tiled, swizzle the input and copy it over.
+        SwizzleSubrect(tmp_write_buffer, tmp_read_buffer, bytes_per_pixel, width, height, depth,
+                       x_offset, dst_params.origin.y, x_elements, regs.line_count, block_height,
+                       block_depth, regs.pitch_in, dst_native);
+    }
+    if (dst_native) {
+        memory_manager.FlushCaching();
+        rasterizer->AccessAccelerateDMA().MarkNativeLayout(dst_addr, dst_size);
+    }
 }
 
 void MaxwellDMA::CopyBlockLinearToBlockLinear() {
@@ -360,18 +455,29 @@ void MaxwellDMA::CopyBlockLinearToBlockLinear() {
 
     intermediate_buffer.resize_destructive(mid_buffer_size);
 
-    Tegra::Memory::GpuGuestMemory<u8, Tegra::Memory::GuestMemoryFlags::SafeRead> tmp_read_buffer(
-        memory_manager, regs.offset_in, src_size, &read_buffer);
-    Tegra::Memory::GpuGuestMemoryScoped<u8, Tegra::Memory::GuestMemoryFlags::SafeReadCachedWrite>
-        tmp_write_buffer(memory_manager, regs.offset_out, dst_size, &write_buffer);
+    // Before the views below, which can flush GPU-written images and clear what this checks.
+    const bool src_native = NativeTilingAt(regs.offset_in, src_size);
+    const bool dst_native = NativeTilingAt(regs.offset_out, dst_size);
+    {
+        Tegra::Memory::GpuGuestMemory<u8, Tegra::Memory::GuestMemoryFlags::SafeRead>
+            tmp_read_buffer(memory_manager, regs.offset_in, src_size, &read_buffer);
+        Tegra::Memory::GpuGuestMemoryScoped<u8,
+                                            Tegra::Memory::GuestMemoryFlags::SafeReadCachedWrite>
+            tmp_write_buffer(memory_manager, regs.offset_out, dst_size, &write_buffer);
 
-    UnswizzleSubrect(intermediate_buffer, tmp_read_buffer, bytes_per_pixel, src_width, src.height,
-                     src.depth, src_x_offset, src.origin.y, x_elements, regs.line_count,
-                     src.block_size.height, src.block_size.depth, pitch, memory_manager.UsesNativeTiling());
+        UnswizzleSubrect(intermediate_buffer, tmp_read_buffer, bytes_per_pixel, src_width,
+                         src.height, src.depth, src_x_offset, src.origin.y, x_elements,
+                         regs.line_count, src.block_size.height, src.block_size.depth, pitch,
+                         src_native);
 
-    SwizzleSubrect(tmp_write_buffer, intermediate_buffer, bytes_per_pixel, dst_width, dst.height,
-                   dst.depth, dst_x_offset, dst.origin.y, x_elements, regs.line_count,
-                   dst.block_size.height, dst.block_size.depth, pitch, memory_manager.UsesNativeTiling());
+        SwizzleSubrect(tmp_write_buffer, intermediate_buffer, bytes_per_pixel, dst_width, dst.height,
+                       dst.depth, dst_x_offset, dst.origin.y, x_elements, regs.line_count,
+                       dst.block_size.height, dst.block_size.depth, pitch, dst_native);
+    }
+    if (dst_native) {
+        memory_manager.FlushCaching();
+        rasterizer->AccessAccelerateDMA().MarkNativeLayout(regs.offset_out, dst_size);
+    }
 }
 
 void MaxwellDMA::ReleaseSemaphore() {

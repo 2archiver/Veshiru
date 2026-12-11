@@ -37,6 +37,10 @@ public:
     static constexpr size_t BackingViewSize = size_t{64} << 20;
 
     explicit HostMemory(size_t backing_size_, size_t virtual_size_);
+
+    [[nodiscard]] size_t BackingSize() const noexcept {
+        return backing_size;
+    }
     ~HostMemory();
 
     /**

@@ -917,6 +917,88 @@ void DeviceMemoryManager<Traits>::UpdatePagesCachedCountNoLock(DAddr addr, size_
 }
 
 template <typename Traits>
+bool DeviceMemoryManager<Traits>::CollectReadableHostSpans(
+    DAddr addr, size_t size, std::vector<std::span<const u8>>& out) const {
+    if (size == 0) {
+        return true;
+    }
+    if (addr + size < addr) {
+        return false;
+    }
+    const size_t end_page = (addr + size - 1) >> Memory::VESHIRU_PAGEBITS;
+    if (end_page >= tracked_entries.size()) {
+        return false;
+    }
+    const bool check_kept = kept_count.load(std::memory_order_acquire) != 0;
+    size_t remaining = size;
+    size_t page_index = addr >> Memory::VESHIRU_PAGEBITS;
+    size_t page_offset = addr & Memory::VESHIRU_PAGEMASK;
+    while (remaining != 0) {
+        const TrackedEntry& entry = tracked_entries[page_index];
+        const auto phys_addr = entry.compressed_physical_ptr;
+        if (phys_addr == 0) {
+            if (check_kept) {
+                std::scoped_lock lk(kept_mutex);
+                if (const auto it = kept_pages.find(page_index);
+                    it != kept_pages.end() && it->second) {
+                    return false;
+                }
+            }
+            const size_t skip =
+                (std::min<size_t>)(Memory::VESHIRU_PAGESIZE - page_offset, remaining);
+            page_index += 1;
+            page_offset = 0;
+            remaining -= skip;
+            continue;
+        }
+        const size_t run_pages = static_cast<size_t>(entry.continuity_tracker) + 1;
+        const size_t run_bytes =
+            (std::min)((run_pages << Memory::VESHIRU_PAGEBITS) - page_offset, remaining);
+        const u8* const ptr =
+            GetPointerFromRaw<u8>((PAddr(phys_addr - 1) << Memory::VESHIRU_PAGEBITS) + page_offset);
+        if (!out.empty() && out.back().data() + out.back().size() == ptr) {
+            out.back() = std::span<const u8>{out.back().data(), out.back().size() + run_bytes};
+        } else {
+            out.emplace_back(ptr, run_bytes);
+        }
+        page_index += run_pages;
+        page_offset = 0;
+        remaining -= run_bytes;
+    }
+    return true;
+}
+
+template <typename Traits>
+bool DeviceMemoryManager<Traits>::IsRangeUnbackedZero(DAddr addr, size_t size) const {
+    if (size == 0) {
+        return true;
+    }
+    if (addr + size < addr) {
+        return false;
+    }
+    const size_t start_page = addr >> Memory::VESHIRU_PAGEBITS;
+    const size_t end_page = (addr + size - 1) >> Memory::VESHIRU_PAGEBITS;
+    if (end_page >= tracked_entries.size()) {
+        return false;
+    }
+    for (size_t page = start_page; page <= end_page; ++page) {
+        if (tracked_entries[page].compressed_physical_ptr != 0) {
+            return false;
+        }
+    }
+    if (kept_count.load(std::memory_order_acquire) == 0) {
+        return true;
+    }
+    std::scoped_lock lk(kept_mutex);
+    for (size_t page = start_page; page <= end_page; ++page) {
+        if (const auto it = kept_pages.find(page); it != kept_pages.end() && it->second) {
+            return false;
+        }
+    }
+    return true;
+}
+
+template <typename Traits>
 bool DeviceMemoryManager<Traits>::IsRangeCached(DAddr addr, size_t size) const {
     const size_t page_end = Common::DivCeil(addr + size, Memory::VESHIRU_PAGESIZE);
     for (size_t page = addr >> Memory::VESHIRU_PAGEBITS; page != page_end; ++page) {

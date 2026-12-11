@@ -99,7 +99,9 @@ private:
         QPixmap avatar;
     };
 
-    void PlayCue(bool confirm);
+    /// Interface sounds. All are synthesized in code (original, no sampled audio).
+    enum class Cue { Move, Confirm, Back };
+    void PlayCue(Cue cue);
     void ReloadEntries();
     QString SelectedPath() const;
     void RebuildFilteredEntries(const QString& previous_path);
@@ -173,6 +175,12 @@ private:
     double scroll_px = 0.0;
     double target_scroll_px = 0.0;
     double focus_phase = 0.0;
+    /// Rotation of the selection ring around the focused tile, in degrees.
+    double ring_angle = 0.0;
+    /// 0 -> 1 ease of the focused tile lifting toward the viewer after a selection change.
+    double select_lift = 1.0;
+    int lift_idx = -1;
+    int lift_dock = -1;
     double sheet_anim = 0.0;
 
     std::vector<ProfileBadge> profiles;

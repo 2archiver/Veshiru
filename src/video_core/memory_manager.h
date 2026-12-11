@@ -11,6 +11,7 @@
 #include <mutex>
 #include <optional>
 #include <source_location>
+#include <span>
 #include <vector>
 #include <boost/container/small_vector.hpp>
 
@@ -21,6 +22,7 @@
 #include "common/sparse_large_vector.h"
 #include "video_core/invalidation_accumulator.h"
 #include "video_core/cache_types.h"
+#include "video_core/gpu_trace/map_log.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
 #include "video_core/pte_kind.h"
 
@@ -32,9 +34,15 @@ namespace Core {
 class System;
 } // namespace Core
 
+namespace VideoCommon::GpuTrace {
+struct StateAccess;
+}
+
 namespace Tegra {
 
-class MemoryManager final {
+class MemoryManager final : public std::enable_shared_from_this<MemoryManager> {
+    friend struct ::VideoCommon::GpuTrace::StateAccess;
+
 public:
     explicit MemoryManager(Core::System& system_, u64 address_space_bits_ = 40,
                            GPUVAddr split_address = 1ULL << 34, u64 big_page_bits_ = 16,
@@ -47,6 +55,22 @@ public:
     // Switch 2: GPU address of the read-only syncpoint shim (u32 per syncpoint); 0 = none.
     void SetNativeSyncpointShim(GPUVAddr address);
     static constexpr u32 NumShimSyncpoints = 192; // Tegra::Host1x::SyncpointManager
+    /// Whether [address, address + size) overlaps the syncpoint shim, whose words Read serves
+    /// from the guest syncpoints instead of memory.
+    [[nodiscard]] bool OverlapsSyncpointShim(GPUVAddr address, u64 size) const {
+        const GPUVAddr shim = native_syncpoint_shim.load(std::memory_order_acquire);
+        return shim != 0 && address < shim + NumShimSyncpoints * sizeof(u32) &&
+               address + size > shim;
+    }
+
+    [[nodiscard]] std::optional<u32> SyncpointShimId(GPUVAddr address) const {
+        const GPUVAddr shim = native_syncpoint_shim.load(std::memory_order_acquire);
+        if (shim == 0 || address < shim || address - shim >= NumShimSyncpoints * sizeof(u32) ||
+            ((address - shim) & (sizeof(u32) - 1)) != 0) {
+            return std::nullopt;
+        }
+        return static_cast<u32>((address - shim) / sizeof(u32));
+    }
 
     /// Switch 2 lays out block-linear surfaces with the console's GOB swizzle.
     void EnableNativeTiling() {
@@ -69,6 +93,11 @@ public:
     [[nodiscard]] std::optional<DAddr> GpuToCpuAddress(GPUVAddr addr) const;
 
     [[nodiscard]] std::optional<DAddr> GpuToCpuAddress(GPUVAddr addr, std::size_t size) const;
+
+    /// Translates `addr` and returns the contiguous mapped step (up to `max_size`, stepping by
+    /// big_page_size on big-page mappings).
+    [[nodiscard]] std::pair<std::optional<DAddr>, u64> GpuToCpuSpan(GPUVAddr addr,
+                                                                    u64 max_size) const;
 
     template <typename T>
     [[nodiscard]] T Read(GPUVAddr addr) const;
@@ -116,6 +145,10 @@ public:
     void ReadBlockUnsafe(GPUVAddr gpu_src_addr, void* dest_buffer, std::size_t size,
                          std::source_location caller = std::source_location::current()) const;
     void WriteBlockUnsafe(GPUVAddr gpu_dest_addr, const void* src_buffer, std::size_t size);
+    /// Single-page WriteBlockUnsafe when the caller already translated `gpu_dest_addr` to
+    /// `device_addr` and verified the write stays within one 4 KiB device page.
+    void WriteBlockUnsafeSinglePage(GPUVAddr gpu_dest_addr, DAddr device_addr,
+                                    const void* src_buffer, std::size_t size);
 
     /// Reads `count` consecutive words as Read<u32> would (Switch 2 syncpoint shim included),
     /// without a translation per word.
@@ -127,7 +160,29 @@ public:
     /// Constant buffer data to device memory the caller translated (not Switch 2 sparse memory).
     /// FlushCaching hands the written ranges, merged, to the rasterizer's
     /// InvalidateConstantBufferData instead of InnerInvalidation.
-    void WriteConstantBufferData(DAddr device_addr, const void* data, std::size_t size);
+    void WriteConstantBufferData(DAddr device_addr, const void* data, std::size_t size,
+                                 u8* single_page_ptr = nullptr);
+    /// Records [device_addr, +size) in constant_buffer_writes (caller already stamped & copied).
+    void RecordConstantBufferWrite(DAddr device_addr, std::size_t size) {
+        if (!constant_buffer_writes.empty()) [[likely]] {
+            auto& [last, last_size] = constant_buffer_writes.back();
+            if (device_addr <= last + last_size && last <= device_addr + size) [[likely]] {
+                const DAddr end = (std::max)(last + last_size, device_addr + size);
+                last = (std::min)(last, device_addr);
+                last_size = end - last;
+                return;
+            }
+        }
+        constant_buffer_writes.emplace_back(device_addr, size);
+    }
+    /// Direct host pointer for a single device page, or nullptr if unmapped.
+    [[nodiscard]] u8* GetDevicePointer(DAddr device_addr) const {
+        return memory.GetPointer<u8>(device_addr);
+    }
+    /// Writes constant buffer data and, when `check_match` is set, returns whether device memory
+    /// already held identical bytes (skipping redundant stores when matching).
+    [[nodiscard]] bool WriteConstantBufferDataAndCompare(DAddr device_addr, const void* data,
+                                                         std::size_t size, bool check_match);
     /// Whether device memory at [device_addr, device_addr + size) already holds `data`.
     [[nodiscard]] bool ConstantBufferDataMatches(DAddr device_addr, const void* data,
                                                  std::size_t size);
@@ -135,6 +190,16 @@ public:
     [[nodiscard]] bool IsDeviceRangeCached(DAddr device_addr, std::size_t size) const {
         return memory.IsRangeCached(device_addr, size);
     }
+
+    /// Whether [gpu_addr, gpu_addr + size) maps only to unbacked-zero device pages or unmapped
+    /// GMMU gaps (so reading the whole range is guaranteed to yield all zeros without faulting).
+    [[nodiscard]] bool IsRangeUnbackedZero(GPUVAddr gpu_addr, std::size_t size) const;
+
+    /// Appends contiguous host-memory spans backing [gpu_addr, gpu_addr + size) without copying.
+    /// Unmapped GMMU gaps and unbacked-zero device pages are skipped; returns false if the range
+    /// overlaps the syncpoint shim, is out of bounds, or hits non-zero kept writes.
+    [[nodiscard]] bool CollectReadableHostSpans(GPUVAddr gpu_addr, std::size_t size,
+                                                std::vector<std::span<const u8>>& out) const;
 
     /**
      * Checks if a gpu region can be simply read with a pointer.
@@ -220,12 +285,16 @@ public:
     /// GetMemoryLayoutSize from the kind map under its lock (the answer with Nx2Perf off).
     size_t GetMemoryLayoutSizeUncached(GPUVAddr gpu_addr) const;
 
+    [[nodiscard]] bool HasCachedWrites() const noexcept {
+        return !accumulator.Empty() || !inline_accumulator.Empty() ||
+               !constant_buffer_writes.empty();
+    }
     void FlushCaching();
 
-    /// Leaves the caches' invalidation of a range already written for the next FlushCaching
-    /// (before every draw, dispatch, clear and copy), merged with neighbouring ranges.
+    /// Leaves the caches' invalidation of a deferred inline-to-memory write for the next
+    /// FlushCaching (before every draw, dispatch, clear and copy), merged with neighbouring ranges.
     void AccumulateInvalidation(GPUVAddr gpu_addr, std::size_t size) {
-        accumulator.Add(gpu_addr, size);
+        inline_accumulator.Add(gpu_addr, size);
     }
 
     const u8* GetSpan(const GPUVAddr src_addr, const std::size_t size) const;
@@ -290,6 +359,9 @@ private:
     GPUVAddr split_address;
     const u64 page_bits;
     u64 address_space_size;
+    // Kept in the read-only header so GpuToCpuAddress never false-shares with GPUBack's
+    // InvalidationAccumulator.
+    const size_t unique_identifier;
     u64 page_size;
     u64 page_mask;
     u64 page_table_mask;
@@ -327,9 +399,11 @@ private:
     boost::container::small_vector<std::pair<DAddr, std::size_t>, 32> page_stash2{};
 
     bool native_tiling{};
+    /// What this address space maps, for a GPU trace that starts later (gpu_trace/recorder.h).
+    VideoCommon::GpuTrace::MapLog trace_maps;
     mutable std::mutex guard;
     /// Bumped after each page table change; readers keep their MappingSnapshot until then.
-    std::atomic<u64> map_serial{};
+    alignas(64) std::atomic<u64> map_serial{};
     std::atomic<u64> mapping_updates_started{};
     std::atomic<u64> mapping_updates_completed{};
 
@@ -339,15 +413,15 @@ private:
     };
     /// Maximal GPU ranges, keyed by their start, that are mapped to one device range: what
     /// MaxContinuousRangeUncached walks to. Kept only with Nx2Perf on.
-    std::map<GPUVAddr, ContinuousRun> continuous_runs;
+    alignas(64) std::map<GPUVAddr, ContinuousRun> continuous_runs;
     mutable std::shared_ptr<const MappingSnapshot> snapshot;
     mutable u64 snapshot_serial{};
     mutable std::mutex runs_guard;
 
     static constexpr size_t continuous_bits = 64;
 
-    const size_t unique_identifier;
-    VideoCommon::InvalidationAccumulator accumulator;
+    alignas(64) VideoCommon::InvalidationAccumulator accumulator;
+    VideoCommon::InvalidationAccumulator inline_accumulator;
     boost::container::small_vector<std::pair<DAddr, std::size_t>, 32> constant_buffer_writes;
 
     static std::atomic<size_t> unique_identifier_generator;

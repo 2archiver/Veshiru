@@ -44,18 +44,19 @@ TEST_CASE("The retention limit follows the lowest budget read lately",
           "[video_core][texture_cache][eviction_age]") {
     using VideoCommon::RetentionBudget;
     using VideoCommon::RetentionBudgetRise;
-    // Budget falls and bounces back: drops immediately, recovers 16 MiB per check.
-    REQUIRE(RetentionBudget(0, 3120 * MiB) == 3120 * MiB);
-    REQUIRE(RetentionBudget(3120 * MiB, 2800 * MiB) == 2800 * MiB);
-    REQUIRE(RetentionBudget(2800 * MiB, 3120 * MiB) == 2800 * MiB + RetentionBudgetRise);
-    u64 held = 2800 * MiB;
+    // Ocarina of Time at 2x on a 16 GB card: the budget falls from 15226 to 14158 MiB and back.
+    REQUIRE(RetentionBudget(0, 15226 * MiB) == 15226 * MiB);
+    REQUIRE(RetentionBudget(15226 * MiB, 14158 * MiB) == 14158 * MiB);
+    // Back up at the next check, the held budget rises one step at a time.
+    REQUIRE(RetentionBudget(14158 * MiB, 15226 * MiB) == 14158 * MiB + RetentionBudgetRise);
+    u64 held = 14158 * MiB;
     u64 checks = 0;
-    while (held < 3120 * MiB) {
-        held = RetentionBudget(held, 3120 * MiB);
+    while (held < 15226 * MiB) {
+        held = RetentionBudget(held, 15226 * MiB);
         ++checks;
     }
-    REQUIRE(held == 3120 * MiB);
-    REQUIRE(checks == 20);
-    // Steady budget is followed as is.
-    REQUIRE(RetentionBudget(3120 * MiB, 3120 * MiB) == 3120 * MiB);
+    REQUIRE(held == 15226 * MiB);
+    REQUIRE(checks == 67);
+    // A budget that doesn't move is followed as is.
+    REQUIRE(RetentionBudget(7678 * MiB, 7678 * MiB) == 7678 * MiB);
 }

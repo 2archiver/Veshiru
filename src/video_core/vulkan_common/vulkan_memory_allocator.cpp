@@ -425,7 +425,17 @@ VkResult MemoryAllocator::AllocateImage(const VkImageCreateInfo &ci, bool dedica
                      : vmaCreateImage(allocator, &ci, &alloc_ci_used, &handle, &allocation,
                                       &alloc_info);
     }
+    if (result == VK_ERROR_OUT_OF_DEVICE_MEMORY && !huge && ReclaimImages()) {
+        // The texture cache dropped cached transient images (depth pool, finished transcodes):
+        // try again within the budget before going over it or into host memory.
+        result = !dedicated && CreateImageInSeparatePool(ci, alloc_ci_used, handle, allocation,
+                                                         alloc_info)
+                     ? VK_SUCCESS
+                     : vmaCreateImage(allocator, &ci, &alloc_ci_used, &handle, &allocation,
+                                      &alloc_info);
+    }
     if (result == VK_ERROR_OUT_OF_DEVICE_MEMORY && !huge) {
+        pressure_events.fetch_add(1, std::memory_order_relaxed);
         if (device_strict) {
             VmaAllocationCreateInfo relaxed = alloc_ci;
             relaxed.flags &= ~VMA_ALLOCATION_CREATE_WITHIN_BUDGET_BIT;
@@ -566,6 +576,7 @@ VkResult MemoryAllocator::AllocateImage(const VkImageCreateInfo &ci, bool dedica
         vmaGetAllocationMemoryProperties(allocator, allocation, &property_flags);
         CountSpill(*spills, kind, true, property_flags, alloc_info.size);
     }
+    NoteHostPlacement(allocation, alloc_info.size, true);
 
     // Log GPU memory allocation for images
     if (GPU::Logging::IsActive() &&
@@ -580,6 +591,56 @@ VkResult MemoryAllocator::AllocateImage(const VkImageCreateInfo &ci, bool dedica
     image = vk::Image(handle, ci.usage, *device.GetLogical(), allocator, allocation,
                       device.GetDispatchLoader());
     return VK_SUCCESS;
+}
+
+void MemoryAllocator::NoteHostPlacement(VmaAllocation allocation, VkDeviceSize size,
+                                        bool is_image) const {
+    // With the device heap over its budget, VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE does not fail:
+    // it takes a memory type of the host heap instead, so none of the out-of-memory paths above
+    // runs and the texture cache never hears of it. RTX 4050 Laptop (6 GB, ~4.75 GB budget) in
+    // title 1's Castle Town: 288-424 MiB of images and buffers ended up in a host type with no
+    // property flags and the frame rate halved (50-57 -> 20-26 fps), with "out of memory 0 MiB"
+    // all along. On an integrated GPU every heap is the same memory.
+    if (allocation == VK_NULL_HANDLE || device.IsIntegrated()) {
+        return;
+    }
+    VkMemoryPropertyFlags flags{};
+    vmaGetAllocationMemoryProperties(allocator, allocation, &flags);
+    if ((flags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0) {
+        return;
+    }
+    const u64 total = spilled_bytes.fetch_add(size, std::memory_order_relaxed) + size;
+    // Not a pressure event: each of those keeps 512 MiB more free, and counting spills as such
+    // (one every 2 s) took the margin to 1.5 GiB while a scene loaded on that laptop and kept
+    // the cache under the scene's working set for minutes (ASTC decodes 55/s -> 950/s). The
+    // texture cache takes the bytes and sizes its answer to them (TextureCache::TickFrame).
+    spill_pending.fetch_add(size, std::memory_order_relaxed);
+    // The first ones, then at most one every 2 s.
+    constexpr s64 Interval = std::chrono::nanoseconds{std::chrono::seconds{2}}.count();
+    const s64 now = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                        std::chrono::steady_clock::now().time_since_epoch())
+                        .count();
+    bool log = spill_logged.fetch_add(1, std::memory_order_relaxed) < 32;
+    if (!log) {
+        s64 last = last_spill_log.load(std::memory_order_relaxed);
+        log = now - last >= Interval &&
+              last_spill_log.compare_exchange_strong(last, now, std::memory_order_relaxed);
+    }
+    if (log) {
+        LOG_WARNING(Render_Vulkan,
+                    "Device-local {} of {} KiB placed in host memory (device heap over budget; "
+                    "{} MiB so far)",
+                    is_image ? "image" : "buffer", size >> 10, total >> 20);
+    }
+}
+
+bool MemoryAllocator::ReclaimImages() const {
+    std::function<bool()> reclaim;
+    {
+        std::scoped_lock lk{image_reclaim_mutex};
+        reclaim = image_reclaim_callback;
+    }
+    return reclaim && reclaim();
 }
 
 vk::Image MemoryAllocator::CreateUnbackedImage(const VkImageCreateInfo &ci, bool aliased) const {
@@ -785,7 +846,7 @@ bool MemoryAllocator::CreateBufferInSeparatePool(const VkBufferCreateInfo& ci, M
                                                  VmaAllocationInfo& alloc_info) const {
     // The buffer cache's buffers, churned by its collector: in a pool of their own (see
     // Device::SeparatePool). Anything over half a block takes the default blocks (dedicated).
-    if (usage != MemoryUsage::DeviceLocal || ci.size > Device::DeviceBufferBlockSize / 2) {
+    if (usage != MemoryUsage::DeviceLocal || ci.size > device.GetDeviceBufferPoolBlockSize() / 2) {
         return false;
     }
     u32 memory_type{};
@@ -864,6 +925,10 @@ VkResult MemoryAllocator::AllocateBuffer(const VkBufferCreateInfo &ci, MemoryUsa
             vmaCreateBuffer(allocator, &ci, &alloc_ci, &handle, &allocation, &alloc_info);
         if (strict) {
             if (result != VK_SUCCESS) {
+                if (device.IsIntegrated() || usage == MemoryUsage::DeviceLocal ||
+                    usage == MemoryUsage::Stream) {
+                    pressure_events.fetch_add(1, std::memory_order_relaxed);
+                }
                 VmaAllocationCreateInfo relaxed = alloc_ci;
                 relaxed.flags &= ~VMA_ALLOCATION_CREATE_WITHIN_BUDGET_BIT;
                 result = vmaCreateBuffer(allocator, &ci, &relaxed, &handle, &allocation, &alloc_info);
@@ -909,6 +974,10 @@ VkResult MemoryAllocator::AllocateBuffer(const VkBufferCreateInfo &ci, MemoryUsa
                             "allocating it anyway",
                             ci.size, static_cast<u32>(usage));
             }
+            if (device.IsIntegrated() || usage == MemoryUsage::DeviceLocal ||
+                usage == MemoryUsage::Stream) {
+                pressure_events.fetch_add(1, std::memory_order_relaxed);
+            }
             VmaAllocationCreateInfo relaxed = alloc_ci;
             relaxed.flags &= ~VMA_ALLOCATION_CREATE_WITHIN_BUDGET_BIT;
             result = vmaCreateBuffer(allocator, &ci, &relaxed, &handle, &allocation, &alloc_info);
@@ -935,6 +1004,9 @@ VkResult MemoryAllocator::AllocateBuffer(const VkBufferCreateInfo &ci, MemoryUsa
         CountSpill(*spills, kind,
                    usage == MemoryUsage::DeviceLocal || usage == MemoryUsage::Stream,
                    property_flags, alloc_info.size);
+    }
+    if (usage == MemoryUsage::DeviceLocal) {
+        NoteHostPlacement(allocation, alloc_info.size, false);
     }
 
     // Log GPU memory allocation for buffers

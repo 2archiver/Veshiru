@@ -67,8 +67,7 @@ float TSCEntry::MaxAnisotropy() const noexcept {
 }
 
 bool UsesHeaderByteOffsetHandles(bool native_tiling) {
-    constexpr u64 SwitchSportsResortProgramId = 0x0400000000000849ULL;
-    return native_tiling && Settings::GetCurrentProgramID() == SwitchSportsResortProgramId;
+    return UsesHeaderByteOffsetHandles(native_tiling, Settings::GetCurrentProgramID());
 }
 
 } // namespace Tegra::Texture

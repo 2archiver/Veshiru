@@ -6,13 +6,15 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
 #include <functional>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <span>
-#include "video_core/page_filter.h"
-#include "common/container/unordered_map.h"
 #include <utility>
+#include "common/container/unordered_map.h"
+#include "video_core/page_filter.h"
 
 #include "common/assert.h"
 #include "common/bit_field.h"
@@ -129,6 +131,114 @@ public:
         return false;
     }
 
+    /// EDEN_NX2_RENDER_QUERY_FLUSH_E: a report whose value is still to land, from before it is
+    /// recorded until its operation wrote or discarded it.
+    void NotePendingReport(DAddr addr) {
+        std::scoped_lock lock{pending_reports_mutex};
+        if (++pending_reports[addr] == 1) {
+            const DAddr p0 = addr >> Core::DEVICE_PAGEBITS;
+            const u32 s0 = static_cast<u32>((addr & Core::DEVICE_PAGEMASK) >> 4);
+            const DAddr p1 = (addr + 15) >> Core::DEVICE_PAGEBITS;
+            const u32 s1 = static_cast<u32>(((addr + 15) & Core::DEVICE_PAGEMASK) >> 4);
+            auto add_slot = [&](DAddr page, u32 slot) {
+                PendingPage& entry = pending_pages[page];
+                if (++entry.slot_counts[slot] == 1) {
+                    entry.mask[slot >> 6] |= u64{1} << (slot & 63);
+                }
+                ++entry.page_count;
+            };
+            add_slot(p0, s0);
+            if (p1 != p0 || s1 != s0) {
+                add_slot(p1, s1);
+            }
+            pending_total.fetch_add(1, std::memory_order_release);
+        }
+    }
+    /// False when no report was pending there (must not happen).
+    bool NoteReportLanded(DAddr addr) {
+        std::scoped_lock lock{pending_reports_mutex};
+        const auto it = pending_reports.find(addr);
+        if (it == pending_reports.end()) {
+            return false;
+        }
+        if (--it->second == 0) {
+            pending_reports.erase(it);
+            const DAddr p0 = addr >> Core::DEVICE_PAGEBITS;
+            const u32 s0 = static_cast<u32>((addr & Core::DEVICE_PAGEMASK) >> 4);
+            const DAddr p1 = (addr + 15) >> Core::DEVICE_PAGEBITS;
+            const u32 s1 = static_cast<u32>(((addr + 15) & Core::DEVICE_PAGEMASK) >> 4);
+            auto remove_slot = [&](DAddr page, u32 slot) {
+                if (auto pit = pending_pages.find(page); pit != pending_pages.end()) {
+                    PendingPage& entry = pit->second;
+                    if (--entry.slot_counts[slot] == 0) {
+                        entry.mask[slot >> 6] &= ~(u64{1} << (slot & 63));
+                    }
+                    if (--entry.page_count == 0) {
+                        pending_pages.erase(pit);
+                    }
+                }
+            };
+            remove_slot(p0, s0);
+            if (p1 != p0 || s1 != s0) {
+                remove_slot(p1, s1);
+            }
+            pending_total.fetch_sub(1, std::memory_order_release);
+        }
+        return true;
+    }
+    /// Any thread: whether a report whose value (and timestamp, 16 bytes) reaches into the range
+    /// is still to land.
+    [[nodiscard]] bool HasPendingReports(DAddr addr, u64 size) {
+        if (size == 0 || pending_total.load(std::memory_order_acquire) == 0) {
+            return false;
+        }
+        const DAddr end = addr + size;
+        const DAddr first_page = addr >> Core::DEVICE_PAGEBITS;
+        const DAddr last_page = (end - 1) >> Core::DEVICE_PAGEBITS;
+        const auto page_overlaps = [&](DAddr page, const PendingPage& entry) noexcept -> bool {
+            const u32 lo = page == first_page ? static_cast<u32>(addr & Core::DEVICE_PAGEMASK) : 0U;
+            const u32 hi = page == last_page
+                               ? static_cast<u32>((end - 1) & Core::DEVICE_PAGEMASK)
+                               : static_cast<u32>(Core::DEVICE_PAGEMASK);
+            const u32 first_slot = lo >> 4;
+            const u32 last_slot = hi >> 4;
+            const u32 fw = first_slot >> 6;
+            const u32 lw = last_slot >> 6;
+            for (u32 w = fw; w <= lw; ++w) {
+                u64 m = ~u64{0};
+                if (w == fw) {
+                    m &= (~u64{0}) << (first_slot & 63);
+                }
+                if (w == lw) {
+                    m &= (~u64{0}) >> (63 - (last_slot & 63));
+                }
+                if ((entry.mask[w] & m) != 0) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        std::scoped_lock lock{pending_reports_mutex};
+        if (pending_pages.empty()) {
+            return false;
+        }
+        if (last_page - first_page < pending_pages.size()) {
+            for (DAddr p = first_page; p <= last_page; ++p) {
+                if (const auto pit = pending_pages.find(p);
+                    pit != pending_pages.end() && page_overlaps(p, pit->second)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        for (const auto& [page, entry] : pending_pages) {
+            if (page >= first_page && page <= last_page && page_overlaps(page, entry)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /// Return true when a CPU region is modified from the GPU
     [[nodiscard]] bool IsRegionGpuModified(VAddr addr, size_t size) {
         if (!page_filter.Any(addr, size)) {
@@ -148,12 +258,28 @@ public:
 
     void CounterClose(QueryType counter_type);
 
+    /// A report the back posted (EDEN_NX2_RENDER_POST_QUERY): the device address it translated
+    /// and its NoteReportPending result, both taken at the report's place in the stream.
+    /// by_value: the back synced the value to the host (EDEN_NX2_RENDER_POST_FENCE_REPORT).
+    struct PostedReport {
+        DAddr device;
+        bool noted;
+        bool by_value{};
+    };
     void CounterReport(GPUVAddr addr, QueryType counter_type, QueryPropertiesFlags flags,
-                       u32 payload, u32 subreport);
+                       u32 payload, u32 subreport, const PostedReport* posted = nullptr);
+    /// Any thread: a payload release with no fence flag below High accuracy, written now (on the
+    /// back with EDEN_NX2_RENDER_PAYLOAD_E). The caller syncs its value to the host.
+    void WriteImmediate(GPUVAddr addr, DAddr cpu_addr, u32 payload, bool has_timestamp,
+                        bool mirrored);
+    /// GPURender: the host sync of a value WriteImmediate wrote, at the next NotifyWFI.
+    void AddPayloadSync(DAddr address, u64 value, u64 size);
 
-    void NotifyWFI();
+    bool NotifyWFI(bool skip_post_barrier = false);
 
     bool AccelerateHostConditionalRendering();
+    /// GPURender: what AccelerateHostConditionalRendering does for a static render enable.
+    void EndHostConditionalRendering();
 
     // Async downloads
     void CommitAsyncFlushes();
@@ -162,6 +288,8 @@ public:
 
     /// Whether a new fence has queries to flush or host writes to sync for this cache.
     bool HasPendingFenceWork() const;
+    /// Whether a streamer has values NotifyWFI would sync.
+    bool HasPendingSync() const;
 
     bool ShouldWaitAsyncFlushes();
 
@@ -276,6 +404,15 @@ protected:
 
     ::Common::unordered_map<u64, ::Common::unordered_map<u32, QueryLocation>> cached_queries;
     std::mutex cache_mutex;
+    struct PendingPage {
+        std::array<u64, 4> mask{};
+        std::array<u16, 256> slot_counts{};
+        u32 page_count{};
+    };
+    std::mutex pending_reports_mutex;
+    ::Common::unordered_map<DAddr, u32> pending_reports;
+    ::Common::unordered_map<DAddr, PendingPage> pending_pages;
+    std::atomic<u32> pending_total{0};
 
     struct QueryCacheBaseImpl;
     friend struct QueryCacheBaseImpl;

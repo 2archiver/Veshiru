@@ -563,6 +563,10 @@ void SetConfiguringGlobal(bool is_global) {
     configuring_global = is_global;
 }
 
+bool SpeedLimitEnabled() {
+    return values.use_speed_limit.GetValue();
+}
+
 u16 SpeedLimit() {
     switch (SpeedMode(values.current_speed_mode)) {
     case SpeedMode::Standard:

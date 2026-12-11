@@ -77,9 +77,9 @@ static QPixmap GetDefaultIcon(u32 size) {
     painter.setRenderHint(QPainter::Antialiasing);
     painter.setRenderHint(QPainter::SmoothPixmapTransform);
     QLinearGradient bg(0, 0, side, side);
-    bg.setColorAt(0.0, QColor(0x0e, 0x21, 0x40));
-    bg.setColorAt(1.0, QColor(0x14, 0x30, 0x4f));
-    painter.setPen(QPen(QColor(0x27, 0x4c, 0x74), std::max<qreal>(1.0, side * 0.02)));
+    bg.setColorAt(0.0, QColor(0x0c, 0x17, 0x29));
+    bg.setColorAt(1.0, QColor(0x12, 0x21, 0x39));
+    painter.setPen(QPen(QColor(0x22, 0x39, 0x5a), std::max<qreal>(1.0, side * 0.02)));
     painter.setBrush(bg);
     painter.drawRoundedRect(QRectF(0.5, 0.5, side - 1.0, side - 1.0), side * 0.18, side * 0.18);
     const int glyph = side * 3 / 8;

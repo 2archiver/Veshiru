@@ -115,6 +115,41 @@ QLinearGradient MakeSwitch2FocusGradient(const QRectF& rect, double phase) {
     return grad;
 }
 
+// Veshiru's own selection ring: a rounded outline in the app icon's blue with two bright
+// highlights that chase each other around the tile, drawn over a soft glow.
+void PaintSpinningRing(QPainter& p, const QRectF& rect, qreal radius, double angle_deg, qreal width,
+                       double strength) {
+    const auto with_alpha = [strength](QColor color, int alpha) {
+        color.setAlpha(static_cast<int>(alpha * strength));
+        return color;
+    };
+    QConicalGradient ring(rect.center(), -angle_deg);
+    const QColor base(46, 126, 255);
+    const QColor hot(150, 236, 255);
+    const QColor white(255, 255, 255);
+    ring.setColorAt(0.00, with_alpha(white, 255));
+    ring.setColorAt(0.07, with_alpha(hot, 255));
+    ring.setColorAt(0.18, with_alpha(base, 235));
+    ring.setColorAt(0.42, with_alpha(base, 205));
+    ring.setColorAt(0.50, with_alpha(white, 245));
+    ring.setColorAt(0.57, with_alpha(hot, 240));
+    ring.setColorAt(0.68, with_alpha(base, 235));
+    ring.setColorAt(0.92, with_alpha(base, 205));
+    ring.setColorAt(1.00, with_alpha(white, 255));
+
+    p.save();
+    p.setBrush(Qt::NoBrush);
+    QColor glow = hot;
+    for (int pass = 3; pass >= 1; --pass) {
+        glow.setAlpha(static_cast<int>(22 * strength));
+        p.setPen(QPen(glow, width + pass * width * 1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.drawRoundedRect(rect, radius, radius);
+    }
+    p.setPen(QPen(QBrush(ring), width, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p.drawRoundedRect(rect, radius, radius);
+    p.restore();
+}
+
 QColor CompatColorForProgram(u64 program_id) {
     const auto status = QtCommon::Game::FindSatsumaCompat(program_id);
     if (!status) {
@@ -165,57 +200,42 @@ void PaintSwitch2DockIcon(QPainter& p, const QRectF& slot, int index, const Swit
     p.save();
     switch (index) {
     case 0: {
-        // Nintendo Switch Online: solid red circle with white Switch Joy-Con logo + ONLINE
-        const qreal r = slot.width() * 0.44;
-        p.setPen(Qt::NoPen);
-        p.setBrush(QColor(230, 0, 18));
-        p.drawEllipse(c, r, r);
-
-        const qreal jh = r * 0.72;
-        const qreal jw = r * 0.34;
-        const qreal jy = c.y() - r * 0.52;
-        const qreal gap = r * 0.08;
-        // Left Joy-Con (outlined white)
-        p.setPen(QPen(Qt::white, std::max<qreal>(1.4, stroke * 0.8)));
+        // Online Play: Veshiru-blue globe outline (original icon)
+        const QColor blue(46, 126, 255);
+        const qreal r = s * 0.50;
+        p.setPen(QPen(blue, stroke, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         p.setBrush(Qt::NoBrush);
-        QPainterPath left_jc;
-        left_jc.addRoundedRect(QRectF(c.x() - gap - jw, jy, jw, jh), jw * 0.42, jw * 0.42);
-        p.drawPath(left_jc);
-        p.setBrush(Qt::white);
-        p.setPen(Qt::NoPen);
-        p.drawEllipse(QPointF(c.x() - gap - jw * 0.5, jy + jh * 0.30), jw * 0.18, jw * 0.18);
-
-        // Right Joy-Con (solid white with dark stick dot)
-        QPainterPath right_jc;
-        right_jc.addRoundedRect(QRectF(c.x() + gap, jy, jw, jh), jw * 0.42, jw * 0.42);
-        p.drawPath(right_jc);
-        p.setBrush(QColor(230, 0, 18));
-        p.drawEllipse(QPointF(c.x() + gap + jw * 0.5, jy + jh * 0.62), jw * 0.20, jw * 0.20);
-
-        QFont of = p.font();
-        of.setPixelSize(std::max(7, static_cast<int>(r * 0.36)));
-        of.setWeight(QFont::Bold);
-        of.setLetterSpacing(QFont::AbsoluteSpacing, 0.4);
-        p.setFont(of);
-        p.setPen(Qt::white);
-        p.drawText(QRectF(c.x() - r, c.y() + r * 0.16, r * 2.0, r * 0.52), Qt::AlignCenter,
-                   QStringLiteral("ONLINE"));
+        p.drawEllipse(c, r, r);
+        p.drawEllipse(c, r * 0.42, r);
+        p.drawLine(QPointF(c.x(), c.y() - r), QPointF(c.x(), c.y() + r));
+        p.drawLine(QPointF(c.x() - r, c.y()), QPointF(c.x() + r, c.y()));
+        const qreal lat = r * 0.5;
+        const qreal half = std::sqrt(r * r - lat * lat);
+        p.drawLine(QPointF(c.x() - half, c.y() - lat), QPointF(c.x() + half, c.y() - lat));
+        p.drawLine(QPointF(c.x() - half, c.y() + lat), QPointF(c.x() + half, c.y() + lat));
         break;
     }
     case 1: {
-        // GameChat: orange rounded square outline with bold 'C'
+        // Voice Chat: speech bubble with three dots (original icon)
         const QColor orange(232, 134, 42);
-        const QRectF box(c.x() - s * 0.48, c.y() - s * 0.48, s * 0.96, s * 0.96);
+        const QRectF bubble(c.x() - s * 0.50, c.y() - s * 0.42, s * 1.0, s * 0.70);
+        QPainterPath path;
+        path.addRoundedRect(bubble, s * 0.20, s * 0.20);
+        QPainterPath tail;
+        tail.moveTo(bubble.left() + s * 0.22, bubble.bottom() - 1.0);
+        tail.lineTo(bubble.left() + s * 0.16, bubble.bottom() + s * 0.20);
+        tail.lineTo(bubble.left() + s * 0.42, bubble.bottom() - 1.0);
+        tail.closeSubpath();
+        path = path.united(tail);
         p.setPen(QPen(orange, stroke, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         p.setBrush(Qt::NoBrush);
-        p.drawRoundedRect(box, s * 0.16, s * 0.16);
-
-        QFont cf = p.font();
-        cf.setPixelSize(std::max(10, static_cast<int>(s * 0.66)));
-        cf.setWeight(QFont::Bold);
-        p.setFont(cf);
-        p.setPen(orange);
-        p.drawText(box.adjusted(0, -1, 0, 1), Qt::AlignCenter, QStringLiteral("C"));
+        p.drawPath(path);
+        p.setPen(Qt::NoPen);
+        p.setBrush(orange);
+        for (int d = -1; d <= 1; ++d) {
+            p.drawEllipse(QPointF(bubble.center().x() + d * s * 0.24, bubble.center().y()),
+                          stroke * 0.9, stroke * 0.9);
+        }
         break;
     }
     case 2: {
@@ -498,20 +518,56 @@ QtHomeMenuDialog::~QtHomeMenuDialog() {
     }
 }
 
-void QtHomeMenuDialog::PlayCue(bool confirm) {
+void QtHomeMenuDialog::PlayCue(Cue cue) {
     if (cue_stream == nullptr) {
         return;
     }
+    // Original cues synthesized here: a soft wooden tick for moving, a rising two-note
+    // bell for confirming and a falling one for going back. Each note is a sine with a
+    // quieter octave partial, a 2 ms attack and an exponential decay, so nothing clicks.
     constexpr int sample_rate = 48000;
-    std::array<float, 2400> samples{};
-    const double frequency = confirm ? 880.0 : 660.0;
-    for (std::size_t i = 0; i < samples.size(); ++i) {
-        const double t = static_cast<double>(i) / sample_rate;
-        const double envelope = std::exp(-t * 90.0) * (1.0 - std::exp(-t * 800.0));
-        samples[i] = static_cast<float>(0.12 * envelope * std::sin(6.283185307 * frequency * t));
+    std::array<float, 19200> samples{};
+    struct Note {
+        double start_s;
+        double freq;
+        double decay;
+        double gain;
+    };
+    std::array<Note, 2> notes{};
+    std::size_t note_count = 0;
+    switch (cue) {
+    case Cue::Move:
+        notes[note_count++] = {0.0, 1567.98, 140.0, 0.055};
+        break;
+    case Cue::Confirm:
+        notes[note_count++] = {0.0, 1318.51, 38.0, 0.075};
+        notes[note_count++] = {0.055, 1975.53, 30.0, 0.070};
+        break;
+    case Cue::Back:
+        notes[note_count++] = {0.0, 1174.66, 42.0, 0.070};
+        notes[note_count++] = {0.050, 880.00, 34.0, 0.065};
+        break;
+    }
+    std::size_t used = 0;
+    for (std::size_t n = 0; n < note_count; ++n) {
+        const Note& note = notes[n];
+        const std::size_t first = static_cast<std::size_t>(note.start_s * sample_rate);
+        for (std::size_t i = first; i < samples.size(); ++i) {
+            const double t = static_cast<double>(i - first) / sample_rate;
+            const double envelope = std::exp(-t * note.decay) * (1.0 - std::exp(-t * 500.0));
+            if (envelope < 1e-4 && t > 0.01) {
+                used = std::max(used, i);
+                break;
+            }
+            const double w = 6.283185307 * note.freq * t;
+            samples[i] += static_cast<float>(note.gain * envelope *
+                                             (std::sin(w) + 0.28 * std::sin(2.0 * w)));
+            used = std::max(used, i + 1);
+        }
     }
     SDL_ClearAudioStream(cue_stream);
-    SDL_PutAudioStreamData(cue_stream, samples.data(), static_cast<int>(sizeof(samples)));
+    SDL_PutAudioStreamData(cue_stream, samples.data(),
+                           static_cast<int>(used * sizeof(float)));
 }
 
 void QtHomeMenuDialog::RefreshProfileBadge() {
@@ -716,7 +772,7 @@ void QtHomeMenuDialog::ClampSelection() {
 
 void QtHomeMenuDialog::MoveSelection(int delta_x, int delta_y) {
     if (!notice_open) {
-        PlayCue(false);
+        PlayCue(Cue::Move);
     }
     if (notice_open) {
         return;
@@ -858,16 +914,16 @@ void QtHomeMenuDialog::ActivateSwitch2DockAction(int index) {
     case 0:
         notice_open = true;
         notice_dock_idx = 0;
-        notice_title = tr("Nintendo Switch Online");
+        notice_title = tr("Online Play");
         notice_body =
-            tr("Nintendo Switch Online services are unavailable in Veshiru's custom HOME Menu.");
+            tr("Online play services are unavailable in Veshiru's HOME Menu.");
         update();
         break;
     case 1:
         notice_open = true;
         notice_dock_idx = 1;
-        notice_title = tr("GameChat");
-        notice_body = tr("GameChat is unavailable in Veshiru's custom HOME Menu.");
+        notice_title = tr("Voice Chat");
+        notice_body = tr("Voice chat is unavailable in Veshiru's HOME Menu.");
         update();
         break;
     case 2:
@@ -885,9 +941,9 @@ void QtHomeMenuDialog::ActivateSwitch2DockAction(int index) {
     case 3:
         notice_open = true;
         notice_dock_idx = 3;
-        notice_title = tr("Nintendo eShop");
+        notice_title = tr("Store");
         notice_body =
-            tr("Nintendo eShop is not available in Veshiru's firmware-free HOME Menu.");
+            tr("The online store is not available in Veshiru's firmware-free HOME Menu.");
         update();
         break;
     case 4:
@@ -896,8 +952,8 @@ void QtHomeMenuDialog::ActivateSwitch2DockAction(int index) {
     case 5:
         notice_open = true;
         notice_dock_idx = 5;
-        notice_title = tr("GameShare");
-        notice_body = tr("GameShare is unavailable in Veshiru's custom HOME Menu.");
+        notice_title = tr("Local Share");
+        notice_body = tr("Local sharing is unavailable in Veshiru's HOME Menu.");
         update();
         break;
     case 6:
@@ -916,7 +972,7 @@ void QtHomeMenuDialog::ActivateSwitch2DockAction(int index) {
                                                                        : tr("Favorites");
         notice_open = true;
         notice_dock_idx = 7;
-        notice_title = tr("Virtual Game Cards — Filter");
+        notice_title = tr("Game Cards — Filter");
         notice_body = tr("Showing: %1 (%2 title(s)).\nActivate again or press L / R to switch.")
                           .arg(cat_name)
                           .arg(filtered_indices.size());
@@ -1093,6 +1149,16 @@ void QtHomeMenuDialog::UpdateAnimations() {
     focus_phase += 0.045;
     if (focus_phase > 6.2831853) {
         focus_phase -= 6.2831853;
+    }
+    // One turn of the selection ring every 2.4 seconds at the 16 ms tick.
+    ring_angle = std::fmod(ring_angle + 2.4, 360.0);
+    if (selected_idx != lift_idx || selected_dock_action != lift_dock) {
+        lift_idx = selected_idx;
+        lift_dock = selected_dock_action;
+        select_lift = 0.0;
+    }
+    if (select_lift < 1.0) {
+        select_lift = std::min(1.0, select_lift + 0.09);
     }
 
     bool dirty = false;
@@ -1327,22 +1393,26 @@ void QtHomeMenuDialog::PaintTileRow(QPainter& p) {
         if (x + tile_size < -30.0 || x > width() + 30.0) {
             continue;
         }
-        const QRectF tile(x, row_y, tile_size, tile_size);
+        QRectF tile(x, row_y, tile_size, tile_size);
 
         if (i < game_count) {
+            const bool is_selected = (i == selected_idx && selected_dock_action < 0);
+            const bool is_hovered = (i == hovered_tile_idx && !is_selected);
+            // The focused tile eases up to 5% larger; ease-out cubic.
+            const double lift = is_selected ? 1.0 - std::pow(1.0 - select_lift, 3.0) : 0.0;
+            if (lift > 0.0) {
+                const qreal grow = tile_size * 0.05 * lift * 0.5;
+                tile.adjust(-grow, -grow, grow, grow);
+            }
             const auto art = GetArtForEntry(all_entries[filtered_indices[i]],
                                             static_cast<int>(tile_size));
             p.drawPixmap(tile, art, art.rect());
 
-            const bool is_selected = (i == selected_idx && selected_dock_action < 0);
-            const bool is_hovered = (i == hovered_tile_idx && !is_selected);
             if (is_selected) {
-                const qreal ring_pad = std::max(3.5, tile_size * 0.015);
+                const qreal ring_pad = std::max(4.0, tile_size * 0.02);
                 const QRectF ring_rect = tile.adjusted(-ring_pad, -ring_pad, ring_pad, ring_pad);
-                const QLinearGradient ring = MakeSwitch2FocusGradient(ring_rect, focus_phase);
-                p.setBrush(Qt::NoBrush);
-                p.setPen(QPen(QBrush(ring), std::max(3.0, tile_size * 0.014)));
-                p.drawRoundedRect(ring_rect, radius + ring_pad, radius + ring_pad);
+                PaintSpinningRing(p, ring_rect, radius + ring_pad, ring_angle,
+                                  std::max(3.0, tile_size * 0.016), 0.55 + 0.45 * lift);
             } else if (is_hovered) {
                 p.setBrush(Qt::NoBrush);
                 p.setPen(QPen(tok.border, 2.0));
@@ -1366,7 +1436,7 @@ void QtHomeMenuDialog::PaintTileRow(QPainter& p) {
                    Qt::AlignLeft | Qt::AlignVCenter,
                    category == FilterCategory::All
                        ? tr("No games found. Add a game directory in Veshiru to show titles here.")
-                       : tr("No titles match this filter. Press L / R or select Virtual Game Cards "
+                       : tr("No titles match this filter. Press L / R or select Game Cards "
                             "to switch."));
     }
 }
@@ -1375,14 +1445,14 @@ void QtHomeMenuDialog::PaintSwitch2Dock(QPainter& p) {
     const auto tok = ThemeTokens(dark_theme);
 
     const std::array<QString, HomeMenuNavigation::Switch2DockActionCount> labels{{
-        tr("Nintendo Switch Online"),
-        tr("GameChat"),
+        tr("Online Play"),
+        tr("Voice Chat"),
         tr("News"),
-        tr("Nintendo eShop"),
+        tr("Store"),
         tr("Album"),
-        tr("GameShare"),
+        tr("Local Share"),
         tr("Controllers"),
-        tr("Virtual Game Cards"),
+        tr("Game Cards"),
         tr("System Settings"),
         tr("Sleep Mode"),
     }};
@@ -1877,7 +1947,7 @@ void QtHomeMenuDialog::keyPressEvent(QKeyEvent* event) {
     switch (event->key()) {
     case Qt::Key_Escape:
     case Qt::Key_Backspace:
-        PlayCue(false);
+        PlayCue(Cue::Back);
         if (notice_open) {
             notice_open = false;
             update();
@@ -1936,7 +2006,7 @@ void QtHomeMenuDialog::keyPressEvent(QKeyEvent* event) {
     case Qt::Key_Return:
     case Qt::Key_Enter:
     case Qt::Key_Space:
-        PlayCue(true);
+        PlayCue(Cue::Confirm);
         if (notice_open) {
             notice_open = false;
             update();

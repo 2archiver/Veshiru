@@ -790,6 +790,7 @@ void VisitUsages(Info& info, IR::Inst& inst) {
     case IR::Opcode::StorageAtomicAnd64:
     case IR::Opcode::StorageAtomicOr64:
     case IR::Opcode::StorageAtomicXor64:
+    case IR::Opcode::StorageAtomicExchange64:
         info.used_storage_buffer_types |= IR::Type::U64 | IR::Type::U32x2;
         info.uses_int64_bit_atomics = true;
         break;
@@ -1013,6 +1014,40 @@ void GatherInfoFromHeader(Environment& env, Info& info) {
         // TODO: Legacy varyings
     }
 }
+
+/// True when position z and w are each stored once, in the same block, from the same value, and
+/// the program leaves the viewport at 0.
+bool PositionOnFarPlane(const IR::Program& program) {
+    const IR::Inst* z_store{};
+    const IR::Inst* w_store{};
+    const IR::Block* z_block{};
+    const IR::Block* w_block{};
+    for (IR::Block* const block : program.post_order_blocks) {
+        for (const IR::Inst& inst : block->Instructions()) {
+            if (inst.GetOpcode() == IR::Opcode::SetAttributeIndexed) {
+                return false;
+            }
+            if (inst.GetOpcode() != IR::Opcode::SetAttribute) {
+                continue;
+            }
+            const IR::Attribute attr{inst.Arg(0).Attribute()};
+            if (attr == IR::Attribute::ViewportIndex || attr == IR::Attribute::ViewportMask) {
+                return false;
+            }
+            if (attr != IR::Attribute::PositionZ && attr != IR::Attribute::PositionW) {
+                continue;
+            }
+            auto& store{attr == IR::Attribute::PositionZ ? z_store : w_store};
+            if (store) {
+                return false;
+            }
+            store = &inst;
+            (attr == IR::Attribute::PositionZ ? z_block : w_block) = block;
+        }
+    }
+    return z_store && w_store && z_block == w_block &&
+           z_store->Arg(1).Resolve() == w_store->Arg(1).Resolve();
+}
 } // Anonymous namespace
 
 void ApplyNvnBufferWindow(Environment& env, IR::Program& program) {
@@ -1079,6 +1114,7 @@ void CollectShaderInfoPass(Environment& env, IR::Program& program) {
         }
     }
     GatherInfoFromHeader(env, info);
+    info.position_on_far_plane = program.stage == Stage::VertexB && PositionOnFarPlane(program);
 }
 
 } // namespace Shader::Optimization

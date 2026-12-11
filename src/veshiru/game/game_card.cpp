@@ -19,35 +19,54 @@ void GameCard::paint(QPainter* painter, const QStyleOptionViewItem& option,
     painter->save();
     painter->setRenderHint(QPainter::Antialiasing);
 
-    constexpr int cardCornerRadius = 10;
+    constexpr int cardCornerRadius = 14;
 
     const QRect cardRect = getCardRect(option, index);
 
     QPalette palette = option.palette;
     const bool veshiru_theme = UISettings::values.theme == "veshiru";
     QColor backgroundColor =
-        veshiru_theme ? QColor(0x0e, 0x21, 0x40) : palette.alternateBase().color();
-    QColor borderColor = veshiru_theme ? QColor(0x1a, 0x33, 0x55) : palette.mid().color();
-    QColor textColor = veshiru_theme ? QColor(0xed, 0xf6, 0xff) : palette.text().color();
+        veshiru_theme ? QColor(0x0c, 0x17, 0x29) : palette.alternateBase().color();
+    QColor borderColor = veshiru_theme ? QColor(0x18, 0x2a, 0x44) : palette.mid().color();
+    QColor textColor = veshiru_theme ? QColor(0xf1, 0xf6, 0xfd) : palette.text().color();
     qreal borderWidth = 1.0;
 
     // highlight on select or hover
     if (option.state & QStyle::State_Selected) {
-        backgroundColor = veshiru_theme ? QColor(0x1a, 0x3d, 0x66)
+        backgroundColor = veshiru_theme ? QColor(0x1b, 0x34, 0x59)
                                         : palette.highlight().color().darker(140);
-        borderColor = veshiru_theme ? QColor(0x4f, 0xa8, 0xff) : palette.highlight().color();
+        borderColor = veshiru_theme ? QColor(0x3d, 0x8d, 0xff) : palette.highlight().color();
         textColor = Qt::white;
         borderWidth = 2.0;
     } else if (option.state & QStyle::State_MouseOver) {
         backgroundColor =
-            veshiru_theme ? QColor(0x17, 0x30, 0x4f) : backgroundColor.lighter(115);
-        borderColor = veshiru_theme ? QColor(0x35, 0x5f, 0x8c) : borderColor.lighter(130);
+            veshiru_theme ? QColor(0x14, 0x23, 0x38) : backgroundColor.lighter(115);
+        borderColor = veshiru_theme ? QColor(0x2e, 0x4c, 0x75) : borderColor.lighter(130);
     }
 
-    painter->setBrush(backgroundColor);
-    painter->setPen(QPen(borderColor, borderWidth));
-    painter->drawRoundedRect(cardRect.adjusted(0.5, 0.5, -0.5, -0.5), cardCornerRadius,
-                             cardCornerRadius);
+    const QRectF card_f = QRectF(cardRect).adjusted(0.5, 0.5, -0.5, -0.5);
+    const bool selected = option.state & QStyle::State_Selected;
+    if (veshiru_theme && selected) {
+        // The same glow as the HOME Menu's selection ring, still here because list views do
+        // not animate: a soft halo and a royal-to-sky blue outline from the app icon.
+        QColor halo(92, 216, 255);
+        for (int pass = 3; pass >= 1; --pass) {
+            halo.setAlpha(18);
+            painter->setBrush(Qt::NoBrush);
+            painter->setPen(QPen(halo, 2.0 + pass * 2.5));
+            painter->drawRoundedRect(card_f, cardCornerRadius, cardCornerRadius);
+        }
+        QLinearGradient outline(card_f.topLeft(), card_f.bottomRight());
+        outline.setColorAt(0.0, QColor(108, 196, 255));
+        outline.setColorAt(0.5, QColor(61, 141, 255));
+        outline.setColorAt(1.0, QColor(150, 236, 255));
+        painter->setBrush(backgroundColor);
+        painter->setPen(QPen(QBrush(outline), 2.0));
+    } else {
+        painter->setBrush(backgroundColor);
+        painter->setPen(QPen(borderColor, borderWidth));
+    }
+    painter->drawRoundedRect(card_f, cardCornerRadius, cardCornerRadius);
 
     const u32 icon_size = UISettings::values.game_cover_size.GetValue();
     QPixmap icon_pixmap = index.data(Qt::DecorationRole).value<QPixmap>();
@@ -73,7 +92,7 @@ void GameCard::paint(QPainter* painter, const QStyleOptionViewItem& option,
         if (program_id != 0 && UISettings::values.favorited_ids.contains(program_id)) {
             const QRect badge(iconRect.right() - 22, iconRect.top() + 6, 16, 16);
             painter->setPen(Qt::NoPen);
-            painter->setBrush(QColor(0x0a, 0x15, 0x26, 200));
+            painter->setBrush(QColor(0x08, 0x0f, 0x1c, 200));
             painter->drawEllipse(badge.adjusted(-2, -2, 2, 2));
             painter->drawPixmap(badge,
                                 QPixmap(QStringLiteral(":/veshiru/icons/star_accent@2x.png")));

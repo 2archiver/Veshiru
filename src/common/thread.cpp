@@ -925,6 +925,11 @@ void SetCurrentThreadToPerformanceCores() {
 }
 
 void PinCurrentThread(PinnedRole role) {
+    // Veshiru: the render thread keeps the scheduler's choice of performance core; the front and
+    // back pinning plan stays as before.
+    if (role == PinnedRole::GpuRender) {
+        return;
+    }
 #ifdef _WIN32
     struct PinnedCpuSets {
         std::vector<ULONG> front;
@@ -1325,5 +1330,17 @@ bool Event::SleepFor(const std::chrono::nanoseconds time) {
     return WaitFor(time);
 }
 #endif
+
+bool ReservesGpuBackCore() {
+    // Veshiru does not move other threads off the GPU back thread's core.
+    return false;
+}
+
+bool ReserveGpuBackCore() noexcept {
+    // Nothing to reserve: the back is pinned as Veshiru always pinned it.
+    return true;
+}
+
+void ReleaseGpuBackCore() noexcept {}
 
 } // namespace Common

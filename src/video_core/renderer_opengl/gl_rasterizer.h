@@ -62,6 +62,10 @@ public:
     bool BufferToImage(const Tegra::DMA::ImageCopy& copy_info, const Tegra::DMA::BufferOperand& src,
                        const Tegra::DMA::ImageOperand& dst) override;
 
+    bool UsesMaxwellGobLayout(GPUVAddr address, size_t size) override;
+
+    void MarkNativeLayout(GPUVAddr address, size_t size) override;
+
 private:
     template <bool IS_IMAGE_UPLOAD>
     bool DmaBufferImageCopy(const Tegra::DMA::ImageCopy& copy_info,
@@ -165,6 +169,10 @@ private:
     /// Syncs the depth clamp state
     void SyncDepthClamp();
 
+    /// Marks the depth bias and clamp dirty when the next draw starts or stops being a far plane
+    /// draw (see SyncPolygonOffset).
+    void SetFarPlaneDraw(bool far_plane);
+
     /// Syncs the clip enabled status to match the guest state
     void SyncClipEnabled(u32 clip_mask);
 
@@ -265,8 +273,12 @@ private:
     /// Number of commands queued to the OpenGL driver. Reset on flush.
     size_t num_queued_commands = 0;
     bool has_written_global_memory = false;
+    /// The draw's pipeline puts every vertex on the far plane and the game set no polygon offset
+    bool far_plane_draw = false;
+    float polygon_offset_slope_scale = 1.0f;
 
     u32 last_clip_distance_mask = 0;
+    bool depth_zero_to_one = false;
 };
 
 } // namespace OpenGL

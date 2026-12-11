@@ -170,6 +170,13 @@ static_assert(sizeof(TextureHandle) == 4, "TextureHandle has wrong size");
 /// its wall trims flashed with whatever image was there.
 [[nodiscard]] bool UsesHeaderByteOffsetHandles(bool native_tiling);
 
+/// The same for a given title id (the program id Veshiru reads for Switch Sports Resort and the
+/// id Lichii reads for Switch Sports).
+[[nodiscard]] constexpr bool UsesHeaderByteOffsetHandles(bool native_tiling, u64 program_id) {
+    return native_tiling &&
+           (program_id == 0x0400000000000849ULL || program_id == 0x04008E001F098000ULL);
+}
+
 /// Some Switch 2 bindless handles (Switch Sports' scenery, read from a uniform register) hold
 /// the texture header's byte offset in the pool, index * 32, where the handle normally has the
 /// index. Read it as an offset only when byte_offsets (UsesHeaderByteOffsetHandles), the plain

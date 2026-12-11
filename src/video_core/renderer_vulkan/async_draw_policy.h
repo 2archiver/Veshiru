@@ -23,8 +23,10 @@ constexpr bool CanDiscardPendingDraw(bool native, bool depth_enabled, u32 index_
     // Native draws can produce persistent resources, even with depth enabled. They are only
     // skipped when the user opts in (EDEN_NX2_ASYNC_DISCARD=1), trading a possible missing
     // effect for no stall while a new pipeline builds.
-    if (native && !discard_native) {
-        return false;
+    if (native) {
+        // Eglantine #785 (7a940ca19d): Star Fox builds persistent font atlases with no
+        // depth buffer and 30-672 vertices. Skipping a draw loses its glyph for the session.
+        return discard_native && depth_enabled;
     }
     // Preserve the legacy async-shader heuristic.
     return depth_enabled || (index_count > 6 && vertex_count > 6);
@@ -51,6 +53,10 @@ constexpr bool ColorWritesHaveHistory(u32 count, Map&& map, Writes&& writes,
         writes_any = true;
     }
     return writes_any;
+}
+
+constexpr bool NativeMeshAllowsSkip(bool emulated_mesh, bool writes_storage, bool counts_samples) {
+    return !emulated_mesh && !writes_storage && !counts_samples;
 }
 
 /// How a native draw with an unbuilt pipeline is handled (the native_async_draws setting).

@@ -947,6 +947,11 @@ struct Values {
     SwitchableSetting<bool> pin_gpu_threads{linkage, true, "pin_gpu_threads",
                                             Category::RendererHacks};
 
+    // Experimental GPU render thread (video_core/gpu_split.cpp): records Vulkan commands off the
+    // GPU back thread. Off by default in Veshiru; EDEN_NX2_RENDER_FOLLOWER overrides it either way.
+    SwitchableSetting<bool> render_thread{linkage, false, "render_thread",
+                                          Category::RendererHacks};
+
     SwitchableSetting<ExtendedDynamicState> dyna_state{linkage,
 #if defined(__ANDROID__)
                                            ExtendedDynamicState::Disabled,
@@ -1425,6 +1430,12 @@ bool IsDockedMode();
 float Volume();
 
 // speed limit ops
+/// Lichii's online play speed lock. Veshiru has no online lock, so it is never set.
+[[nodiscard]] constexpr bool OnlineSpeedLocked() {
+    return false;
+}
+/// Whether the speed limit applies (Lichii's name, used by the Vulkan presenter and pacing).
+bool SpeedLimitEnabled();
 u16 SpeedLimit();
 // The frame rate frame_pacing_mode caps the game at (0: none). VTX-HLE paces its presents with it.
 u32 FrameRateCap();

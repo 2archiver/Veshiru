@@ -7,6 +7,7 @@
 
 #include <array>
 #include <cstddef>
+#include <span>
 #include <vector>
 
 #include "common/bit_field.h"
@@ -17,6 +18,10 @@
 
 namespace Core {
 class System;
+}
+
+namespace VideoCommon::GpuTrace {
+struct StateAccess;
 }
 
 namespace Tegra {
@@ -89,6 +94,18 @@ public:
 
     virtual bool BufferToImage(const DMA::ImageCopy& copy_info, const DMA::BufferOperand& src,
                                const DMA::ImageOperand& dst) = 0;
+
+    /// Whether a cached image at `address` is read in the Maxwell GOB order, so block-linear
+    /// copies done in guest memory must use that order too.
+    virtual bool UsesMaxwellGobLayout([[maybe_unused]] GPUVAddr address,
+                                      [[maybe_unused]] size_t size) {
+        return false;
+    }
+
+    /// Record that a software block-linear DMA write placed native-order bytes into
+    /// `[address, address + size)`, restoring native layout provenance after write invalidation.
+    virtual void MarkNativeLayout([[maybe_unused]] GPUVAddr address, [[maybe_unused]] size_t size) {
+    }
 };
 
 /**
@@ -98,6 +115,8 @@ public:
  */
 
 class MaxwellDMA final : public EngineInterface {
+    friend struct ::VideoCommon::GpuTrace::StateAccess;
+
 public:
     struct PackedGPUVAddr {
         u32 upper;
@@ -243,6 +262,21 @@ public:
 
     void BindRasterizer(VideoCore::RasterizerInterface* rasterizer);
 
+    /// The methods of the register file (CallMethod ignores the ones past it).
+    static constexpr u32 RegisterCount = 0x800;
+    /// Guest memory [address, address + size) a launch writes (size 0: none).
+    struct WriteRange {
+        GPUVAddr address{};
+        u64 size{};
+    };
+    struct LaunchWrites {
+        WriteRange destination; ///< Every byte Launch() may write, whatever layout it picks
+        WriteRange semaphore;   ///< ReleaseSemaphore's
+    };
+    /// What a launch with register file `registers` writes (the split GPU thread's front keeps a
+    /// copy of the registers to place the copies the back makes).
+    [[nodiscard]] static LaunchWrites WritesOfLaunch(std::span<const u32, RegisterCount> registers);
+
     explicit MaxwellDMA(MemoryManager& memory_manager_);
     ~MaxwellDMA() override;
 
@@ -260,6 +294,10 @@ private:
     void CopyBlockLinearToPitch();
 
     void CopyPitchToBlockLinear();
+
+    /// Whether block-linear data in [address, address + size) is in the native (Switch 2) GOB
+    /// order.
+    bool NativeTilingAt(GPUVAddr address, size_t size);
 
     void CopyBlockLinearToBlockLinear();
 
@@ -332,6 +370,7 @@ private:
 #undef ASSERT_REG_POSITION
     static_assert(SemaphoreMethod * sizeof(u32) == offsetof(Regs, semaphore));
     static_assert(LaunchDmaMethod * sizeof(u32) == offsetof(Regs, launch_dma));
+    static_assert(RegisterCount == NUM_REGS);
 };
 
 } // namespace Tegra::Engines

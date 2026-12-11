@@ -158,6 +158,9 @@ public:
 
     std::shared_ptr<Control::ChannelState> AllocateChannel();
 
+    /// Every channel allocated so far.
+    [[nodiscard]] std::vector<std::shared_ptr<Control::ChannelState>> Channels() const;
+
     void InitChannel(Control::ChannelState& to_init, u64 program_id);
 
     void BindChannel(s32 channel_id);
@@ -175,12 +178,16 @@ public:
     /// Obtains current flush request fence id.
     [[nodiscard]] u64 CurrentSyncRequestFence() const;
 
-    void WaitForSyncOperation(u64 fence);
+    /// Returns false if the request failed, was rejected, or was cancelled before completion.
+    [[nodiscard]] bool WaitForSyncOperation(u64 fence);
 
-    void WaitForIdle();
+    [[nodiscard]] bool WaitForIdle();
 
     /// Tick pending requests within the GPU.
     void TickWork();
+    /// Whether TickWork has requests to run.
+    [[nodiscard]] bool HasSyncRequests();
+    [[nodiscard]] bool HasSyncRequestFailed() const;
 
     /// Gets a mutable reference to the Host1x interface
     [[nodiscard]] Host1x::Host1x& Host1x();
@@ -236,12 +243,16 @@ public:
 
     void RendererFrameEndNotify();
 
+    /// Queues an action to run on the GPU back thread (and wakes it if needed).
+    /// When `needs_render_sync` is true, the back parks GPURender via LendRender before running.
+    void RunOnBackThread(std::function<void()>&& action, bool needs_render_sync = false);
+
     /// `on_composited` runs on the GPU thread once the renderer has composited these layers.
     void RequestComposite(std::vector<Tegra::FramebufferConfig>&& layers,
                           std::vector<Service::Nvidia::NvFence>&& fences,
                           std::function<void()> on_composited = {});
 
-    void WaitForComposite();
+    [[nodiscard]] bool WaitForComposite();
 
     std::vector<u8> GetAppletCaptureBuffer();
 
@@ -268,8 +279,10 @@ public:
     /// Notify rasterizer that any caches of the specified region should be flushed to Switch memory
     void FlushRegion(DAddr addr, u64 size);
 
-    /// Runs func on the GPU thread after the command lists submitted so far.
-    void RunInOrder(std::function<void()>&& func);
+    /// Runs func on the GPU thread after the command lists submitted so far. With
+    /// before_later_reads, also before the GPU thread reads the lists submitted later (the GPU
+    /// split drains), for a func that changes what they read.
+    void RunInOrder(std::function<void()>&& func, bool before_later_reads = false);
 
     /// RunInOrder for GPU memory maps: also done before the GPU thread reads the command lists
     /// submitted later (with the GPU split, on its front rather than its back).
