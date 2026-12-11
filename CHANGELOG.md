@@ -53,8 +53,11 @@ Ported from Lichii (zortos293/Lichii, GPL-3.0) build 596 to build 650; each comm
 
 ### Verified
 
-`hardware_profile` and `recommended_settings` tests (19 cases) pass with GCC 13 and Clang 18 on
-Linux. A full build and game runs have not been done for this change: CI must build it.
+Built on Linux with GCC 13: video_core (with the shader fixes above), the shader recompiler, core,
+the Qt settings screens and the test suites. `tests` passes (2,181 cases, 198 skipped) and
+`config_tests` passes (37 cases, 3 skipped), including the 19 `hardware_profile` and
+`recommended_settings` cases, which also pass with Clang 18. The Windows build and game runs have
+not been done for this change: CI must build it, and the GTX 1650 laptop must run it.
 
 ## [4.1.1] - 2026-12-05
 
