@@ -29,6 +29,10 @@ public:
         return path;
     }
 
+    [[nodiscard]] std::filesystem::path operator/(const std::filesystem::path& name) const {
+        return path / name;
+    }
+
 private:
     std::filesystem::path path;
 };

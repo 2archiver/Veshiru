@@ -43,6 +43,9 @@ TempDir::TempDir(std::string_view stem) : path{UniqueTempPath(stem)} {
 
 TempDir::~TempDir() {
     std::error_code ignored;
+    // A test may have taken the owner's permissions away to check a failure.
+    std::filesystem::permissions(path, std::filesystem::perms::owner_all,
+                                 std::filesystem::perm_options::add, ignored);
     std::filesystem::remove_all(path, ignored);
 }
 
