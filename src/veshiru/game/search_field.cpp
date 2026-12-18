@@ -67,6 +67,12 @@ void GameListSearchField::setFilterResult(int visible_, int total_) {
     label_filter_result->setText(tr("%1 of %n result(s)", "", total).arg(visible));
 }
 
+void GameListSearchField::setFilterText(const QString& text) {
+    if (edit_filter->text() != text) {
+        edit_filter->setText(text);
+    }
+}
+
 QString GameListSearchField::filterText() const {
     return edit_filter->text();
 }

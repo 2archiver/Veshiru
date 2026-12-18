@@ -77,6 +77,7 @@ public:
     void ClearFilter();
     void SetFilterFocus();
     void SetFilterVisible(bool visibility);
+    void SetFilterText(const QString& text);
     bool IsEmpty() const;
 
     void PopulateAsync(QVector<UISettings::GameDir>& game_dirs, GameListRefreshReason reason);

@@ -23,6 +23,8 @@ public:
 
     void clear();
     void setFocus();
+    /// Sets the filter as if typed, from a search box elsewhere (the simple interface's header).
+    void setFilterText(const QString& text);
 
 private:
     void changeEvent(QEvent*) override;

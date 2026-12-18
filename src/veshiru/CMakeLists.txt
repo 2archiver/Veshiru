@@ -253,6 +253,7 @@ add_executable(veshiru
     migration_dialog.h migration_dialog.cpp
     nup_dialogs.h nup_dialogs.cpp
     shader_warm_dialog.h shader_warm_dialog.cpp
+    simple_header.h simple_header.cpp
     recommended_settings_dialog.h recommended_settings_dialog.cpp
     whats_new_dialog.h whats_new_dialog.cpp
     migration_worker.h migration_worker.cpp

@@ -100,6 +100,10 @@ struct Values {
     Setting<bool> fullscreen{linkage, false, "fullscreen", Category::Ui};
     Setting<bool> show_filter_bar{linkage, true, "showFilterBar", Category::Ui};
     Setting<bool> show_status_bar{linkage, true, "showStatusBar", Category::Ui};
+    // The simple interface: a slim header (search, Open Game, Add Folder, Settings, More) in place
+    // of the menu bar and filter bar, and only the status chips a player uses. View > Simple
+    // Interface switches back to the classic layout.
+    Setting<bool> simple_ui{linkage, true, "simple_ui", Category::Ui};
 
     SwitchableSetting<ConfirmStop> confirm_before_stopping{linkage,
                                                            ConfirmStop::Ask_Always,
@@ -231,7 +235,7 @@ struct Values {
     Setting<u32, true> folder_icon_size{linkage, 48, 8, 512, "folder_icon_size", Category::UiGameList};
     Setting<u8> row_1_text_id{linkage, 3, "row_1_text_id", Category::UiGameList};
     Setting<u8> row_2_text_id{linkage, 2, "row_2_text_id", Category::UiGameList};
-    Setting<Settings::GameListMode> game_list_mode{linkage, Settings::GameListMode::TreeView, "game_list_mode", Category::UiGameList};
+    Setting<Settings::GameListMode> game_list_mode{linkage, Settings::GameListMode::GridView, "game_list_mode", Category::UiGameList};
     Setting<bool> show_game_name{linkage, true, "show_game_name", Category::UiGameList};
     Setting<u32> icon_migration_version{linkage, 0, "icon_migration_version", Category::UiGameList};
     Setting<bool> switch2_home_dark_theme{linkage, false, "switch2_home_dark_theme",

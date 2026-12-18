@@ -172,6 +172,10 @@ void GameList::SetFilterVisible(bool visibility) {
     search_field->setVisible(visibility);
 }
 
+void GameList::SetFilterText(const QString& text) {
+    search_field->setFilterText(text);
+}
+
 bool GameList::IsEmpty() const {
     return item_model->IsEmpty();
 }

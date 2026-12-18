@@ -74,6 +74,8 @@ class NupProgressDialog;
 class ShaderWarmDialog;
 class NxTools;
 class QSlider;
+class QToolBar;
+class SimpleHeader;
 class QHBoxLayout;
 class WaitTreeWidget;
 class PerformanceOverlay;
@@ -291,6 +293,12 @@ private:
     void InitializeWidgets();
     void InitializeDebugWidgets();
     void InitializeRecentFileMenuActions();
+    /// The simple interface's header bar and its More menu (built from the menu bar's menus).
+    void InitializeSimpleHeader();
+    /// Shows the simple or the classic layout, from UISettings::values.simple_ui.
+    void ApplySimpleUi();
+    /// Points the header at the current emulation state (library buttons, or Pause and Stop).
+    void UpdateSimpleHeader();
 
     void SetDefaultUIGeometry();
     void RestoreUIState();
@@ -602,6 +610,10 @@ private:
     QPushButton* aa_status_button = nullptr;
     QPushButton* post_shader_status_button = nullptr;
     QPushButton* frame_gen_status_button = nullptr;
+    QToolBar* simple_header_bar = nullptr;
+    SimpleHeader* simple_header = nullptr;
+    QMenu* simple_more_menu = nullptr;
+    QAction* action_simple_ui = nullptr;
     VideoCore::FrameGenState frame_gen_state{};
     u64 frame_gen_frames = 0;
     u64 dlss_evaluations = 0;

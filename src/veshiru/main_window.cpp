@@ -53,6 +53,7 @@
 #include "veshiru/recommended_settings_dialog.h"
 #include "veshiru/save_import_dialog.h"
 #include "veshiru/shader_warm_dialog.h"
+#include "veshiru/simple_header.h"
 #include "veshiru/whats_new_dialog.h"
 #include "video_core/shader_warm/shader_warm_builder.h"
 #ifdef VESHIRU_NX_TOOLS
@@ -114,6 +115,7 @@
 #include <QScreen>
 #include <QShortcut>
 #include <QStatusBar>
+#include <QToolBar>
 #include <QVBoxLayout>
 #include <QtConcurrentRun>
 
@@ -507,9 +509,11 @@ MainWindow::MainWindow(const QStringList& launch_arguments)
     InitializeDebugWidgets();
     InitializeRecentFileMenuActions();
     InitializeHotkeys();
+    InitializeSimpleHeader();
 
     SetDefaultUIGeometry();
     RestoreUIState();
+    ApplySimpleUi();
 
     ConnectMenuEvents();
     ConnectWidgetEvents();
@@ -1424,6 +1428,89 @@ void MainWindow::InitializeWidgets() {
     statusBar()->setStyleSheet(QStringLiteral("QStatusBar::item{border: none;}"));
 }
 
+void MainWindow::InitializeSimpleHeader() {
+    simple_header = new SimpleHeader(this);
+    simple_header_bar = new QToolBar(tr("Header"), this);
+    simple_header_bar->setObjectName(QStringLiteral("SimpleHeaderBar"));
+    simple_header_bar->setMovable(false);
+    simple_header_bar->setFloatable(false);
+    simple_header_bar->setContextMenuPolicy(Qt::PreventContextMenu);
+    simple_header_bar->toggleViewAction()->setVisible(false);
+    simple_header_bar->addWidget(simple_header);
+    addToolBar(Qt::TopToolBarArea, simple_header_bar);
+
+    // The More button carries the menu bar's own menus, so nothing is lost with the bar hidden.
+    simple_more_menu = new QMenu(this);
+    for (QAction* const menu_action : ui->menubar->actions()) {
+        simple_more_menu->addAction(menu_action);
+    }
+    simple_header->SetMoreMenu(simple_more_menu);
+
+    action_simple_ui = new QAction(tr("Simple Interface"), this);
+    action_simple_ui->setObjectName(QStringLiteral("action_Simple_Interface"));
+    action_simple_ui->setCheckable(true);
+    action_simple_ui->setChecked(UISettings::values.simple_ui.GetValue());
+    const QList<QAction*> view_actions = ui->menu_View->actions();
+    ui->menu_View->insertAction(view_actions.isEmpty() ? nullptr : view_actions.first(),
+                                action_simple_ui);
+    if (!view_actions.isEmpty()) {
+        ui->menu_View->insertSeparator(view_actions.first());
+    }
+    connect(action_simple_ui, &QAction::toggled, this, [this](bool checked) {
+        UISettings::values.simple_ui = checked;
+        ApplySimpleUi();
+    });
+
+    connect(simple_header, &SimpleHeader::SearchChanged, this,
+            [this](const QString& text) { game_list->SetFilterText(text); });
+    connect(simple_header, &SimpleHeader::OpenGameRequested, this, &MainWindow::OnMenuLoadFile);
+    connect(simple_header, &SimpleHeader::AddFolderRequested, this,
+            &MainWindow::OnGameListAddDirectory);
+    connect(simple_header, &SimpleHeader::SettingsRequested, this, &MainWindow::OnConfigure);
+    connect(simple_header, &SimpleHeader::PauseRequested, this,
+            &MainWindow::OnPauseContinueGame);
+    connect(simple_header, &SimpleHeader::StopRequested, this, &MainWindow::OnStopGame);
+}
+
+void MainWindow::ApplySimpleUi() {
+    const bool simple = UISettings::values.simple_ui.GetValue();
+    if (action_simple_ui->isChecked() != simple) {
+        const QSignalBlocker blocker{action_simple_ui};
+        action_simple_ui->setChecked(simple);
+    }
+    // In fullscreen neither bar shows; HideFullscreen puts back the one this mode uses.
+    const bool fullscreen_game = emulation_running && ui->action_Fullscreen->isChecked() &&
+                                 ui->action_Single_Window_Mode->isChecked();
+    ui->menubar->setVisible(!simple && !fullscreen_game);
+    simple_header_bar->setVisible(simple && !fullscreen_game);
+
+    // The header's search box replaces the filter bar; the classic layout keeps its own choice.
+    simple_header->ClearSearch();
+    game_list->ClearFilter();
+    game_list->SetFilterVisible(!simple && ui->action_Show_Filter_Bar->isChecked());
+
+    // Keep the chips a player reaches for (docked mode, frame generation, volume and the running
+    // game's speed); renderer, accuracy, filter, anti-aliasing and effects stay in Settings.
+    for (QWidget* const chip : std::initializer_list<QWidget*>{
+             refresh_button, renderer_status_button, gpu_accuracy_button, filter_status_button,
+             aa_status_button, multiplayer_state->GetStatusText(),
+             multiplayer_state->GetStatusIcon()}) {
+        chip->setVisible(!simple);
+    }
+#ifdef HAS_RESHADE
+    post_shader_status_button->setVisible(!simple);
+#endif
+    UpdateSimpleHeader();
+}
+
+void MainWindow::UpdateSimpleHeader() {
+    if (simple_header == nullptr) {
+        return;
+    }
+    const bool paused = QtCommon::emu_thread == nullptr || !QtCommon::emu_thread->IsRunning();
+    simple_header->SetEmulationRunning(emulation_running, emulation_running && paused);
+}
+
 void MainWindow::InitializeDebugWidgets() {
     QMenu* debug_menu = ui->menu_View_Debugging;
 
@@ -2014,6 +2101,7 @@ void MainWindow::UpdateMenuState() {
     }
 
     multiplayer_state->UpdateNotificationStatus();
+    UpdateSimpleHeader();
 }
 
 void MainWindow::SetupPrepareForSleep() {
@@ -4038,6 +4126,7 @@ void MainWindow::ShowFullscreen() {
         UISettings::values.geometry = saveGeometry();
 
         ui->menubar->hide();
+        simple_header_bar->hide();
         statusBar()->hide();
 
         show_fullscreen(this);
@@ -4061,7 +4150,8 @@ void MainWindow::HideFullscreen() {
         }
 
         statusBar()->setVisible(ui->action_Show_Status_Bar->isChecked());
-        ui->menubar->show();
+        ui->menubar->setVisible(!UISettings::values.simple_ui.GetValue());
+        simple_header_bar->setVisible(UISettings::values.simple_ui.GetValue());
     } else {
         if (UsingExclusiveFullscreen()) {
             render_window->showNormal();

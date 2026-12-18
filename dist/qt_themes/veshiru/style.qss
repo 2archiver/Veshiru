@@ -1671,3 +1671,82 @@ QLabel#AppletsHint {
     color: #92A6C0;
     padding-top: 4px;
 }
+
+/* 4.4 simple interface: one header bar in place of the menu bar and the filter bar. */
+QToolBar#SimpleHeaderBar {
+    background-color: #0A1424;
+    border: 0;
+    border-bottom: 1px solid #182A44;
+    padding: 0;
+    spacing: 0;
+}
+
+QWidget#SimpleHeader {
+    background-color: #0A1424;
+}
+
+QLabel#SimpleHeaderTitle {
+    color: #F1F6FD;
+    font-size: 17px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+}
+
+QLineEdit#SimpleHeaderSearch {
+    background-color: #050B15;
+    border: 1px solid #22395A;
+    border-radius: 18px;
+    padding: 0 14px;
+    min-height: 34px;
+}
+
+QLineEdit#SimpleHeaderSearch:focus {
+    border-color: #3D8DFF;
+}
+
+QPushButton#SimpleHeaderButton,
+QToolButton#SimpleHeaderMore {
+    background-color: #122139;
+    color: #F1F6FD;
+    border: 1px solid #22395A;
+    border-radius: 18px;
+    padding: 0 16px;
+    min-height: 34px;
+}
+
+QPushButton#SimpleHeaderButton:hover,
+QToolButton#SimpleHeaderMore:hover {
+    background-color: #1A2F4D;
+    border-color: #3D8DFF;
+}
+
+QPushButton#SimpleHeaderButton:pressed,
+QToolButton#SimpleHeaderMore:pressed {
+    background-color: #213B60;
+}
+
+QToolButton#SimpleHeaderMore::menu-indicator {
+    image: none;
+    width: 0;
+}
+
+QPushButton#SimpleHeaderPrimary {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+                                stop:0 #6CC4FF, stop:1 #2B74E6);
+    border: 1px solid #6CC4FF;
+    border-radius: 18px;
+    color: #041026;
+    font-weight: 600;
+    padding: 0 18px;
+    min-height: 34px;
+}
+
+QPushButton#SimpleHeaderPrimary:hover {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+                                stop:0 #66BEFF, stop:1 #3D8DFF);
+}
+
+QPushButton#SimpleHeaderPrimary:pressed {
+    background: #2B74E6;
+    border-color: #2B74E6;
+}
