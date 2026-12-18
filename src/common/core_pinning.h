@@ -34,6 +34,10 @@ constexpr std::size_t MinCoresForGpuThreadPinning = 4;
 /// Physical cores of the fastest class needed before the guest cores are pinned to them as well.
 constexpr std::size_t MinCoresForGuestCorePinning = 6;
 
+/// Physical cores of the fastest class needed before GPURender (the render follower) also gets a
+/// physical core of its own (Lichii #3219). With fewer it shares the guest cores' processors.
+constexpr std::size_t MinCoresForDedicatedRenderThread = 8;
+
 /// Logical processor ids for each pinned role. All three are empty when the host has fewer than
 /// MinCoresForGpuThreadPinning performance cores; guest is empty when it has fewer than
 /// MinCoresForGuestCorePinning (the guest cores then run wherever the scheduler puts them, which
@@ -42,7 +46,11 @@ struct GpuThreadPinning {
     std::size_t performance_cores{};
     std::vector<u32> front;
     std::vector<u32> back;
+    /// GPURender's processors: its own core with MinCoresForDedicatedRenderThread or more,
+    /// otherwise the same list as guest.
+    std::vector<u32> render;
     std::vector<u32> guest;
+    bool render_core_dedicated{};
 };
 
 /// The split GPU thread's front and back each get a whole physical performance core, so no SMT

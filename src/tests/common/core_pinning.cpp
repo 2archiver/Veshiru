@@ -56,6 +56,7 @@ u32 CoreOf(const std::vector<LogicalProcessor>& processors, u32 id) {
 void CheckSkipped(const Common::GpuThreadPinning& plan) {
     CHECK(plan.front.empty());
     CHECK(plan.back.empty());
+    CHECK(plan.render.empty());
     CHECK(plan.guest.empty());
 }
 
@@ -77,6 +78,10 @@ void CheckCoresAreDedicated(const std::vector<LogicalProcessor>& processors,
         CHECK(CoreOf(processors, id) != front_core);
         CHECK(CoreOf(processors, id) != back_core);
     }
+    for (const u32 id : plan.render) {
+        CHECK(CoreOf(processors, id) != front_core);
+        CHECK(CoreOf(processors, id) != back_core);
+    }
 }
 
 } // Anonymous namespace
@@ -87,7 +92,9 @@ TEST_CASE("Core pinning: 8 cores, 16 threads", "[common][core_pinning]") {
     CHECK(plan.performance_cores == 8);
     CHECK(plan.front == Ids(2, 2));
     CHECK(plan.back == Ids(4, 2));
-    CHECK(plan.guest == Concat(Ids(0, 2), Ids(6, 10)));
+    CHECK(plan.render_core_dedicated);
+    CHECK(plan.render == Ids(6, 2));
+    CHECK(plan.guest == Concat(Ids(0, 2), Ids(8, 8)));
     CheckCoresAreDedicated(processors, plan);
 }
 
@@ -98,6 +105,9 @@ TEST_CASE("Core pinning: 6 cores, 12 threads", "[common][core_pinning]") {
     CHECK(plan.front == Ids(2, 2));
     CHECK(plan.back == Ids(4, 2));
     CHECK(plan.guest == Concat(Ids(0, 2), Ids(6, 6)));
+    // Too few cores for a render core of its own: GPURender shares the guest processors.
+    CHECK_FALSE(plan.render_core_dedicated);
+    CHECK(plan.render == plan.guest);
     CheckCoresAreDedicated(processors, plan);
 }
 
@@ -118,7 +128,8 @@ TEST_CASE("Core pinning: hybrid 8 P-cores with SMT and 16 E-cores", "[common][co
     CHECK(plan.performance_cores == 8);
     CHECK(plan.front == Ids(2, 2));
     CHECK(plan.back == Ids(4, 2));
-    CHECK(plan.guest == Concat(Ids(0, 2), Ids(6, 10)));
+    CHECK(plan.render == Ids(6, 2));
+    CHECK(plan.guest == Concat(Ids(0, 2), Ids(8, 8)));
     CheckCoresAreDedicated(processors, plan);
 }
 
@@ -191,6 +202,7 @@ TEST_CASE("Core pinning: the enumeration order does not change the cores",
     const auto plan = Common::PlanGpuThreadPinning(reversed);
     CHECK(Sorted(plan.front) == expected.front);
     CHECK(Sorted(plan.back) == expected.back);
+    CHECK(Sorted(plan.render) == expected.render);
     CHECK(Sorted(plan.guest) == expected.guest);
 }
 

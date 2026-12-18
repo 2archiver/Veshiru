@@ -925,15 +925,11 @@ void SetCurrentThreadToPerformanceCores() {
 }
 
 void PinCurrentThread(PinnedRole role) {
-    // Veshiru: the render thread keeps the scheduler's choice of performance core; the front and
-    // back pinning plan stays as before.
-    if (role == PinnedRole::GpuRender) {
-        return;
-    }
 #ifdef _WIN32
     struct PinnedCpuSets {
         std::vector<ULONG> front;
         std::vector<ULONG> back;
+        std::vector<ULONG> render;
         std::vector<ULONG> guest;
     };
     static const PinnedCpuSets pinned = [] {
@@ -944,24 +940,29 @@ void PinCurrentThread(PinnedRole role) {
                         plan.performance_cores, MinCoresForGpuThreadPinning);
             return PinnedCpuSets{};
         }
+        const std::size_t gpu_cores = plan.render_core_dedicated ? 3 : 2;
         if (plan.guest.empty()) {
             LOG_INFO(Common,
                      "GPU thread pinning: front and back on a physical core each; {} performance "
-                     "cores left for the guest, too few to pin it ({})",
-                     plan.performance_cores - 2, MinCoresForGuestCorePinning);
+                     "cores left for the guest and GPU render threads, too few to pin them ({})",
+                     plan.performance_cores - gpu_cores, MinCoresForGuestCorePinning);
         } else {
             LOG_INFO(Common,
-                     "GPU thread pinning: front and back on a physical core each, guest cores on "
-                     "the other {} performance cores ({} logical processors)",
-                     plan.performance_cores - 2, plan.guest.size());
+                     "GPU thread pinning: {} on a physical core each, guest cores{} on the other "
+                     "{} performance cores ({} logical processors)",
+                     plan.render_core_dedicated ? "front, back and render" : "front and back",
+                     plan.render_core_dedicated ? "" : " and GPU render",
+                     plan.performance_cores - gpu_cores, plan.guest.size());
         }
         return PinnedCpuSets{{plan.front.begin(), plan.front.end()},
                              {plan.back.begin(), plan.back.end()},
+                             {plan.render.begin(), plan.render.end()},
                              {plan.guest.begin(), plan.guest.end()}};
     }();
-    const std::vector<ULONG>& ids = role == PinnedRole::GpuFront  ? pinned.front
-                                    : role == PinnedRole::GpuBack ? pinned.back
-                                                                  : pinned.guest;
+    const std::vector<ULONG>& ids = role == PinnedRole::GpuFront    ? pinned.front
+                                    : role == PinnedRole::GpuBack   ? pinned.back
+                                    : role == PinnedRole::GpuRender ? pinned.render
+                                                                    : pinned.guest;
     if (!ids.empty()) {
         SelectCurrentThreadCpuSets(ids);
     }
@@ -985,9 +986,10 @@ void PinCurrentThread(PinnedRole role) {
         }
         return result;
     }();
-    const std::vector<u32>& cpus = role == PinnedRole::GpuFront  ? plan.front
-                                   : role == PinnedRole::GpuBack ? plan.back
-                                                                 : plan.guest;
+    const std::vector<u32>& cpus = role == PinnedRole::GpuFront    ? plan.front
+                                   : role == PinnedRole::GpuBack   ? plan.back
+                                   : role == PinnedRole::GpuRender ? plan.render
+                                                                   : plan.guest;
     if (!cpus.empty()) {
         SetCurrentThreadAffinity(cpus);
     }

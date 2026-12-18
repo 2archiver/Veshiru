@@ -947,9 +947,10 @@ struct Values {
     SwitchableSetting<bool> pin_gpu_threads{linkage, true, "pin_gpu_threads",
                                             Category::RendererHacks};
 
-    // Experimental GPU render thread (video_core/gpu_split.cpp): records Vulkan commands off the
-    // GPU back thread. Off by default in Veshiru; EDEN_NX2_RENDER_FOLLOWER overrides it either way.
-    SwitchableSetting<bool> render_thread{linkage, false, "render_thread",
+    // The GPU render thread (video_core/gpu_split.cpp, the render follower): records Vulkan
+    // commands off the GPU back thread on supported drivers. On by default, as in Lichii;
+    // EDEN_NX2_RENDER_FOLLOWER overrides it either way.
+    SwitchableSetting<bool> render_thread{linkage, true, "render_thread",
                                           Category::RendererHacks};
 
     SwitchableSetting<ExtendedDynamicState> dyna_state{linkage,

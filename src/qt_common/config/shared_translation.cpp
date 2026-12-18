@@ -461,10 +461,10 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
               "Can hurt performance on CPUs with few cores. Skipped on CPUs with fewer than 6 "
               "physical performance cores.\n"
               "Windows and Linux only. Takes effect when a game starts."));
-    INSERT(Settings, render_thread, tr("GPU render thread (experimental)"),
-           tr("Records Vulkan commands on a separate thread so the GPU thread has less to do.\n"
-              "Can raise frame rates in GPU-heavy scenes on CPUs with 6 or more cores, but is new "
-              "and may cause glitches or crashes in some games. Leave off if unsure.\n"
+    INSERT(Settings, render_thread, tr("GPU render thread"),
+           tr("Records Vulkan commands on a separate thread so the GPU thread has less to do, "
+              "which raises frame rates in GPU-heavy scenes. On by default.\n"
+              "Turn off only if a game glitches or crashes with it.\n"
               "Takes effect when a game starts."));
 
     INSERT(Settings, use_vulkan_driver_pipeline_cache, tr("Use Vulkan pipeline cache"),

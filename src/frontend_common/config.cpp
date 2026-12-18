@@ -580,6 +580,15 @@ void Config::ReadRendererValues() {
     ReadCategory(Settings::Category::RendererMemory);
     ReadCategory(Settings::Category::RendererDebug);
 
+    // One-time upgrade (Lichii #3219): render_thread used to default to false, leaving existing
+    // configs running GPUBack and GPURender on one thread. Turn it on once unless migrated.
+    if (!ReadBooleanSetting(std::string("render_thread_default_migrated"), false)) {
+        if ((global || !Settings::values.render_thread.UsingGlobal()) &&
+            !Settings::values.render_thread.GetValue()) {
+            Settings::values.render_thread.SetValue(true);
+        }
+    }
+
     Settings::RefreshNvidiaDlssRuntimeSettings();
 
     EndGroup();
@@ -887,6 +896,7 @@ void Config::SaveRendererValues() {
     WriteCategory(Settings::Category::RendererExtensions);
     WriteCategory(Settings::Category::RendererMemory);
     WriteCategory(Settings::Category::RendererDebug);
+    WriteBooleanSetting(std::string("render_thread_default_migrated"), true);
 
     EndGroup();
 }
