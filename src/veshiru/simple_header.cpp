@@ -39,7 +39,7 @@ SimpleHeader::SimpleHeader(QWidget* parent) : QWidget(parent) {
     layout->addWidget(search, 1);
     layout->addStretch(1);
 
-    const auto make_button = [this, layout](const char* object_name) {
+    const auto make_button = [layout](const char* object_name) {
         auto* button = new QPushButton;
         button->setObjectName(QString::fromLatin1(object_name));
         button->setFocusPolicy(Qt::NoFocus);
