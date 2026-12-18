@@ -8,6 +8,39 @@ go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them into a version
 
 ## [Unreleased]
 
+### Changed
+
+- **GPU render thread on by default (Lichii #3219).** Lichii build 650 records Vulkan commands on
+  GPURender (the render follower) by default; Veshiru 4.3 merged the follower but left
+  `render_thread` off. It now defaults to on, Apply Recommended Settings sets it, and an existing
+  config is moved to on once (`render_thread_default_migrated`). The pinning plan gives GPURender a
+  physical core of its own on CPUs with 8 or more performance cores; with fewer (the i7-10750H has
+  6) it runs on the guest cores' processors instead of wherever the scheduler puts it. Drivers the
+  follower does not support (AMD proprietary, MoltenVK, no host query reset) keep it off as before;
+  Graphics > Advanced > GPU render thread or `EDEN_NX2_RENDER_FOLLOWER=0` turns it off.
+- **Simple interface, on by default (View > Simple Interface).** One header bar replaces the menu
+  bar and the filter bar: Search games, Open Game, Add Folder, Settings and More, which opens the
+  menu bar's own menus. While a game runs the header shows Pause/Resume and Stop. The status bar
+  keeps docked mode, frame generation, volume and the game's speed; the renderer, GPU accuracy,
+  scaling filter, anti-aliasing, effects, refresh and multiplayer chips return with the classic
+  layout. The library opens as the cover grid by default; a view chosen before stays.
+
+### Fixed
+
+Ported from Lichii (zortos293/Lichii, GPL-3.0) after build 650; each commit cites its source.
+
+- GPURender no longer waits for read downloads it plays later (#3330).
+- The audio renderer queue is sized to the host callback's demand (#3213).
+- Dynamic vertex input is recorded again when a stride changes, also with extended dynamic state
+  (#3527).
+- The Ampere I2F and F2F conversion widths are decoded (#3376).
+- NVMap releases a handle's device share with its last owner (#3476).
+
+Not ported: Lichii #3595 (MemoryManager run coalescing, GPU depth-stencil DMA downloads, Mario Kart
+World map staging) touches Veshiru's own memory manager and present pacer in 23 places and needs a
+port of its own; #3239 changes `RescheduleEvent`, which Veshiru does not have; #1704 (Mario Kart
+World 60 FPS mode) is covered by Veshiru's dynamic frame-rate mode, on by default.
+
 ## [4.2.0] - 2026-12-11
 
 ### Added
