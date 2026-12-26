@@ -209,6 +209,7 @@ add_executable(tests
     core/lm_log_reader.cpp
     core/placeholder_cache_write.cpp
     core/vfs_file_flush.cpp
+    core/parcel_bounds.cpp
     core/kip_ini.cpp
     core/sf_path_terminated.cpp
     core/add_on_application_id.cpp
