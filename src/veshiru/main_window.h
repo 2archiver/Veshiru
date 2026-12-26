@@ -416,6 +416,7 @@ private slots:
     void OnGameListAddDirectory();
     void OnGameListShowList(bool show);
     void OnGameListOpenPerGameProperties(const std::string& file);
+    void RunUiShots(const QString& directory);
     void OnLinkToEglantine(const u64& program_id);
     void OnMenuLoadFile();
     void OnMenuLoadFolder();

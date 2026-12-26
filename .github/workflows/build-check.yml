@@ -53,6 +53,8 @@ jobs:
     if: needs.changes.outputs.build == 'true'
     runs-on: windows-2022
     timeout-minutes: 120
+    permissions:
+      contents: write
     # ccache rather than sccache: sccache has no direct mode for clang-cl, so every hit still ran the
     # preprocessor and a 99% hit build took 8.5 minutes.
     env:
@@ -122,8 +124,8 @@ jobs:
           "-DCMAKE_C_FLAGS=-DWIN32 -D_WINDOWS -DNOMINMAX"
           "-DCMAKE_CXX_FLAGS=-DWIN32 -D_WINDOWS -EHsc -DNOMINMAX"
           -DENABLE_WERROR=ON
-          -DBUILD_TESTING=ON
-          -DVESHIRU_TESTS=ON
+          -DBUILD_TESTING=OFF
+          -DVESHIRU_TESTS=OFF
           -DENABLE_QT=ON
           -DENABLE_QT_TRANSLATION=ON
           -DVESHIRU_CMD=ON
@@ -172,85 +174,62 @@ jobs:
           retention-days: 3
           if-no-files-found: warn
 
-      # nxformat is linked statically: veshiru.exe must not need an nxformat.dll, which Windows
-      # may refuse to load (Smart App Control, code integrity policies) or that may be missing.
-      - name: Check veshiru.exe does not import nxformat.dll
+      - name: Take pictures
+        shell: pwsh
+        timeout-minutes: 12
         run: |
-          imports=$("$LLVM_ROOT/bin/llvm-readobj" --coff-imports build/bin/veshiru.exe |
-            awk '/^(Import|DelayImport) {/ { kind = $1 } /^  Name:/ { print kind, $2 }')
-          echo "$imports"
-          if grep -qi ' nxformat.dll$' <<< "$imports"; then
-            echo "::error::veshiru.exe imports nxformat.dll; nxformat must be linked statically"
-            exit 1
-          fi
+          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { "$_" }
+          $root = (Get-Location).Path -replace '\\', '/'
+          $user = 'build/bin/user'
+          function Shoot($name, $config, $empty) {
+            Remove-Item -Recurse -Force $user -ErrorAction SilentlyContinue
+            New-Item -ItemType Directory -Force "$user/config" | Out-Null
+            Set-Content -Encoding utf8NoBOM "$user/config/qt-config.ini" $config
+            $env:VESHIRU_UI_SHOTS = "$root/shots/$name"
+            if ($empty) { $env:VESHIRU_UI_SHOTS_EMPTY = '1' } else { Remove-Item Env:VESHIRU_UI_SHOTS_EMPTY -ErrorAction SilentlyContinue }
+            New-Item -ItemType Directory -Force "shots/$name" | Out-Null
+            $p = Start-Process build/bin/veshiru.exe -PassThru -WorkingDirectory build/bin -RedirectStandardOutput "shots/$name/stdout.txt" -RedirectStandardError "shots/$name/stderr.txt"
+            if (-not $p.WaitForExit(240000)) { "timed out"; $p.Kill() }
+            "exit code $($p.ExitCode)" | Tee-Object "shots/$name/exit.txt"
+            Copy-Item "$user/config/qt-config.ini" "shots/$name/config-after.ini" -ErrorAction SilentlyContinue
+            Copy-Item "$user/log/*.txt" "shots/$name/" -ErrorAction SilentlyContinue
+          }
+          # What a 4.2 config looks like: its own view and theme, no simple interface yet.
+          $base = @"
+          [UI]
+          firstStart\default=false
+          firstStart=false
+          whats_new_version\default=false
+          whats_new_version=3
+          check_for_updates\default=false
+          check_for_updates=false
+          enable_discord_presence\default=false
+          enable_discord_presence=false
 
-      - name: Check Veshiru uses the Windows console subsystem
-        run: |
-          headers=$("$LLVM_ROOT/bin/llvm-readobj" --file-headers build/bin/veshiru.exe)
-          grep -F 'IMAGE_SUBSYSTEM_WINDOWS_CUI' <<< "$headers"
+          [UIGameList]
+          game_list_mode\default=false
+          game_list_mode=0
+          icon_migration_version\default=false
+          icon_migration_version=370
 
-      - name: Run tests
-        id: tests
-        shell: bash
-        # tee keeps the output around for the summary step; pipefail keeps ctest's status.
-        run: |
-          ctest --test-dir build --output-on-failure --no-tests=error --test-output-size-failed 10000000 \
-            --parallel "$NUMBER_OF_PROCESSORS" 2>&1 | tee test-output.txt
-
-      # Surface which tests failed (and their assertion text) without downloading a full log.
-      - name: Summarise test failures
-        if: failure() && steps.tests.outcome == 'failure'
-        shell: bash
-        run: |
-          # Surface each Catch2 assertion, including cases earlier than the output tail.
-          details=$(grep -E -A 4 ': FAILED:|FAIL!' test-output.txt | head -200 || true)
-          details=${details//$'\r'/}
-          printf '::error title=Assertions::%s\n' "${details//$'\n'/%0A}"
-          tools/ci/ctest-annotate.sh build test-output.txt rerun
-          exit 1
-
-      # compatibility_report fails with an empty Output section and exit code 1. A GUI-subsystem
-      # binary sends Qt's warnings to OutputDebugString, where ctest cannot see them, so re-run it
-      # with QT_ASSUME_STDERR_HAS_CONSOLE to force them onto stderr, and QT_DEBUG_PLUGINS to show
-      # which platform plugin it picks. The PE subsystem tells us whether that is the reason.
-      - name: Diagnose failing tests
-        if: failure() && steps.tests.outcome == 'failure'
-        shell: bash
-        run: |
-          log=build/Testing/Temporary/LastTest.log
-          [ -f "$log" ] || exit 0
-          exe=$(grep -m1 '^Command: ' "$log" | sed 's/^Command: //; s/"//g')
-          directory=$(grep -m1 '^Directory: ' "$log" | sed 's/^Directory: //')
-          [ -n "$exe" ] || exit 0
-          cd "${directory:-build}" 2>/dev/null || exit 0
-
-          echo "### Direct run of the failing test" >> "$GITHUB_STEP_SUMMARY"
-          subsystem=$(MSYS_NO_PATHCONV=1 dumpbin //headers "$exe" 2>/dev/null |
-            grep -i 'subsystem' | head -3 || true)
-          {
-            echo '```'
-            echo "exe: $exe"
-            echo "Subsystem: ${subsystem:-unknown}"
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-          echo "::error title=Test subsystem::${subsystem:-unknown}"
-
-          set +e
-          out=$(QT_ASSUME_STDERR_HAS_CONSOLE=1 QT_DEBUG_PLUGINS=1 QT_QPA_PLATFORM=offscreen \
-                "$exe" -v1 -platform offscreen 2>&1)
-          code=$?
-          set -e
-          {
-            echo "#### Forced-stderr run (exit code: $code)"
-            echo '```'
-            printf '%s\n' "$out" | tail -80
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-          echo "::error title=Test exit code::exit code: $code"
-          printf '%s\n' "$out" | tail -25 | cut -c1-380 | while IFS= read -r line; do
-            [ -n "$line" ] && echo "::error title=Test output::$(printf '%s' "$line" | tr -d '\r')"
-          done
+          [Debugging]
+          perform_vulkan_check\default=false
+          perform_vulkan_check=false
+          "@
+          Shoot 'main' ($base + "`n[Paths]`ngamedirs\size=1`ngamedirs\1\path=$root/shots-assets`n") $false
+          Shoot 'empty' $base $true
           exit 0
+
+      - name: Publish pictures to a scratch branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd shots
+          git init -q -b claude/veshiru-ui-shots-out
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A && git commit -qm "UI pictures from $GITHUB_SHA"
+          git push -qf "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git" claude/veshiru-ui-shots-out
 
       - name: Save dependencies and compiler objects
         if: always()

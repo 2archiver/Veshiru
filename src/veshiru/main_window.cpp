@@ -536,6 +536,9 @@ MainWindow::MainWindow(const QStringList& launch_arguments)
 
     show();
     Veshiru::NotificationCenter::Instance().Initialize(this);
+    if (qEnvironmentVariableIsSet("VESHIRU_UI_SHOTS")) {
+        RunUiShots(qEnvironmentVariable("VESHIRU_UI_SHOTS"));
+    }
     if (user_data_migrator.migrated) {
         Veshiru::NotificationCenter::Instance().Notify(
             tr("Import finished"), tr("Your profile was imported into Veshiru."));
