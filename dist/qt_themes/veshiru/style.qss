@@ -171,7 +171,7 @@ QPushButton:focus {
 
 QPushButton:default {
     background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
-                                stop:0 #6CC4FF, stop:1 #2B74E6);
+                                stop:0 #6CC4FF, stop:1 #4A95FF);
     border: 1px solid #6CC4FF;
     color: #041026;
     font-weight: 600;
@@ -179,14 +179,14 @@ QPushButton:default {
 
 QPushButton:default:hover {
     background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
-                                stop:0 #66BEFF, stop:1 #3D8DFF);
+                                stop:0 #8AD2FF, stop:1 #62A6FF);
     border-color: #5CD8FF;
     color: #041026;
 }
 
 QPushButton:default:pressed {
-    background: #2B74E6;
-    border-color: #2B74E6;
+    background: #3D8DFF;
+    border-color: #3D8DFF;
     color: #041026;
 }
 
@@ -1820,7 +1820,7 @@ QToolButton#SimpleHeaderMore::menu-indicator {
 
 QPushButton#SimpleHeaderPrimary {
     background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
-                                stop:0 #6CC4FF, stop:1 #2B74E6);
+                                stop:0 #6CC4FF, stop:1 #4A95FF);
     border: 1px solid #6CC4FF;
     border-radius: 18px;
     color: #041026;
@@ -1831,12 +1831,12 @@ QPushButton#SimpleHeaderPrimary {
 
 QPushButton#SimpleHeaderPrimary:hover {
     background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
-                                stop:0 #66BEFF, stop:1 #3D8DFF);
+                                stop:0 #8AD2FF, stop:1 #62A6FF);
 }
 
 QPushButton#SimpleHeaderPrimary:pressed {
-    background: #2B74E6;
-    border-color: #2B74E6;
+    background: #3D8DFF;
+    border-color: #3D8DFF;
 }
 
 /* The empty library: what to do first, with the header's own primary button. */
