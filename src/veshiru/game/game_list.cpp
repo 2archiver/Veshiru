@@ -21,8 +21,10 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QList>
+#include <QLinearGradient>
 #include <QListView>
 #include <QMenu>
+#include <QPainter>
 #include <QScrollBar>
 #include <QScroller>
 #include <QScrollerProperties>
@@ -46,11 +48,11 @@
 #include "qt_common/game_list/model.h"
 #include "qt_common/qt_common.h"
 #include "qt_common/util/game.h"
-#include "veshiru/game/carousel.h"
 #include "veshiru/game/common.h"
 #include "veshiru/game/game_grid.h"
 #include "veshiru/game/game_list.h"
 #include "veshiru/game/game_tree.h"
+#include "veshiru/game/home_view.h"
 #include "veshiru/game/search_field.h"
 #include "veshiru/main_window.h"
 #include "veshiru/shader_warm_dialog.h"
@@ -77,7 +79,9 @@ GameList::GameList(FileSys::VirtualFilesystem vfs_, FileSys::ManualContentProvid
     search_field = new GameListSearchField(this);
     layout->addWidget(search_field);
 
-    controller_navigation = new ControllerNavigation(system.HIDCore(), this);
+    // With the HOME Menu's extra buttons: X opens a game's options, Y its favorite mark, and L
+    // and R skip through the home screen's row.
+    controller_navigation = new ControllerNavigation(system.HIDCore(), this, true);
 
     SetupScrollAnimation();
 
@@ -87,8 +91,14 @@ GameList::GameList(FileSys::VirtualFilesystem vfs_, FileSys::ManualContentProvid
     connect(grid_view, &QListView::activated, this, &GameList::ValidateEntry);
     connect(grid_view, &QListView::customContextMenuRequested, this, &GameList::PopupContextMenu);
 
-    connect(carousel_view, &QListView::activated, this, &GameList::ValidateEntry);
-    connect(carousel_view, &QListView::customContextMenuRequested, this, &GameList::PopupContextMenu);
+    connect(home_view, &HomeView::Activated, this, &GameList::ValidateEntry);
+    connect(home_view, &HomeView::MenuRequested, this, &GameList::PopupMenuFor);
+    connect(home_view, &HomeView::FavoriteRequested, this, [this](u64 program_id) {
+        if (program_id != 0) {
+            ToggleFavorite(program_id);
+            home_view->Rebuild();
+        }
+    });
 
     connect(controller_navigation, &ControllerNavigation::TriggerKeyboardEvent, this,
             [this](Qt::Key key) {
@@ -96,6 +106,20 @@ GameList::GameList(FileSys::VirtualFilesystem vfs_, FileSys::ManualContentProvid
                     return;
                 }
                 if (!this->isActiveWindow()) {
+                    return;
+                }
+                if (IsHomeMode()) {
+                    // Queued like the lists' key events: this runs inside the controller's
+                    // callback with its lock held, and starting a game reloads the input, which
+                    // takes that lock again (found by Satsuma, gitlab.com/FilDev/Satsuma).
+                    QMetaObject::invokeMethod(
+                        home_view, [this, key] { home_view->HandleKey(key); },
+                        Qt::QueuedConnection);
+                    return;
+                }
+                // The lists would search for a game whose name starts with one of these.
+                if (key == Qt::Key_X || key == Qt::Key_Y || key == Qt::Key_T || key == Qt::Key_F ||
+                    key == Qt::Key_BracketLeft || key == Qt::Key_BracketRight) {
                     return;
                 }
                 QKeyEvent* event = new QKeyEvent(QEvent::KeyPress, key, Qt::NoModifier);
@@ -133,11 +157,11 @@ GameList::~GameList() {
 void GameList::SetupViews() {
     tree_view = new GameTree(this);
     grid_view = new GameGrid(this);
-    carousel_view = new GameCarousel(this);
+    home_view = new HomeView(item_model, this);
+    home_view->hide();
 
     tree_view->SetModel(item_model);
     grid_view->SetModel(item_model);
-    carousel_view->SetModel(item_model);
 }
 
 QString GameList::GetLastFilterResultItem() const {
@@ -163,8 +187,22 @@ void GameList::ClearFilter() {
 }
 
 void GameList::SetFilterFocus() {
-    if (item_model->rowCount() > 0) {
+    if (IsHomeMode()) {
+        FocusLibrary();
+    } else if (item_model->rowCount() > 0) {
         search_field->setFocus();
+    }
+}
+
+bool GameList::IsHomeMode() const {
+    return game_list_mode == Settings::GameListMode::CarouselView;
+}
+
+void GameList::FocusLibrary() {
+    if (IsHomeMode()) {
+        home_view->setFocus(Qt::OtherFocusReason);
+    } else {
+        m_currentView->setFocus(Qt::OtherFocusReason);
     }
 }
 
@@ -192,8 +230,7 @@ void GameList::OnPopulate() {
         grid_view->UpdateIconSize();
         break;
     case Settings::GameListMode::CarouselView:
-        carousel_view->UpdateIconSize();
-        break;
+        break; // The home screen sizes its cards from the window
     }
 }
 
@@ -248,7 +285,8 @@ void GameList::ResetViewMode() {
 
         break;
     case Settings::GameListMode::CarouselView:
-        m_currentView = carousel_view;
+        // The grid stays the model's view (flat rows, the filter), without being shown.
+        m_currentView = grid_view;
         newTreeMode = false;
 
         break;
@@ -256,17 +294,24 @@ void GameList::ResetViewMode() {
 
     tree_view->setVisible(false);
     grid_view->setVisible(false);
-    carousel_view->setVisible(false);
+    home_view->setVisible(false);
 
     tree_view->setEnabled(false);
     grid_view->setEnabled(false);
-    carousel_view->setEnabled(false);
 
-    m_currentView->setVisible(true);
+    m_currentView->setVisible(!IsHomeMode());
     // MainWindow switches the view right after starting the first populate; keep it disabled
     // until that finishes, as OnPopulate does for every other populate.
     m_currentView->setEnabled(!m_populating);
     layout->insertWidget(0, m_currentView);
+    layout->removeWidget(home_view);
+    if (IsHomeMode()) {
+        layout->insertWidget(0, home_view);
+        home_view->show();
+        home_view->SetFilter(search_field != nullptr ? search_field->filterText().toLower()
+                                                     : QString{});
+        home_view->Rebuild();
+    }
 
     auto view = m_currentView->viewport();
     view->installEventFilter(this);
@@ -302,8 +347,8 @@ void GameList::OnTextChanged(const QString& new_text) {
     } else {
         // Row-hidden state belongs to the view, so the visible flat view is the one to filter.
         // Each flat view keeps its own; filtering only one left the others showing every game.
-        if (game_list_mode == Settings::GameListMode::CarouselView) {
-            carousel_view->ApplyFilter(edit_filter_text, item_model);
+        if (IsHomeMode()) {
+            home_view->SetFilter(edit_filter_text);
         } else {
             grid_view->ApplyFilter(edit_filter_text, item_model);
         }
@@ -403,8 +448,9 @@ void GameList::OnPopulatingCompleted(const QStringList& watch_list) {
     }
 
     search_field->setFilterResult(children_total, children_total);
-    if (children_total > 0) {
-        search_field->setFocus();
+    // Not away from someone typing in the header's search box.
+    if (children_total > 0 && qobject_cast<QLineEdit*>(QApplication::focusWidget()) == nullptr) {
+        SetFilterFocus();
     }
 
     // TODO: carousel/grid impl.
@@ -417,6 +463,10 @@ void GameList::OnPopulatingCompleted(const QStringList& watch_list) {
         OnTextChanged(search_field->filterText());
     }
 
+
+    if (IsHomeMode()) {
+        home_view->Rebuild();
+    }
 
     emit PopulatingCompleted();
 }
@@ -435,8 +485,7 @@ void GameList::UpdateIconSizes() {
         grid_view->UpdateIconSize();
         break;
     case Settings::GameListMode::CarouselView:
-        carousel_view->UpdateIconSize();
-        break;
+        break; // The home screen sizes its cards from the window
     case Settings::GameListMode::TreeView:
         break;
     }
@@ -493,7 +542,11 @@ void GameList::ToggleFavorite(u64 program_id) {
 }
 
 void GameList::PopupContextMenu(const QPoint& menu_location) {
-    QModelIndex item = m_currentView->indexAt(menu_location);
+    PopupMenuFor(m_currentView->indexAt(menu_location),
+                 m_currentView->viewport()->mapToGlobal(menu_location));
+}
+
+void GameList::PopupMenuFor(const QModelIndex& item, const QPoint& global_position) {
     if (!item.isValid()) {
         if (m_isTreeMode)
             return;
@@ -503,7 +556,7 @@ void GameList::PopupContextMenu(const QPoint& menu_location) {
         addGameDirAction->setIcon(MenuIcon("plus"));
 
         connect(addGameDirAction, &QAction::triggered, this, &GameList::AddDirectory);
-        blank_menu.exec(m_currentView->viewport()->mapToGlobal(menu_location));
+        blank_menu.exec(global_position);
         return;
     }
 
@@ -529,7 +582,7 @@ void GameList::PopupContextMenu(const QPoint& menu_location) {
     default:
         break;
     }
-    context_menu.exec(m_currentView->viewport()->mapToGlobal(menu_location));
+    context_menu.exec(global_position);
 }
 
 void GameList::SetReportableProgramId(u64 program_id) {
@@ -985,9 +1038,6 @@ void GameList::SetupScrollAnimation() {
 
     setup(vertical_scroll, grid_view->verticalScrollBar());
     setup(horizontal_scroll, grid_view->horizontalScrollBar());
-
-    setup(vertical_scroll, carousel_view->verticalScrollBar());
-    setup(horizontal_scroll, carousel_view->horizontalScrollBar());
 }
 
 bool GameList::eventFilter(QObject* obj, QEvent* event) {
@@ -1050,30 +1100,44 @@ bool GameList::eventFilter(QObject* obj, QEvent* event) {
         return true;
     }
 
-    if (obj == carousel_view->viewport() && event->type() == QEvent::Resize) {
-        carousel_view->UpdateIconSize();
-        return true;
-    }
-
     return QWidget::eventFilter(obj, event);
 }
 
 GameListPlaceholder::GameListPlaceholder(MainWindow* parent) : QWidget{parent} {
+    setObjectName(QStringLiteral("GameListPlaceholder"));
     layout = new QVBoxLayout;
     image = new QLabel;
+    title = new QLabel;
     text = new QLabel;
+    button = new QPushButton;
+    title->setObjectName(QStringLiteral("PlaceholderTitle"));
+    text->setObjectName(QStringLiteral("PlaceholderText"));
+    button->setObjectName(QStringLiteral("SimpleHeaderPrimary"));
+    button->setCursor(Qt::PointingHandCursor);
+    button->setMinimumWidth(180);
+    connect(button, &QPushButton::clicked, this, &GameListPlaceholder::AddDirectory);
+
     layout->setAlignment(Qt::AlignCenter);
-    image->setPixmap(QIcon::fromTheme(QStringLiteral("plus_folder")).pixmap(200));
+    layout->setSpacing(10);
+    image->setPixmap(QIcon(QStringLiteral(":/icons/default/256x256/veshiru.png")).pixmap(112));
+    for (QLabel* const label : {image, title, text}) {
+        label->setAlignment(Qt::AlignHCenter);
+    }
+    QFont font = title->font();
+    font.setPointSize(22);
+    font.setBold(true);
+    title->setFont(font);
+    font = text->font();
+    font.setPointSize(11);
+    text->setFont(font);
 
     RetranslateUI();
-    QFont font = text->font();
-    font.setPointSize(20);
-    text->setFont(font);
-    text->setAlignment(Qt::AlignHCenter);
-    image->setAlignment(Qt::AlignHCenter);
-
     layout->addWidget(image);
+    layout->addSpacing(8);
+    layout->addWidget(title);
     layout->addWidget(text);
+    layout->addSpacing(12);
+    layout->addWidget(button, 0, Qt::AlignHCenter);
     setLayout(layout);
 }
 
@@ -1091,6 +1155,21 @@ void GameListPlaceholder::changeEvent(QEvent* event) {
     QWidget::changeEvent(event);
 }
 
+void GameListPlaceholder::paintEvent(QPaintEvent*) {
+    // The home screen's backdrop, before there is a game to light it. Other themes keep theirs.
+    if (UISettings::values.theme != std::string("veshiru")) {
+        return;
+    }
+    QPainter painter(this);
+    QLinearGradient shade(0, 0, 0, height());
+    shade.setColorAt(0.0, QColor(0x07, 0x12, 0x2b));
+    shade.setColorAt(0.45, QColor(0x0b, 0x22, 0x5c));
+    shade.setColorAt(1.0, QColor(0x05, 0x0b, 0x1c));
+    painter.fillRect(rect(), shade);
+}
+
 void GameListPlaceholder::RetranslateUI() {
-    text->setText(tr("Double-click to add a new folder to the game list"));
+    title->setText(tr("Add your games"));
+    text->setText(tr("Choose the folder your games are in. You can add more folders later."));
+    button->setText(tr("Add Folder"));
 }

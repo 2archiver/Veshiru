@@ -1,20 +1,29 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <algorithm>
+#include <cmath>
+
 #include <QPainter>
 #include <QPainterPath>
 #include "game_card.h"
 #include "qt_common/config/uisettings.h"
 #include "qt_common/game_list/game_list_p.h"
+#include "veshiru/game/moving_outline.h"
 
 GameCard::GameCard(QObject* parent) : QStyledItemDelegate{parent} {
     setObjectName("GameCard");
+    m_clock.start();
 }
 
 void GameCard::paint(QPainter* painter, const QStyleOptionViewItem& option,
                      const QModelIndex& index) const {
     if (!index.isValid())
         return;
+    if (UISettings::values.theme == "veshiru") {
+        paintVeshiru(painter, option, index);
+        return;
+    }
 
     painter->save();
     painter->setRenderHint(QPainter::Antialiasing);
@@ -24,48 +33,25 @@ void GameCard::paint(QPainter* painter, const QStyleOptionViewItem& option,
     const QRect cardRect = getCardRect(option, index);
 
     QPalette palette = option.palette;
-    const bool veshiru_theme = UISettings::values.theme == "veshiru";
-    QColor backgroundColor =
-        veshiru_theme ? QColor(0x0c, 0x17, 0x29) : palette.alternateBase().color();
-    QColor borderColor = veshiru_theme ? QColor(0x18, 0x2a, 0x44) : palette.mid().color();
-    QColor textColor = veshiru_theme ? QColor(0xf1, 0xf6, 0xfd) : palette.text().color();
+    QColor backgroundColor = palette.alternateBase().color();
+    QColor borderColor = palette.mid().color();
+    QColor textColor = palette.text().color();
     qreal borderWidth = 1.0;
 
     // highlight on select or hover
     if (option.state & QStyle::State_Selected) {
-        backgroundColor = veshiru_theme ? QColor(0x1b, 0x34, 0x59)
-                                        : palette.highlight().color().darker(140);
-        borderColor = veshiru_theme ? QColor(0x3d, 0x8d, 0xff) : palette.highlight().color();
+        backgroundColor = palette.highlight().color().darker(140);
+        borderColor = palette.highlight().color();
         textColor = Qt::white;
         borderWidth = 2.0;
     } else if (option.state & QStyle::State_MouseOver) {
-        backgroundColor =
-            veshiru_theme ? QColor(0x14, 0x23, 0x38) : backgroundColor.lighter(115);
-        borderColor = veshiru_theme ? QColor(0x2e, 0x4c, 0x75) : borderColor.lighter(130);
+        backgroundColor = backgroundColor.lighter(115);
+        borderColor = borderColor.lighter(130);
     }
 
     const QRectF card_f = QRectF(cardRect).adjusted(0.5, 0.5, -0.5, -0.5);
-    const bool selected = option.state & QStyle::State_Selected;
-    if (veshiru_theme && selected) {
-        // The same glow as the HOME Menu's selection ring, still here because list views do
-        // not animate: a soft halo and a royal-to-sky blue outline from the app icon.
-        QColor halo(92, 216, 255);
-        for (int pass = 3; pass >= 1; --pass) {
-            halo.setAlpha(18);
-            painter->setBrush(Qt::NoBrush);
-            painter->setPen(QPen(halo, 2.0 + pass * 2.5));
-            painter->drawRoundedRect(card_f, cardCornerRadius, cardCornerRadius);
-        }
-        QLinearGradient outline(card_f.topLeft(), card_f.bottomRight());
-        outline.setColorAt(0.0, QColor(108, 196, 255));
-        outline.setColorAt(0.5, QColor(61, 141, 255));
-        outline.setColorAt(1.0, QColor(150, 236, 255));
-        painter->setBrush(backgroundColor);
-        painter->setPen(QPen(QBrush(outline), 2.0));
-    } else {
-        painter->setBrush(backgroundColor);
-        painter->setPen(QPen(borderColor, borderWidth));
-    }
+    painter->setBrush(backgroundColor);
+    painter->setPen(QPen(borderColor, borderWidth));
     painter->drawRoundedRect(card_f, cardCornerRadius, cardCornerRadius);
 
     const u32 icon_size = UISettings::values.game_cover_size.GetValue();
@@ -121,6 +107,93 @@ void GameCard::paint(QPainter* painter, const QStyleOptionViewItem& option,
     painter->restore();
 }
 
+void GameCard::paintVeshiru(QPainter* painter, const QStyleOptionViewItem& option,
+                            const QModelIndex& index) const {
+    painter->save();
+    painter->setRenderHint(QPainter::Antialiasing);
+    painter->setRenderHint(QPainter::SmoothPixmapTransform);
+
+    const bool selected = option.state & QStyle::State_Selected;
+    const bool hovered = option.state & QStyle::State_MouseOver;
+    // Room around the card for the outline
+    const QRectF card = QRectF(getCardRect(option, index)).adjusted(4, 4, -4, -4);
+    constexpr qreal inset = 8;
+    constexpr qreal radius = 16;
+
+    if (selected || hovered) {
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(selected ? QColor(0x15, 0x37, 0x82) : QColor(0x0f, 0x22, 0x50));
+        painter->drawRoundedRect(card, radius, radius);
+    }
+
+    const bool show_name = UISettings::values.show_game_name.GetValue();
+    const qreal icon_size = UISettings::values.game_cover_size.GetValue();
+    const QPixmap pixmap = index.data(Qt::DecorationRole).value<QPixmap>();
+    qreal text_top = card.top() + inset;
+    if (icon_size > 0 && !pixmap.isNull()) {
+        const qreal side = std::min(card.width() - 2 * inset, icon_size);
+        const QRectF cover(card.left() + (card.width() - side) / 2, card.top() + inset, side, side);
+        QPainterPath clip;
+        clip.addRoundedRect(cover, 12, 12);
+        painter->save();
+        painter->setClipPath(clip);
+        painter->fillRect(cover, QColor(0x0f, 0x22, 0x50));
+        QSizeF scaled = pixmap.deviceIndependentSize();
+        scaled.scale(cover.size(), Qt::KeepAspectRatio);
+        QRectF target(QPointF(0, 0), scaled);
+        target.moveCenter(cover.center());
+        painter->drawPixmap(target, pixmap, QRectF(pixmap.rect()));
+        painter->restore();
+        painter->setBrush(Qt::NoBrush);
+        painter->setPen(QPen(QColor(0x96, 0xc3, 0xff, 50), 1));
+        painter->drawRoundedRect(cover.adjusted(0.5, 0.5, -0.5, -0.5), 12, 12);
+
+        const u64 program_id = index.data(GameListItemPath::ProgramIdRole).toULongLong();
+        if (program_id != 0 && UISettings::values.favorited_ids.contains(program_id)) {
+            const QRectF badge(cover.right() - 30, cover.top() + 8, 22, 22);
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(QColor(0x06, 0x10, 0x28, 210));
+            painter->drawEllipse(badge);
+            painter->drawPixmap(badge.adjusted(3, 3, -3, -3).toRect(),
+                                QPixmap(QStringLiteral(":/veshiru/icons/star_accent@2x.png")));
+        }
+        text_top = cover.bottom() + 8;
+    }
+
+    if (show_name || icon_size == 0) {
+        const QRectF text(card.left() + inset + 2, text_top, card.width() - 2 * inset - 4,
+                          card.bottom() - text_top - 4);
+        QFont font = option.font;
+        font.setPixelSize(std::clamp(static_cast<int>(icon_size * 0.085), 12, 17));
+        font.setWeight(QFont::DemiBold);
+        painter->setFont(font);
+        painter->setPen(selected ? QColor(0xff, 0xff, 0xff) : QColor(0xdc, 0xe8, 0xfa));
+        const QString title =
+            index.data(Qt::DisplayRole).toString().section(QLatin1Char('\n'), 0, 0);
+        const QFontMetrics metrics(font);
+        const int lines = std::max(1, static_cast<int>(text.height()) / metrics.lineSpacing());
+        // Wrapped text has no elision of its own: shorten a name that needs more lines than fit.
+        QString shown = title;
+        const auto fits = [&](const QString& candidate) {
+            return metrics
+                       .boundingRect(QRect(0, 0, static_cast<int>(text.width()), 10000),
+                                     Qt::AlignLeft | Qt::TextWordWrap, candidate)
+                       .height() <= lines * metrics.lineSpacing() + 1;
+        };
+        while (!fits(shown) && shown.size() > 4) {
+            shown = shown.left(shown.size() - 4).trimmed() + QStringLiteral("…");
+        }
+        painter->drawText(text, Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap, shown);
+    }
+
+    if (selected) {
+        const qreal turn = static_cast<qreal>(m_clock.elapsed() % Veshiru::MovingOutlinePeriod) /
+                           Veshiru::MovingOutlinePeriod;
+        Veshiru::PaintMovingOutline(*painter, card.adjusted(1, 1, -1, -1), radius, 3, turn, 3);
+    }
+    painter->restore();
+}
+
 QRect GameCard::getCardRect(const QStyleOptionViewItem& option, const QModelIndex& index) const {
     const int cell_width = option.rect.width();
 
@@ -146,7 +219,7 @@ QRect GameCard::getCardRect(const QStyleOptionViewItem& option, const QModelInde
         card_top = option.rect.top() + cardMargin;
         card_height = option.rect.height() - cardMargin - 1;
     } else {
-        // carousel mode
+        // one row
         card_left = option.rect.left() + cardMargin + 4;
 
         // the delegate itself takes up the full height, but the card itself

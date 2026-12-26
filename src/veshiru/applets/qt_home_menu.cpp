@@ -106,48 +106,22 @@ Switch2Theme ThemeTokens(bool dark) {
     };
 }
 
-QLinearGradient MakeSwitch2FocusGradient(const QRectF& rect, double phase) {
-    const double shift = 0.08 * std::sin(phase);
-    QLinearGradient grad(rect.topLeft(), rect.bottomRight());
-    grad.setColorAt(0.0, QColor(124, 214, 255));
-    grad.setColorAt(std::clamp(0.46 + shift, 0.2, 0.8), QColor(218, 166, 236));
-    grad.setColorAt(1.0, QColor(44, 122, 248));
-    return grad;
-}
+/// Milliseconds for the focus ring's colors to go around once.
+constexpr qint64 FocusRingPeriod = 2230;
 
-// Veshiru's own selection ring: a rounded outline in the app icon's blue with two bright
-// highlights that chase each other around the tile, drawn over a soft glow.
-void PaintSpinningRing(QPainter& p, const QRectF& rect, qreal radius, double angle_deg, qreal width,
-                       double strength) {
-    const auto with_alpha = [strength](QColor color, int alpha) {
-        color.setAlpha(static_cast<int>(alpha * strength));
-        return color;
-    };
-    QConicalGradient ring(rect.center(), -angle_deg);
-    const QColor base(46, 126, 255);
-    const QColor hot(150, 236, 255);
-    const QColor white(255, 255, 255);
-    ring.setColorAt(0.00, with_alpha(white, 255));
-    ring.setColorAt(0.07, with_alpha(hot, 255));
-    ring.setColorAt(0.18, with_alpha(base, 235));
-    ring.setColorAt(0.42, with_alpha(base, 205));
-    ring.setColorAt(0.50, with_alpha(white, 245));
-    ring.setColorAt(0.57, with_alpha(hot, 240));
-    ring.setColorAt(0.68, with_alpha(base, 235));
-    ring.setColorAt(0.92, with_alpha(base, 205));
-    ring.setColorAt(1.00, with_alpha(white, 255));
-
-    p.save();
-    p.setBrush(Qt::NoBrush);
-    QColor glow = hot;
-    for (int pass = 3; pass >= 1; --pass) {
-        glow.setAlpha(static_cast<int>(22 * strength));
-        p.setPen(QPen(glow, width + pass * width * 1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-        p.drawRoundedRect(rect, radius, radius);
-    }
-    p.setPen(QPen(QBrush(ring), width, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-    p.drawRoundedRect(rect, radius, radius);
-    p.restore();
+/// The colors around whatever has the focus: a game, a dock icon or a button. They turn around
+/// its center with `phase`, in radians.
+QConicalGradient MakeFocusRing(const QRectF& rect, double phase) {
+    QConicalGradient ring(rect.center(), phase * 57.2957795);
+    ring.setColorAt(0.0, QColor(201, 170, 234));
+    ring.setColorAt(0.16, QColor(247, 211, 219));
+    ring.setColorAt(0.32, QColor(233, 183, 223));
+    ring.setColorAt(0.48, QColor(129, 118, 235));
+    ring.setColorAt(0.64, QColor(112, 129, 240));
+    ring.setColorAt(0.78, QColor(202, 250, 245));
+    ring.setColorAt(0.90, QColor(27, 100, 238));
+    ring.setColorAt(1.0, QColor(201, 170, 234));
+    return ring;
 }
 
 QColor CompatColorForProgram(u64 program_id) {
@@ -500,8 +474,10 @@ QtHomeMenuDialog::QtHomeMenuDialog(Core::System& system_, GameListModel* model_,
     }
 
     anim_timer = new QTimer(this);
+    anim_timer->setTimerType(Qt::PreciseTimer);
     anim_timer->setInterval(16);
     connect(anim_timer, &QTimer::timeout, this, &QtHomeMenuDialog::UpdateAnimations);
+    focus_clock.start();
     anim_timer->start();
 
     RefreshProfileBadge();
@@ -1146,12 +1122,9 @@ QPixmap QtHomeMenuDialog::GetScreenshotFull(const QString& file_path) {
 }
 
 void QtHomeMenuDialog::UpdateAnimations() {
-    focus_phase += 0.045;
-    if (focus_phase > 6.2831853) {
-        focus_phase -= 6.2831853;
-    }
-    // One turn of the selection ring every 2.4 seconds at the 16 ms tick.
-    ring_angle = std::fmod(ring_angle + 2.4, 360.0);
+    // By the clock rather than by the tick, so the ring turns at the same speed on a busy PC.
+    focus_phase =
+        static_cast<double>(focus_clock.elapsed() % FocusRingPeriod) / FocusRingPeriod * 6.2831853;
     if (selected_idx != lift_idx || selected_dock_action != lift_dock) {
         lift_idx = selected_idx;
         lift_dock = selected_dock_action;
@@ -1393,26 +1366,25 @@ void QtHomeMenuDialog::PaintTileRow(QPainter& p) {
         if (x + tile_size < -30.0 || x > width() + 30.0) {
             continue;
         }
-        QRectF tile(x, row_y, tile_size, tile_size);
+        const QRectF tile(x, row_y, tile_size, tile_size);
 
         if (i < game_count) {
             const bool is_selected = (i == selected_idx && selected_dock_action < 0);
             const bool is_hovered = (i == hovered_tile_idx && !is_selected);
-            // The focused tile eases up to 5% larger; ease-out cubic.
-            const double lift = is_selected ? 1.0 - std::pow(1.0 - select_lift, 3.0) : 0.0;
-            if (lift > 0.0) {
-                const qreal grow = tile_size * 0.05 * lift * 0.5;
-                tile.adjust(-grow, -grow, grow, grow);
-            }
             const auto art = GetArtForEntry(all_entries[filtered_indices[i]],
                                             static_cast<int>(tile_size));
             p.drawPixmap(tile, art, art.rect());
 
             if (is_selected) {
-                const qreal ring_pad = std::max(4.0, tile_size * 0.02);
+                const qreal ring_pad = std::max(3.5, tile_size * 0.015);
                 const QRectF ring_rect = tile.adjusted(-ring_pad, -ring_pad, ring_pad, ring_pad);
-                PaintSpinningRing(p, ring_rect, radius + ring_pad, ring_angle,
-                                  std::max(3.0, tile_size * 0.016), 0.55 + 0.45 * lift);
+                const QConicalGradient ring = MakeFocusRing(ring_rect, focus_phase);
+                p.save();
+                p.setOpacity(p.opacity() * (0.35 + 0.65 * select_lift));
+                p.setBrush(Qt::NoBrush);
+                p.setPen(QPen(QBrush(ring), std::max(3.0, tile_size * 0.016)));
+                p.drawRoundedRect(ring_rect, radius + ring_pad, radius + ring_pad);
+                p.restore();
             } else if (is_hovered) {
                 p.setBrush(Qt::NoBrush);
                 p.setPen(QPen(tok.border, 2.0));
@@ -1481,15 +1453,7 @@ void QtHomeMenuDialog::PaintSwitch2Dock(QPainter& p) {
             p.drawEllipse(button.adjusted(-3, -3, 3, 3));
 
             const QRectF ring_rect = button.adjusted(-3.5, -3.5, 3.5, 3.5);
-            QConicalGradient ring(ring_rect.center(), focus_phase * 57.2957795);
-            ring.setColorAt(0.0, QColor(201, 170, 234));
-            ring.setColorAt(0.16, QColor(247, 211, 219));
-            ring.setColorAt(0.32, QColor(233, 183, 223));
-            ring.setColorAt(0.48, QColor(129, 118, 235));
-            ring.setColorAt(0.64, QColor(112, 129, 240));
-            ring.setColorAt(0.78, QColor(202, 250, 245));
-            ring.setColorAt(0.90, QColor(27, 100, 238));
-            ring.setColorAt(1.0, QColor(201, 170, 234));
+            const QConicalGradient ring = MakeFocusRing(ring_rect, focus_phase);
             p.setBrush(Qt::NoBrush);
             p.setPen(QPen(QBrush(ring), std::max<qreal>(2.5, dock_h * 0.038)));
             p.drawEllipse(ring_rect);
@@ -1661,7 +1625,7 @@ void QtHomeMenuDialog::PaintGameSheet(QPainter& p) {
         const bool selected = action_index++ == selected_sheet_action;
         const bool hov = hovered_action == a.action;
         if (selected) {
-            const QLinearGradient ring = MakeSwitch2FocusGradient(br, focus_phase);
+            const QConicalGradient ring = MakeFocusRing(br, focus_phase);
             p.setPen(QPen(QBrush(ring), 2.6));
             p.setBrush(tok.surface_alt);
         } else {
@@ -1848,7 +1812,7 @@ void QtHomeMenuDialog::PaintScreenshotsAlbum(QPainter& p) {
                        Qt::AlignLeft | Qt::AlignVCenter, screenshots[i].date_text);
 
             if (selected) {
-                const QLinearGradient ring = MakeSwitch2FocusGradient(card, focus_phase);
+                const QConicalGradient ring = MakeFocusRing(card, focus_phase);
                 p.setBrush(Qt::NoBrush);
                 p.setPen(QPen(QBrush(ring), 3.0));
                 p.drawRoundedRect(card.adjusted(-2, -2, 2, 2), 14, 14);
@@ -1922,7 +1886,7 @@ void QtHomeMenuDialog::PaintNoticeOverlay(QPainter& p) {
         p.drawText(cfg_btn, Qt::AlignCenter, tr("Configure Input"));
         ui_targets.push_back({cfg_btn, -1, QStringLiteral("notice_configure")});
 
-        const QLinearGradient ring = MakeSwitch2FocusGradient(ok_btn, focus_phase);
+        const QConicalGradient ring = MakeFocusRing(ok_btn, focus_phase);
         p.setPen(QPen(QBrush(ring), 2.4));
         p.setBrush(tok.surface_alt);
         p.drawRoundedRect(ok_btn, 10, 10);
@@ -1931,7 +1895,7 @@ void QtHomeMenuDialog::PaintNoticeOverlay(QPainter& p) {
         ui_targets.push_back({ok_btn, -1, QStringLiteral("notice_close")});
     } else {
         const QRectF ok_btn(card.right() - 128, card.bottom() - 56, 102, 36);
-        const QLinearGradient ring = MakeSwitch2FocusGradient(ok_btn, focus_phase);
+        const QConicalGradient ring = MakeFocusRing(ok_btn, focus_phase);
         p.setPen(QPen(QBrush(ring), 2.4));
         p.setBrush(tok.surface_alt);
         p.drawRoundedRect(ok_btn, 10, 10);

@@ -299,6 +299,10 @@ private:
     void ApplySimpleUi();
     /// Points the header at the current emulation state (library buttons, or Pause and Stop).
     void UpdateSimpleHeader();
+    void InitializeHomeView();
+    /// The home screen has the quick settings itself, so the status bar is only shown over it in
+    /// the classic layout.
+    void UpdateStatusBarVisibility();
 
     void SetDefaultUIGeometry();
     void RestoreUIState();

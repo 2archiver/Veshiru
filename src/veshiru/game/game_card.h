@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <QElapsedTimer>
 #include <QStyledItemDelegate>
 
 /**
@@ -26,7 +27,14 @@ public:
     void setSize(const QSize& newSize, const QSize& contentSize, const int padding, const int columns);
 
 private:
+    /// The Veshiru theme's card: the cover with the name under it, and the home screen's moving
+    /// outline around the selected one.
+    void paintVeshiru(QPainter* painter, const QStyleOptionViewItem& option,
+                      const QModelIndex& index) const;
+
     static constexpr int cardMargin = 8;
+
+    QElapsedTimer m_clock;
 
     QSize m_size;
     QSize m_contentSize;

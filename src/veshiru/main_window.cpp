@@ -53,6 +53,7 @@
 #include "veshiru/recommended_settings_dialog.h"
 #include "veshiru/save_import_dialog.h"
 #include "veshiru/shader_warm_dialog.h"
+#include "veshiru/game/home_view.h"
 #include "veshiru/simple_header.h"
 #include "veshiru/whats_new_dialog.h"
 #include "video_core/shader_warm/shader_warm_builder.h"
@@ -497,6 +498,10 @@ MainWindow::MainWindow(const QStringList& launch_arguments)
         UISettings::values.whats_new_version = WhatsNewDialog::Version;
         UISettings::values.theme =
             UISettings::themes[static_cast<size_t>(UISettings::Theme::VeshiruDark)].second;
+        // The redesign is a new main screen: show it once, whatever view the config had. The
+        // header's switch and View > Game List Mode go back to the grid or the list.
+        UISettings::values.simple_ui = true;
+        UISettings::values.game_list_mode = Settings::GameListMode::CarouselView;
     }
     UpdateUITheme();
 
@@ -510,6 +515,7 @@ MainWindow::MainWindow(const QStringList& launch_arguments)
     InitializeRecentFileMenuActions();
     InitializeHotkeys();
     InitializeSimpleHeader();
+    InitializeHomeView();
 
     SetDefaultUIGeometry();
     RestoreUIState();
@@ -1470,6 +1476,167 @@ void MainWindow::InitializeSimpleHeader() {
     connect(simple_header, &SimpleHeader::PauseRequested, this,
             &MainWindow::OnPauseContinueGame);
     connect(simple_header, &SimpleHeader::StopRequested, this, &MainWindow::OnStopGame);
+    connect(simple_header, &SimpleHeader::ViewRequested, this, [this](SimpleHeader::View view) {
+        switch (view) {
+        case SimpleHeader::View::Home:
+            SetCarouselView();
+            break;
+        case SimpleHeader::View::Grid:
+            SetGridView();
+            break;
+        case SimpleHeader::View::List:
+            SetTreeView();
+            break;
+        }
+    });
+    connect(simple_header, &SimpleHeader::LeaveRequested, this,
+            [this] { game_list->FocusLibrary(); });
+}
+
+void MainWindow::InitializeHomeView() {
+    HomeView* const home = game_list->GetHomeView();
+
+    // A tile whose click opens a menu of a setting's choices, with the current one checked.
+    const auto choices = [this](const QString& caption, const auto& texts, const auto current,
+                                const auto choose) {
+        HomeView::Tile tile;
+        tile.caption = caption;
+        tile.value = [this, &texts, current] {
+            const auto it = texts.find(current());
+            return it == texts.end() ? QString{}
+                                     : ConfigurationShared::TranslateMapText(translator, it->second);
+        };
+        tile.activate = [this, &texts, current, choose](const QRect& anchor) {
+            QMenu menu(this);
+            for (const auto& entry : texts) {
+                QAction* const action = menu.addAction(
+                    ConfigurationShared::TranslateMapText(translator, entry.second));
+                action->setCheckable(true);
+                action->setChecked(entry.first == current());
+                connect(action, &QAction::triggered, this,
+                        [choose, value = entry.first] { choose(value); });
+            }
+            menu.setMinimumWidth(anchor.width());
+            menu.exec(anchor.bottomLeft() + QPoint(0, 6));
+        };
+        return tile;
+    };
+
+    HomeView::Tile mode;
+    mode.caption = tr("Console Mode");
+    mode.value = [this] {
+        return ConfigurationShared::TranslateMapText(
+            translator, ConfigurationShared::use_docked_mode_texts_map
+                            .find(Settings::values.use_docked_mode.GetValue())
+                            ->second);
+    };
+    mode.activate = [this](const QRect&) { OnToggleDockedMode(); };
+
+    HomeView::Tile frame_generation;
+    frame_generation.caption = tr("Frame Generation");
+    frame_generation.value = [this] {
+        if (!Settings::values.frame_gen.GetValue()) {
+            return tr("Off");
+        }
+        return ConfigurationShared::TranslateMapText(
+            translator, ConfigurationShared::frame_gen_type_texts_map
+                            .find(Settings::values.frame_gen_type.GetValue())
+                            ->second);
+    };
+    frame_generation.activate = [this](const QRect& anchor) {
+        const bool enabled = Settings::values.frame_gen.GetValue();
+        QMenu menu(this);
+        QAction* const off = menu.addAction(tr("Off"), this, [this] {
+            Settings::values.frame_gen.SetValue(false);
+            UpdateFrameGenButton();
+        });
+        off->setCheckable(true);
+        off->setChecked(!enabled);
+        for (const auto& [type, text] : ConfigurationShared::frame_gen_type_texts_map) {
+#ifndef EGLANTINE_STREAMLINE
+            // Only builds with NVIDIA Streamline (Windows) have DLSS Frame Generation.
+            if (type == Settings::FrameGenType::NvidiaDlssG) {
+                continue;
+            }
+#endif
+            QAction* const action =
+                menu.addAction(ConfigurationShared::TranslateMapText(translator, text), this,
+                               [this, chosen = type] {
+                                   Settings::values.frame_gen_type.SetValue(chosen);
+                                   Settings::values.frame_gen.SetValue(true);
+                                   UpdateFrameGenButton();
+                               });
+            action->setCheckable(true);
+            action->setChecked(enabled && type == Settings::values.frame_gen_type.GetValue());
+        }
+        menu.setMinimumWidth(anchor.width());
+        menu.exec(anchor.bottomLeft() + QPoint(0, 6));
+    };
+
+    HomeView::Tile volume;
+    volume.caption = tr("Volume");
+    volume.value = [this] {
+        return Settings::values.audio_muted
+                   ? tr("Muted")
+                   : QStringLiteral("%1%").arg(static_cast<int>(Settings::values.volume.GetValue()));
+    };
+    volume.step = [this](int direction) {
+        if (direction < 0) {
+            OnDecreaseVolume();
+        } else {
+            OnIncreaseVolume();
+        }
+    };
+    volume.activate = [this](const QRect& anchor) {
+        UpdateVolumeUI();
+        const int height = std::max(44, volume_popup->sizeHint().height());
+        volume_popup->setGeometry(anchor.left(), anchor.top() - height - 6,
+                                  std::max(anchor.width(), volume_popup->minimumWidth()), height);
+        volume_popup->show();
+        volume_slider->setFocus();
+    };
+
+    std::vector<HomeView::Tile> tiles;
+    tiles.push_back(std::move(mode));
+    tiles.push_back(choices(
+        tr("GPU Accuracy"), ConfigurationShared::gpu_accuracy_texts_map,
+        [] { return Settings::values.gpu_accuracy.GetValue(); },
+        [this](Settings::GpuAccuracy value) {
+            Settings::values.gpu_accuracy.SetValue(value);
+            UpdateGPUAccuracyButton();
+        }));
+    tiles.push_back(choices(
+        tr("Window Filter"), ConfigurationShared::scaling_filter_texts_map,
+        [] { return Settings::values.scaling_filter.GetValue(); },
+        [this](Settings::ScalingFilter value) {
+            Settings::values.scaling_filter.SetValue(value);
+            UpdateFilterText();
+        }));
+    tiles.push_back(choices(
+        tr("Anti-Aliasing"), ConfigurationShared::anti_aliasing_texts_map,
+        [] { return Settings::values.anti_aliasing.GetValue(); },
+        [this](Settings::AntiAliasing value) {
+            Settings::values.anti_aliasing.SetValue(value);
+            UpdateAAText();
+        }));
+    tiles.push_back(std::move(frame_generation));
+    tiles.push_back(std::move(volume));
+    home->SetTiles(std::move(tiles));
+
+    home->SetHeaderHandler([this](int key) {
+        return simple_header_bar->isVisible() && simple_header->HandleKey(key);
+    });
+    connect(home, &HomeView::HeaderRequested, this, [this] {
+        if (simple_header_bar->isVisible()) {
+            simple_header->FocusButtons();
+        }
+    });
+}
+
+void MainWindow::UpdateStatusBarVisibility() {
+    const bool home = UISettings::values.simple_ui.GetValue() && game_list->IsHomeMode() &&
+                      !emulation_running;
+    statusBar()->setVisible(ui->action_Show_Status_Bar->isChecked() && !home);
 }
 
 void MainWindow::ApplySimpleUi() {
@@ -1509,6 +1676,10 @@ void MainWindow::UpdateSimpleHeader() {
     }
     const bool paused = QtCommon::emu_thread == nullptr || !QtCommon::emu_thread->IsRunning();
     simple_header->SetEmulationRunning(emulation_running, emulation_running && paused);
+    // Fullscreen hides the bars, and HideFullscreen puts them back.
+    if (!isFullScreen() && !windowFlags().testFlag(Qt::FramelessWindowHint)) {
+        UpdateStatusBarVisibility();
+    }
 }
 
 void MainWindow::InitializeDebugWidgets() {
@@ -1718,7 +1889,7 @@ void MainWindow::RestoreUIState() {
     game_list->SetFilterVisible(ui->action_Show_Filter_Bar->isChecked());
 
     ui->action_Show_Status_Bar->setChecked(UISettings::values.show_status_bar.GetValue());
-    statusBar()->setVisible(ui->action_Show_Status_Bar->isChecked());
+    UpdateStatusBarVisibility();
 
     ui->action_Show_Performance_Overlay->setChecked(
         UISettings::values.show_perf_overlay.GetValue());
@@ -4149,7 +4320,7 @@ void MainWindow::HideFullscreen() {
             show();
         }
 
-        statusBar()->setVisible(ui->action_Show_Status_Bar->isChecked());
+        UpdateStatusBarVisibility();
         ui->menubar->setVisible(!UISettings::values.simple_ui.GetValue());
         simple_header_bar->setVisible(UISettings::values.simple_ui.GetValue());
     } else {
@@ -4208,7 +4379,10 @@ void MainWindow::ResetWindowSize(u32 width, u32 height) {
     }
     const bool show_status_bar = ui->action_Show_Status_Bar->isChecked();
     const auto status_bar_height = (single_window && show_status_bar) ? statusBar()->height() : 0;
-    const auto menu_bar_height = single_window ? menuBar()->height() : 0;
+    const auto menu_bar_height = !single_window ? 0
+                                 : UISettings::values.simple_ui.GetValue()
+                                     ? simple_header_bar->sizeHint().height()
+                                     : menuBar()->height();
     const auto extra_height = menu_bar_height + status_bar_height;
 
     auto* current_screen = this->screen();
@@ -4261,10 +4435,18 @@ void MainWindow::SetGameListMode(Settings::GameListMode mode) {
     ui->action_Carousel_View->setChecked(mode == Settings::GameListMode::CarouselView);
 
     UISettings::values.game_list_mode = mode;
-    ui->action_Show_Game_Name->setEnabled(mode != Settings::GameListMode::TreeView);
+    ui->action_Show_Game_Name->setEnabled(mode == Settings::GameListMode::GridView);
 
     CheckIconSize();
     game_list->ResetViewMode();
+
+    using View = SimpleHeader::View;
+    simple_header->SetView(mode == Settings::GameListMode::CarouselView ? View::Home
+                           : mode == Settings::GameListMode::GridView   ? View::Grid
+                                                                        : View::List);
+    if (!emulation_running) {
+        UpdateStatusBarVisibility();
+    }
 }
 
 void MainWindow::SetGridView() {
@@ -4388,6 +4570,8 @@ void MainWindow::OpenConfigureDialog(bool select_profiles) {
 
         SetDefaultUIGeometry();
         RestoreUIState();
+        SetGameListMode(UISettings::values.game_list_mode.GetValue());
+        ApplySimpleUi();
     }
     InitializeHotkeys();
 
@@ -4961,6 +5145,12 @@ void MainWindow::OnDataDialog() {
 }
 
 void MainWindow::OnToggleFilterBar() {
+    if (UISettings::values.simple_ui.GetValue()) {
+        // The header's search box stands in for the filter bar, whose own choice stays as it is.
+        ui->action_Show_Filter_Bar->toggle();
+        simple_header->FocusSearch();
+        return;
+    }
     game_list->SetFilterVisible(ui->action_Show_Filter_Bar->isChecked());
     if (ui->action_Show_Filter_Bar->isChecked())
         game_list->SetFilterFocus();
@@ -4969,7 +5159,7 @@ void MainWindow::OnToggleFilterBar() {
 }
 
 void MainWindow::OnToggleStatusBar() {
-    statusBar()->setVisible(ui->action_Show_Status_Bar->isChecked());
+    UpdateStatusBarVisibility();
 }
 
 void MainWindow::OnTogglePerfOverlay() {
@@ -5510,6 +5700,7 @@ void MainWindow::LaunchCustomHomeMenu() {
 
     dialog.exec();
     OnSaveConfig();
+    game_list->GetHomeView()->Rebuild(); // Favorites may have changed
 
     if (!pending_launch_path.isEmpty() && ConfirmChangeGame()) {
         BootGame(pending_launch_path, ApplicationAppletParameters());
@@ -5972,6 +6163,7 @@ void MainWindow::UpdateGPUAccuracyButton() {
         translator, ConfigurationShared::gpu_accuracy_texts_map.find(gpu_accuracy)->second);
     gpu_accuracy_button->setText(gpu_accuracy_text.toUpper());
     gpu_accuracy_button->setChecked(gpu_accuracy != Settings::GpuAccuracy::Low);
+    game_list->GetHomeView()->RefreshTiles();
 }
 
 void MainWindow::UpdateDockedButton() {
@@ -5980,6 +6172,7 @@ void MainWindow::UpdateDockedButton() {
     const QString docked_text = ConfigurationShared::TranslateMapText(
         translator, ConfigurationShared::use_docked_mode_texts_map.find(console_mode)->second);
     dock_status_button->setText(docked_text.toUpper());
+    game_list->GetHomeView()->RefreshTiles();
 }
 
 void MainWindow::UpdateAPIText() {
@@ -6005,6 +6198,7 @@ void MainWindow::UpdateFilterText() {
     const auto filter_text = ConfigurationShared::TranslateMapText(
         translator, ConfigurationShared::scaling_filter_texts_map.find(filter)->second);
     filter_status_button->setText(filter_text.toUpper());
+    game_list->GetHomeView()->RefreshTiles();
 }
 
 void MainWindow::UpdateAAText() {
@@ -6013,6 +6207,7 @@ void MainWindow::UpdateAAText() {
         translator, ConfigurationShared::anti_aliasing_texts_map.find(aa_mode)->second);
     aa_status_button->setText(aa_mode == Settings::AntiAliasing::None ? tr("NO AA")
                                                                       : aa_text.toUpper());
+    game_list->GetHomeView()->RefreshTiles();
 }
 
 #ifdef HAS_RESHADE
@@ -6037,6 +6232,7 @@ void MainWindow::UpdatePostShaderText() {
 
 void MainWindow::UpdateFrameGenButton() {
     const bool enabled = Settings::values.frame_gen.GetValue();
+    game_list->GetHomeView()->RefreshTiles();
     frame_gen_status_button->setChecked(enabled);
     if (!enabled) {
         frame_gen_status_button->setText(tr("NO FG"));
@@ -6147,6 +6343,7 @@ void MainWindow::UpdateFrameGenButton() {
 
 void MainWindow::UpdateVolumeUI() {
     const auto volume_value = static_cast<int>(Settings::values.volume.GetValue());
+    game_list->GetHomeView()->RefreshTiles();
     volume_slider->setValue(volume_value);
     if (Settings::values.audio_muted) {
         volume_button->setChecked(false);
@@ -6330,6 +6527,7 @@ void MainWindow::SetFirmwareVersion() {
         ui->menu_Applets->setEnabled(true);
         ui->menu_Create_Shortcuts->setEnabled(false);
         firmware_label->setVisible(false);
+        game_list->GetHomeView()->SetFooter({});
         return;
     }
 
@@ -6351,6 +6549,7 @@ void MainWindow::SetFirmwareVersion() {
     LOG_INFO(Frontend, "Installed firmware: {}", labeled_version);
 
     firmware_label->setText(QString::fromStdString(labeled_version));
+    game_list->GetHomeView()->SetFooter(tr("Firmware %1").arg(firmware_label->text()));
     firmware_label->setToolTip(QString::fromStdString(display_title));
 }
 
