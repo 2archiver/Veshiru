@@ -69,14 +69,14 @@ WhatsNewDialog::WhatsNewDialog(QWidget* parent) : QDialog(parent) {
     header->addWidget(logo, 0, Qt::AlignTop);
     auto* const titles = new QVBoxLayout;
     titles->setSpacing(3);
-    auto* const title = new QLabel(tr("Veshiru has a new look"));
+    auto* const title = new QLabel(tr("A new home for your games"));
     title->setObjectName(QStringLiteral("WhatsNewTitle"));
     QFont title_font = title->font();
     title_font.setBold(true);
     title_font.setPointSizeF(title_font.pointSizeF() * 1.35);
     title->setFont(title_font);
-    auto* const subtitle =
-        new QLabel(tr("Here is what changed. Menus and shortcuts are where they were."));
+    auto* const subtitle = new QLabel(
+        tr("Veshiru has been redesigned. Your games, saves and settings are where they were."));
     subtitle->setObjectName(QStringLiteral("WhatsNewText"));
     subtitle->setWordWrap(true);
     titles->addWidget(title);
@@ -84,22 +84,23 @@ WhatsNewDialog::WhatsNewDialog(QWidget* parent) : QDialog(parent) {
     header->addLayout(titles, 1);
     body->addLayout(header);
 
-    body->addWidget(Item(QStringLiteral("wand"), tr("Veshiru Blue 3.7 interface"),
-                         tr("A deep-navy interface with electric-blue accents and cyan highlights "
-                            "carried consistently through the game grid, search bar, loading "
-                            "screen, and applets. Older themes remain in Configure > General > UI.")));
-    body->addWidget(Item(QStringLiteral("sliders"), tr("Satsuma game icons & Switch 2 HOME Menu"),
-                         tr("Game icons refresh automatically using Satsuma's artwork handling, "
-                            "and you can enable the optional Switch 2-inspired Home Menu "
-                            "in Configure > System > Applets.")));
-    body->addWidget(Item(QStringLiteral("reset"), tr("Per-game changes are marked"),
-                         tr("In a game's Properties, a setting you changed for that game has an "
-                            "electric-blue outline and a reset button. Settings that follow the "
-                            "global value say \"Use global\".")));
-    body->addWidget(Item(QStringLiteral("gamepad"), tr("Same places as before"),
-                         tr("Configure is in Emulation > Configure (Ctrl+,). Right-click a game "
-                            "and choose Properties for its own settings. Help > What's New in "
-                            "Veshiru shows this again.")));
+    body->addWidget(Item(QStringLiteral("wand"), tr("The home screen"),
+                         tr("Your games sit in one row, last played first. The selected game opens "
+                            "into a wide card with Play, Options and Favorite, lit by the colors "
+                            "of its own cover. Library and List, at the top, are the grid and the "
+                            "table.")));
+    body->addWidget(Item(QStringLiteral("gamepad"), tr("Play it from the couch"),
+                         tr("Everything on the home screen works with a controller or the arrow "
+                            "keys: pick a game, press A to play, or go down to the tiles for "
+                            "docked mode, upscaling, frame generation and volume.")));
+    body->addWidget(Item(QStringLiteral("sliders"), tr("Settings, laid out again"),
+                         tr("The same options on clearer pages. Logs and debugging tools moved "
+                            "from General to a page of their own, Testing, at the end of the "
+                            "list.")));
+    body->addWidget(Item(QStringLiteral("reset"), tr("Prefer the old layout?"),
+                         tr("The menus are under More, at the top right. View > Simple Interface "
+                            "brings back the menu bar and the full status bar. Help > What's New "
+                            "in Veshiru shows this again.")));
     auto* const scroll = new QScrollArea;
     scroll->setFrameShape(QFrame::NoFrame);
     scroll->setWidgetResizable(true);
@@ -132,7 +133,7 @@ WhatsNewDialog::WhatsNewDialog(QWidget* parent) : QDialog(parent) {
 
     ensurePolished();
     ConfigurationShared::FitToScreen(
-        this, QSize(560, body->heightForWidth(560) + footer->sizeHint().height()));
+        this, QSize(600, body->heightForWidth(600) + footer->sizeHint().height()));
 }
 
 WhatsNewDialog::~WhatsNewDialog() = default;

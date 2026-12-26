@@ -11,7 +11,7 @@
    </rect>
   </property>
   <property name="styleSheet">
-   <string notr="true">background-color: #060D18;</string>
+   <string notr="true">background-color: #050C1E;</string>
   </property>
   <layout class="QVBoxLayout">
    <property name="spacing">

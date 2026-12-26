@@ -8,7 +8,7 @@ When reporting issues or finding bugs, we often need backtraces, debug logs, or 
 
 If your bug is related to a graphical issue -- e.g. mismatched colors, vertex explosions, flickering, etc. -- then you are required to include graphical debugging logs in your issue reports.
 
-Graphics Debugging is found in General -> Debug on desktop, and Advanced Settings -> Debug on Android. Android users are all set; however, desktop users may need to install the Vulkan Validation Layers:
+Graphics Debugging is found in Testing -> Debug on desktop, and Advanced Settings -> Debug on Android. Android users are all set; however, desktop users may need to install the Vulkan Validation Layers:
 
 - Windows: Install the [Vulkan SDK](https://vulkan.lunarg.com/sdk/home)
 
@@ -16,7 +16,7 @@ Once Graphics Debugging is enabled, run the problematic game again and continue.
 
 ### Debug Logs
 
-Debug logs can be found in `General -> Debug -> Open Log Location` on desktop, and `Share Debug Logs` on Android. This MUST be included in all bug reports, except for certain UI bugs -- but we still highly recommend them even for UI bugs.
+Debug logs can be found in `Testing -> Debug -> Open Log Location` on desktop, and `Share Debug Logs` on Android. This MUST be included in all bug reports, except for certain UI bugs -- but we still highly recommend them even for UI bugs.
 
 ## Debugging (host code)
 
@@ -31,7 +31,7 @@ Ignoring SIGSEGV when debugging in host:
 
 You must have a GDB that understands aarch64 for the guest. On Windows, use the aarch64 cross GDB that ships with MSYS2 (`pacman -Syu mingw-w64-x86_64-gdb-multiarch`) or a dedicated aarch64 toolchain.
 
-Run `./build/bin/veshiru-cmd -c <path to your config file (see logs where you run Eden normally to see where it is)> -d -g <path to game>`, or `Enable GDB Stub` at General > Debug, then hook up an aarch64-gdb:
+Run `./build/bin/veshiru-cmd -c <path to your config file (see logs where you run Eden normally to see where it is)> -d -g <path to game>`, or `Enable GDB Stub` at Testing > Debug, then hook up an aarch64-gdb:
 
 - `target remote localhost:6543`
 

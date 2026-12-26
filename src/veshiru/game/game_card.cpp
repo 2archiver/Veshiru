@@ -78,7 +78,7 @@ void GameCard::paint(QPainter* painter, const QStyleOptionViewItem& option,
         if (program_id != 0 && UISettings::values.favorited_ids.contains(program_id)) {
             const QRect badge(iconRect.right() - 22, iconRect.top() + 6, 16, 16);
             painter->setPen(Qt::NoPen);
-            painter->setBrush(QColor(0x08, 0x0f, 0x1c, 200));
+            painter->setBrush(QColor(0x08, 0x13, 0x2d, 200));
             painter->drawEllipse(badge.adjusted(-2, -2, 2, 2));
             painter->drawPixmap(badge,
                                 QPixmap(QStringLiteral(":/veshiru/icons/star_accent@2x.png")));

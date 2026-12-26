@@ -95,7 +95,9 @@ hardware.
 
 Veshiru inherits the work of the Eglantine, Lichii, Nemyu, Eden, yuzu and Sudachi projects and
 their contributors, including Eglantine's developer Camille LaVey, SmileyTatsu's GTX 1650
-ASTC/memory work, zortos293's Lichii compatibility work and UesleiDev's Nemyu NUP/interface work.
+ASTC/memory work, zortos293's Lichii compatibility work and UesleiDev's Nemyu NUP/interface work. The home screen is
+inspired by [Satsuma](https://gitlab.com/FilDev/Satsuma) by FilDev (GPL-3.0), whose controller
+button-name detection it adapts.
 The optional **Open-Frame-Gen** Vulkan neural optical-flow frame generator adapts `NanoModel` and
 pretrained weights from [Deadly-pro/Open-Frame-gen](https://github.com/Deadly-pro/Open-Frame-gen)
 (`Copyright (c) 2026 Prithivi Nair, Prajwal R, Madhav S, Rashmi N Ugarakhod`, MIT License).

@@ -10,7 +10,6 @@
 #include <algorithm>
 #include <array>
 #include <memory>
-#include <tuple>
 #include <QScrollArea>
 #include "common/logging.h"
 #include "common/settings.h"
@@ -167,7 +166,7 @@ ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
 
     ui->selectorList->setFixedWidth(std::max(184, ui->selectorList->sizeHintForColumn(0) +
                                                       2 * ui->selectorList->frameWidth() + 32));
-    ConfigurationShared::FitToScreen(this, QSize(1040, 760));
+    ConfigurationShared::FitToScreen(this, QSize(1160, 800));
     ui->selectorList->setCurrentRow(0);
 
     // Selects the leftmost button on the bottom bar (Cancel as of writing)
@@ -235,34 +234,55 @@ void ConfigureDialog::HandleApplyButtonClicked() {
 
 Q_DECLARE_METATYPE(QList<QWidget*>);
 
+/// Where a sidebar entry keeps the line shown under the open page's name.
+static constexpr int PageTextRole = Qt::UserRole + 1;
+
 void ConfigureDialog::PopulateSelectionList() {
-    const std::array<std::tuple<QString, const char*, QList<QWidget*>>, 7> items{
-        {{tr("General"),
-          "sliders",
-          {general_tab.get(), hotkeys_tab.get(), ui_tab.get(), web_tab.get(), debug_tab_tab.get()}},
-         {tr("System"),
-          "system",
-          {system_tab.get(), profile_tab.get(), network_tab.get(), filesystem_tab.get(),
-           applets_tab.get()}},
-         {tr("CPU"), "cpu", {cpu_tab.get()}},
-         {tr("Graphics"),
-          "monitor",
-          {graphics_tab.get(), graphics_advanced_tab.get(), graphics_extensions_tab.get(),
-           frame_gen_tab.get()}},
-         {tr("Performance"),
-          "layers",
-          {performance_gpu_tab.get(), performance_shaders_tab.get(), performance_ram_tab.get()}},
-         {tr("Audio"), "audio", {audio_tab.get()}},
-         {tr("Controls"), "gamepad", input_tab->GetSubTabs()}},
+    struct Page {
+        QString name;
+        const char* icon;
+        QString text;
+        QList<QWidget*> tabs;
     };
+    const std::array<Page, 8> items{{
+        {tr("General"),
+         "sliders",
+         tr("Everyday options, shortcuts, the game list and updates."),
+         {general_tab.get(), hotkeys_tab.get(), ui_tab.get(), web_tab.get()}},
+        {tr("System"),
+         "system",
+         tr("The console itself: language, region, profiles, network and storage."),
+         {system_tab.get(), profile_tab.get(), network_tab.get(), filesystem_tab.get(),
+          applets_tab.get()}},
+        {tr("CPU"), "cpu", tr("How the console's processor is emulated."), {cpu_tab.get()}},
+        {tr("Graphics"),
+         "monitor",
+         tr("Resolution, scaling, frame pacing and generated frames."),
+         {graphics_tab.get(), graphics_advanced_tab.get(), graphics_extensions_tab.get(),
+          frame_gen_tab.get()}},
+        {tr("Performance"),
+         "layers",
+         tr("Your graphics card, shader building and memory."),
+         {performance_gpu_tab.get(), performance_shaders_tab.get(), performance_ram_tab.get()}},
+        {tr("Audio"), "audio", tr("Output device and volume."), {audio_tab.get()}},
+        {tr("Controls"), "gamepad", tr("Controllers, buttons, motion and vibration."),
+         input_tab->GetSubTabs()},
+        // Last on purpose: tools for testing Veshiru live here, away from the everyday pages.
+        // A new one is a tab in this list.
+        {tr("Testing"),
+         "bug",
+         tr("Tools for testing Veshiru and gathering logs. Playing games needs nothing here."),
+         {debug_tab_tab.get()}},
+    }};
 
     [[maybe_unused]] const QSignalBlocker blocker(ui->selectorList);
 
     ui->selectorList->clear();
-    for (const auto& [name, icon, tabs] : items) {
+    for (const auto& [name, icon, text, tabs] : items) {
         auto* const item =
             new QListWidgetItem(ConfigurationShared::PageIcon(QString::fromLatin1(icon)), name);
         item->setData(Qt::UserRole, QVariant::fromValue(tabs));
+        item->setData(PageTextRole, text);
 
         ui->selectorList->addItem(item);
     }
@@ -270,8 +290,8 @@ void ConfigureDialog::PopulateSelectionList() {
 
 void ConfigureDialog::SelectProfilesTab() {
     for (int row = 0; row < ui->selectorList->count(); ++row) {
-        const auto tabs = qvariant_cast<QList<QWidget*>>(
-            ui->selectorList->item(row)->data(Qt::UserRole));
+        const auto tabs =
+            qvariant_cast<QList<QWidget*>>(ui->selectorList->item(row)->data(Qt::UserRole));
         if (tabs.contains(profile_tab.get())) {
             ui->selectorList->setCurrentRow(row);
             break;
@@ -298,6 +318,9 @@ void ConfigureDialog::UpdateVisibleTabs() {
     }
 
     [[maybe_unused]] const QSignalBlocker blocker(ui->tabWidget);
+
+    ui->configurePageTitle->setText(items[0]->text());
+    ui->configurePageText->setText(items[0]->data(PageTextRole).toString());
 
     ui->tabWidget->clear();
 

@@ -169,8 +169,8 @@ ENUM(GpuUnswizzleChunk, VeryLow, Low, Normal, Medium, High)
 ENUM(TemperatureUnits, Celsius, Fahrenheit)
 ENUM(ExtendedDynamicState, Disabled, EDS1, EDS2, EDS3);
 ENUM(GpuLogLevel, Off, Errors, Standard, Verbose, All)
-// The game library's flat cover modes: Grid View wraps a cover sheet, Carousel View is the
-// single cover row the View > Game List Mode menu offers next to it.
+// The game library's views: the list, the wrapping cover grid, and the home screen (which keeps
+// the name of the carousel it replaced, so saved configs still read).
 ENUM(GameListMode, TreeView, GridView, CarouselView);
 ENUM(SpeedMode, Standard, Turbo, Slow);
 ENUM(FrameGenType, Lsfg, Fsr3, NvidiaDlssG, OpenFrameGen);

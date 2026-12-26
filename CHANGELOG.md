@@ -18,12 +18,31 @@ go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them into a version
   6) it runs on the guest cores' processors instead of wherever the scheduler puts it. Drivers the
   follower does not support (AMD proprietary, MoltenVK, no host query reset) keep it off as before;
   Graphics > Advanced > GPU render thread or `EDEN_NX2_RENDER_FOLLOWER=0` turns it off.
-- **Simple interface, on by default (View > Simple Interface).** One header bar replaces the menu
-  bar and the filter bar: Search games, Open Game, Add Folder, Settings and More, which opens the
-  menu bar's own menus. While a game runs the header shows Pause/Resume and Stop. The status bar
-  keeps docked mode, frame generation, volume and the game's speed; the renderer, GPU accuracy,
-  scaling filter, anti-aliasing, effects, refresh and multiplayer chips return with the classic
-  layout. The library opens as the cover grid by default; a view chosen before stays.
+- **Redesigned interface.** The library opens on a new home screen (`HomeView`, replacing the 4.2
+  carousel): one row of covers, last played first, in which the selected game opens into a wide
+  card with its play time, file details and Play, Options and Favorite. The backdrop takes its
+  color from the selected cover, a blue outline turns around the card, and a row of tiles below
+  changes console mode, GPU accuracy, window filter, anti-aliasing, frame generation and volume.
+  All of it works by mouse, keyboard and controller; the hints show the names of the connected
+  controller's own buttons. The idea of a dark home screen built around a row of large covers with
+  a turning outline comes from FilDev's Satsuma; the layout, the opening card and the drawing code
+  are Veshiru's. Only the outline is redrawn while nothing moves, and nothing is while the window is
+  inactive or a game runs.
+- **One header in place of the menu bar and the filter bar** (View > Simple Interface, on by
+  default): Home, Library and List, Search, Open Game, Add Folder, Settings and More, which opens the
+  menu bar's own menus. While a game runs it shows Pause/Resume and Stop. The full status bar and
+  its renderer, GPU accuracy, filter, anti-aliasing, effects, refresh and multiplayer chips return
+  with the classic layout.
+- **Theme.** `style.qss`, the palette, the cover grid, the loading screen, the empty library and
+  the dialogs share one deeper blue with raised cards, pill tabs and navigation. Settings shows the
+  open page's name and a line about it above its tabs.
+- **Testing page in Settings.** Debug moved from General to a page of its own at the end of the
+  list; other testing tools go there too.
+- **HOME Menu applet.** The colored ring the settings row already had now turns around the
+  selected game as well, in the same colors; the game icon keeps its size and place. It is timed by
+  the clock, so its speed no longer depends on the frame rate.
+- The first start after this update (What's New version 4) turns on Veshiru Blue, the simple
+  interface and the home screen once. Games, folders, saves and every other setting stay.
 
 ### Fixed
 

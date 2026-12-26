@@ -6811,26 +6811,26 @@ static void AdjustLinkColor() {
 // brighter set: every surface and accent is one step lighter and bluer than 2.5's.
 static QPalette VeshiruPalette() {
     QPalette palette;
-    const QColor window(0x08, 0x0f, 0x1c);
-    const QColor surface(0x0c, 0x17, 0x29);
+    const QColor window(0x08, 0x13, 0x2d);
+    const QColor surface(0x0e, 0x1e, 0x45);
     const QColor text(0xf1, 0xf6, 0xfd);
-    const QColor disabled(0x4a, 0x5d, 0x78);
+    const QColor disabled(0x63, 0x79, 0xa6);
     const QColor accent(0x3d, 0x8d, 0xff);
     palette.setColor(QPalette::Window, window);
     palette.setColor(QPalette::WindowText, text);
     palette.setColor(QPalette::Base, window);
-    palette.setColor(QPalette::AlternateBase, QColor(0x0c, 0x17, 0x29));
-    palette.setColor(QPalette::ToolTipBase, QColor(0x12, 0x21, 0x39));
+    palette.setColor(QPalette::AlternateBase, QColor(0x0e, 0x1e, 0x45));
+    palette.setColor(QPalette::ToolTipBase, QColor(0x16, 0x30, 0x64));
     palette.setColor(QPalette::ToolTipText, text);
-    palette.setColor(QPalette::PlaceholderText, QColor(0x74, 0x89, 0xa4));
+    palette.setColor(QPalette::PlaceholderText, QColor(0x8a, 0xa2, 0xce));
     palette.setColor(QPalette::Text, text);
     palette.setColor(QPalette::Button, surface);
     palette.setColor(QPalette::ButtonText, text);
     palette.setColor(QPalette::BrightText, Qt::white);
-    palette.setColor(QPalette::Light, QColor(0x2e, 0x4c, 0x75));
-    palette.setColor(QPalette::Midlight, QColor(0x22, 0x39, 0x5a));
-    palette.setColor(QPalette::Mid, QColor(0x17, 0x2a, 0x45));
-    palette.setColor(QPalette::Dark, QColor(0x05, 0x0b, 0x15));
+    palette.setColor(QPalette::Light, QColor(0x40, 0x68, 0xb0));
+    palette.setColor(QPalette::Midlight, QColor(0x2a, 0x4e, 0x92));
+    palette.setColor(QPalette::Mid, QColor(0x1b, 0x3a, 0x78));
+    palette.setColor(QPalette::Dark, QColor(0x05, 0x0d, 0x22));
     palette.setColor(QPalette::Shadow, Qt::black);
     palette.setColor(QPalette::Highlight, accent);
     palette.setColor(QPalette::HighlightedText, QColor(0x04, 0x10, 0x26));
