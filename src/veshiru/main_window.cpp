@@ -1578,7 +1578,7 @@ void MainWindow::InitializeHomeView() {
 
     HomeView::Tile volume;
     volume.caption = tr("Volume");
-    volume.value = [this] {
+    volume.value = [] {
         return Settings::values.audio_muted
                    ? tr("Muted")
                    : QStringLiteral("%1%").arg(static_cast<int>(Settings::values.volume.GetValue()));
