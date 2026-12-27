@@ -534,7 +534,7 @@ ConfigurePerGame::ConfigurePerGame(QWidget* parent, u64 title_id_, const std::st
     LoadConfiguration();
     info_area->setMinimumWidth(ui->gameInfo->sizeHint().width() +
                                info_area->verticalScrollBar()->sizeHint().width());
-    ConfigurationShared::FitToScreen(this, QSize(1040, 760));
+    ConfigurationShared::FitToScreen(this, QSize(1240, 800));
 }
 
 ConfigurePerGame::~ConfigurePerGame() {

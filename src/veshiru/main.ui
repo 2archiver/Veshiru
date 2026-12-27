@@ -666,7 +666,7 @@
     <bool>true</bool>
    </property>
    <property name="text">
-    <string>&amp;Carousel View</string>
+    <string>&amp;Home Screen</string>
    </property>
   </action>
  </widget>

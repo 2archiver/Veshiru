@@ -41,7 +41,7 @@ class MainWindow;
 enum class AmLaunchType;
 enum class StartGameType;
 
-class GameCarousel;
+class HomeView;
 
 class QAbstractItemView;
 namespace Core {
@@ -93,6 +93,15 @@ public:
     void UnloadController();
 
     void ResetViewMode();
+
+    /// The home screen, which stands in for the list views in that mode (GameListMode's
+    /// CarouselView, the name saved in configs).
+    HomeView* GetHomeView() const {
+        return home_view;
+    }
+    bool IsHomeMode() const;
+    /// Gives the keyboard and the controller back to the home screen or the list.
+    void FocusLibrary();
 
 public slots:
     void SetNupConversionRunning(bool running);
@@ -153,6 +162,7 @@ private:
     void ToggleFavorite(u64 program_id);
 
     void PopupContextMenu(const QPoint& menu_location);
+    void PopupMenuFor(const QModelIndex& item, const QPoint& global_position);
     void AddGamePopup(QMenu& context_menu, u64 program_id, const std::string& path);
     void AddCustomDirPopup(QMenu& context_menu, QModelIndex selected);
     void AddPermDirPopup(QMenu& context_menu, QModelIndex selected);
@@ -172,7 +182,7 @@ private:
 
     GameTree* tree_view = nullptr;
     GameGrid* grid_view = nullptr;
-    GameCarousel* carousel_view = nullptr;
+    HomeView* home_view = nullptr;
     GameListModel* item_model = nullptr;
     Settings::GameListMode game_list_mode;
 
@@ -210,9 +220,12 @@ protected:
 
 private:
     void changeEvent(QEvent* event) override;
+    void paintEvent(QPaintEvent* event) override;
     void RetranslateUI();
 
     QVBoxLayout* layout = nullptr;
     QLabel* image = nullptr;
+    QLabel* title = nullptr;
     QLabel* text = nullptr;
+    QPushButton* button = nullptr;
 };

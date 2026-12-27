@@ -3,6 +3,7 @@
 
 #include <QScroller>
 #include <QScrollerProperties>
+#include <QTimer>
 
 #include "qt_common/config/uisettings.h"
 #include "qt_common/game_list/model.h"
@@ -31,6 +32,26 @@ GameGrid::GameGrid(QWidget* parent) : QListView{parent} {
     setTextElideMode(Qt::ElideRight);
     setFlow(QListView::LeftToRight);
     setWrapping(true);
+
+    m_outlineTimer = new QTimer(this);
+    m_outlineTimer->setTimerType(Qt::PreciseTimer);
+    m_outlineTimer->setInterval(33);
+    connect(m_outlineTimer, &QTimer::timeout, this, [this] {
+        const QModelIndex current = currentIndex();
+        if (current.isValid() && isActiveWindow() && UISettings::values.theme == "veshiru") {
+            viewport()->update(visualRect(current));
+        }
+    });
+}
+
+void GameGrid::showEvent(QShowEvent* event) {
+    QListView::showEvent(event);
+    m_outlineTimer->start();
+}
+
+void GameGrid::hideEvent(QHideEvent* event) {
+    QListView::hideEvent(event);
+    m_outlineTimer->stop();
 }
 
 void GameGrid::SetModel(GameListModel* model) {
@@ -82,6 +103,12 @@ void GameGrid::UpdateIconSize() {
     } else {
         widthMargin = 24;
         heightMargin = 24;
+    }
+
+    if (UISettings::values.theme == "veshiru" && icon_size > 0) {
+        // Cover and name only, without the other themes' wide card around them.
+        widthMargin = 36;
+        heightMargin = UISettings::values.show_game_name ? 78 : 34;
     }
 
     const int view_width = viewport()->width();

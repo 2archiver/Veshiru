@@ -275,7 +275,9 @@ add_executable(veshiru
     render/performance_overlay.h render/performance_overlay.cpp
     updater/update_dialog.h updater/update_dialog.cpp updater/update_dialog.ui
     game/common.h
-    game/carousel.h game/carousel.cpp
+    game/controller_glyphs.h
+    game/home_view.h game/home_view.cpp
+    game/moving_outline.h
 )
 
 set_target_properties(veshiru PROPERTIES OUTPUT_NAME "veshiru")

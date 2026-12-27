@@ -8,6 +8,7 @@
 
 #include <QColor>
 #include <QDialog>
+#include <QElapsedTimer>
 #include <QHash>
 #include <QPixmap>
 #include <QRectF>
@@ -174,10 +175,10 @@ private:
 
     double scroll_px = 0.0;
     double target_scroll_px = 0.0;
+    /// How far the focus ring's colors have turned, in radians, from focus_clock.
     double focus_phase = 0.0;
-    /// Rotation of the selection ring around the focused tile, in degrees.
-    double ring_angle = 0.0;
-    /// 0 -> 1 ease of the focused tile lifting toward the viewer after a selection change.
+    QElapsedTimer focus_clock;
+    /// 0 -> 1: the ring fading in around a newly focused tile.
     double select_lift = 1.0;
     int lift_idx = -1;
     int lift_dock = -1;
