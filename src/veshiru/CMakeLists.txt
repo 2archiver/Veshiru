@@ -30,6 +30,10 @@ add_executable(veshiru
     compatibility_report.h
     diagnostics_options.cpp
     diagnostics_options.h
+    testing/configure_performance_recording.cpp
+    testing/configure_performance_recording.h
+    testing/profile_recording.cpp
+    testing/profile_recording.h
     native_console.cpp
     native_console.h
     applets/home_menu_navigation.h
@@ -316,6 +320,12 @@ endif()
 
 file(GLOB_RECURSE ICONS ${PROJECT_SOURCE_DIR}/dist/icons/*)
 file(GLOB_RECURSE THEMES ${PROJECT_SOURCE_DIR}/dist/qt_themes/*)
+
+# The program behind Settings > Testing > Performance Recording (testing/profile_recording.h).
+if (VESHIRU_PROFILE_RECORDER)
+    target_compile_definitions(veshiru PRIVATE VESHIRU_PROFILE_RECORDER)
+    set_target_properties(veshiru PROPERTIES OUTPUT_NAME veshiru-recorder)
+endif()
 
 if (ENABLE_UPDATE_CHECKER)
     target_compile_definitions(veshiru PUBLIC ENABLE_UPDATE_CHECKER)

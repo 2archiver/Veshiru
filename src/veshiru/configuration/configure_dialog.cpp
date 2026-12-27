@@ -40,6 +40,7 @@
 #include "veshiru/configuration/configure_ui.h"
 #include "veshiru/configuration/configure_web.h"
 #include "veshiru/hotkeys.h"
+#include "veshiru/testing/configure_performance_recording.h"
 
 ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
                                  InputCommon::InputSubsystem* input_subsystem,
@@ -52,6 +53,7 @@ ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
       audio_tab{std::make_unique<ConfigureAudio>(system_, nullptr, *builder, this)},
       cpu_tab{std::make_unique<ConfigureCpu>(system_, nullptr, *builder, this)},
       debug_tab_tab{std::make_unique<ConfigureDebugTab>(system_, this)},
+      recording_tab{std::make_unique<ConfigurePerformanceRecording>(system_, this)},
       filesystem_tab{std::make_unique<ConfigureFilesystem>(this)},
       general_tab{std::make_unique<ConfigureGeneral>(system_, nullptr, *builder, this)},
       graphics_advanced_tab{
@@ -90,6 +92,7 @@ ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
     ui->tabWidget->addTab(audio_tab.get(), tr("Audio"));
     ui->tabWidget->addTab(cpu_tab.get(), tr("CPU"));
     ui->tabWidget->addTab(debug_tab_tab.get(), tr("Debug"));
+    ui->tabWidget->addTab(recording_tab.get(), tr("Performance Recording"));
     ui->tabWidget->addTab(filesystem_tab.get(), tr("Filesystem"));
     ui->tabWidget->addTab(general_tab.get(), tr("General"));
     ui->tabWidget->addTab(graphics_tab.get(), tr("Graphics"));
@@ -116,12 +119,13 @@ ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
 
     SetConfiguration();
 
-    const std::array<std::pair<QWidget*, const char*>, 19> tab_icons{{
+    const std::array<std::pair<QWidget*, const char*>, 20> tab_icons{{
         {general_tab.get(), "sliders"},
         {hotkeys_tab.get(), "keyboard"},
         {ui_tab.get(), "list"},
         {web_tab.get(), "cloud"},
         {debug_tab_tab.get(), "bug"},
+        {recording_tab.get(), "cpu"},
         {system_tab.get(), "system"},
         {profile_tab.get(), "user"},
         {network_tab.get(), "globe"},
@@ -272,7 +276,7 @@ void ConfigureDialog::PopulateSelectionList() {
         {tr("Testing"),
          "bug",
          tr("Tools for testing Veshiru and gathering logs. Playing games needs nothing here."),
-         {debug_tab_tab.get()}},
+         {recording_tab.get(), debug_tab_tab.get()}},
     }};
 
     [[maybe_unused]] const QSignalBlocker blocker(ui->selectorList);

@@ -242,8 +242,21 @@ if (CXX_CLANG_CL)
     endif()
 endif()
 
+# veshiru-recorder.exe, which Settings > Testing > Performance Recording starts: the same program with
+# the counters a PGO profile is made from (src/veshiru/testing/profile_recording.h).
+option(VESHIRU_PROFILE_RECORDER "Build the performance recorder instead of veshiru (clang only)" OFF)
+
 set(VESHIRU_PGO_GENERATE "" CACHE PATH
     "Directory for LLVM IR PGO raw profile output (-fprofile-generate); empty disables instrumentation")
+if (VESHIRU_PROFILE_RECORDER)
+    if (NOT (CXX_CLANG_CL OR CXX_CLANG))
+        message(FATAL_ERROR "VESHIRU_PROFILE_RECORDER needs Clang or clang-cl")
+    endif()
+    if (NOT VESHIRU_PGO_GENERATE)
+        # The recorder names its files itself; nothing is written here.
+        set(VESHIRU_PGO_GENERATE "veshiru-recording")
+    endif()
+endif()
 if (VESHIRU_PGO_GENERATE)
     if (CXX_CLANG_CL OR CXX_CLANG)
         file(TO_CMAKE_PATH "${VESHIRU_PGO_GENERATE}" _veshiru_pgo_dir)

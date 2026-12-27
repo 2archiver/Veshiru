@@ -6,6 +6,7 @@
 #include <exception>
 #include <utility>
 #include <QApplication>
+#include <QMessageBox>
 #include <QTimer>
 
 #include "common/console_output.h"
@@ -20,6 +21,7 @@
 #include "qt_common/qt_common.h"
 #include "nx2_switches.h"
 #include "startup_checks.h"
+#include "testing/profile_recording.h"
 #include "video_core/renderer_vulkan/nvn/nvn_debug.h"
 
 #if VESHIRU_ROOM
@@ -290,6 +292,18 @@ static int RunFrontend(int argc, char* argv[]) {
     if (Veshiru::NativeConsole::ShutdownRequested()) {
         return EXIT_SUCCESS;
     }
+    if (!Veshiru::ProfileRecording::Recorder::Begin()) {
+        QMessageBox::information(
+            nullptr, QStringLiteral("Veshiru"),
+            QCoreApplication::translate("ProfileRecording",
+                                        "Start a recording from Veshiru itself: Settings > Testing "
+                                        "> Performance Recording."));
+        return EXIT_SUCCESS;
+    }
+    // After the window and everything it stops on its way out.
+    SCOPE_EXIT {
+        Veshiru::ProfileRecording::Recorder::End();
+    };
     MainWindow main_window{FrontendArguments()};
     main_window.show();
     app.connect(&app, &QGuiApplication::applicationStateChanged, &main_window,
@@ -312,6 +326,9 @@ static int RunFrontend(int argc, char* argv[]) {
 int main(int argc, char* argv[]) try {
     if (argc == 2 && std::string_view{argv[1]} == VulkanProbeArgument) {
         return ProbeVulkan() ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
+    if (argc >= 2 && std::string_view{argv[1]} == Veshiru::ProfileRecording::SessionArgument) {
+        return Veshiru::ProfileRecording::RunSession(argc, argv);
     }
 #if VESHIRU_ROOM
     for (int i = 1; i < argc; ++i) {

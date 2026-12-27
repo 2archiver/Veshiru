@@ -112,6 +112,15 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
     INSERT(Settings, cpu_ticks, tr("Custom CPU Ticks"),
            tr("Set a custom value of CPU ticks. Higher values can increase performance, but may "
               "cause deadlocks. A range of 77-21000 is recommended."));
+#ifdef ARCHITECTURE_x86_64
+    INSERT(Settings, static_cpu, tr("Compile CPU code at startup"),
+           tr("Compiles parts of 64-bit games before they run, so less of it happens while you "
+              "play. Loading takes longer and more memory is used."));
+#endif
+    INSERT(Settings, yield_backoff, tr("Back off spinning threads"),
+           tr("When a game thread keeps waiting with nothing else to run, briefly gives its "
+              "processor core away instead of spinning.\nRuns cooler, but a laptop that lowers its "
+              "clocks with the load can lose some smoothness."));
     INSERT(Settings, prefer_3d_vcache, tr("Pin Emulation Threads to 3D V-Cache CCD"),
            tr("On dual-CCD processors with asymmetric L3 cache (such as AMD Ryzen 9 X3D), pins "
               "emulated CPU and GPU threads to the 3D V-Cache CCD and offloads background "
@@ -513,6 +522,15 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
               "unlocked."));
     INSERT(Settings, mkw_30fps, tr("Mario Kart World: 30 FPS mode"),
            tr("Forces the game to use its native 30 FPS mode at normal game speed. "
+              "Takes effect after restarting the game."));
+    INSERT(Settings, mkw_60fps, tr("Mario Kart World: 60 FPS mode"),
+           tr("Forces the game's 60 FPS mode everywhere, not only in cutscenes. The game "
+              "advances one 60 FPS step per frame, so it never runs fast. Takes effect after "
+              "restarting the game and takes precedence over dynamic FPS."));
+    INSERT(Settings, mkw_60fps_fallback, tr("Mario Kart World: drop to 30 FPS when slow"),
+           tr("Only applies with the 60 FPS mode. When your PC can't hold 60 FPS, the game "
+              "switches to its 30 FPS mode and keeps normal speed, then tries 60 again every few "
+              "seconds. Turn it off to stay at 60 FPS, where slow frames play in slow motion. "
               "Takes effect after restarting the game."));
     INSERT(Settings, mkw_dynamic_fps, tr("Mario Kart World: dynamic FPS (experimental)"),
            tr("Lets the game adjust between 30 and 60 FPS using whole-frame timing to maintain "

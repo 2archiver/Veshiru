@@ -618,33 +618,6 @@ struct Values {
                                                         false,
                                                         &frame_gen};
 
-    SwitchableSetting<bool> frame_gen_flyhigh_protect_hud{linkage,
-                                                          true,
-                                                          "frame_gen_flyhigh_protect_hud",
-                                                          Category::Renderer,
-                                                          Specialization::Default,
-                                                          true,
-                                                          false,
-                                                          &frame_gen};
-
-    SwitchableSetting<bool> frame_gen_flyhigh_precise_motion{linkage,
-                                                             false,
-                                                             "frame_gen_flyhigh_precise_motion",
-                                                             Category::Renderer,
-                                                             Specialization::Default,
-                                                             true,
-                                                             false,
-                                                             &frame_gen};
-
-    SwitchableSetting<bool> frame_gen_flyhigh_gpu_priority{linkage,
-                                                           false,
-                                                           "frame_gen_flyhigh_gpu_priority",
-                                                           Category::Renderer,
-                                                           Specialization::Default,
-                                                           true,
-                                                           false,
-                                                           &frame_gen};
-
     SwitchableSetting<bool> frame_gen_dump_flow{linkage, false, "frame_gen_dump_flow",
                                                 Category::Renderer};
 
@@ -850,9 +823,6 @@ struct Values {
                                                          true,
                                                          true};
 
-    SwitchableSetting<bool> skip_unbuilt_mesh_draws{linkage, false, "skip_unbuilt_mesh_draws",
-                                                    Category::RendererAdvanced};
-
     // Precache shaders before the game starts: the compute programs in the game files are built on
     // the loading screen, so the driver's cache holds them before the game first uses them.
     // The legacy Ask value is treated as Off by the desktop frontend.
@@ -1012,9 +982,6 @@ struct Values {
 #endif
                                                        "vertex_input_dynamic_state", Category::RendererExtensions};
 
-    SwitchableSetting<MeshShaderMode> mesh_shaders{linkage, MeshShaderMode::Automatic,
-                                                   "mesh_shaders", Category::RendererExtensions};
-
     Setting<bool> renderer_debug{linkage, false, "debug", Category::RendererDebug};
     Setting<bool> renderer_shader_feedback{linkage, false, "shader_feedback",
                                            Category::RendererDebug};
@@ -1100,8 +1067,6 @@ struct Values {
     };
     Setting<bool> controller_navigation{linkage, true, "controller_navigation", Category::Controls};
     Setting<bool> enable_joycon_driver{linkage, true, "enable_joycon_driver", Category::Controls};
-    Setting<bool> enable_joycon2link_direct{linkage, false, "enable_joycon2link_direct",
-                                          Category::Controls};
     Setting<bool> enable_procon_driver{linkage, false, "enable_procon_driver", Category::Controls};
     // Wii Remote over Bluetooth HID (SDL's hidapi). Off by default: a paired remote is then left
     // to SDL, as before.
@@ -1115,7 +1080,6 @@ struct Values {
                                               Category::Controls};
     SwitchableSetting<bool> enable_accurate_vibrations{linkage, false, "enable_accurate_vibrations",
                                                        Category::Controls};
-    Setting<bool> enable_renhdrum{linkage, false, "enable_renhdrum", Category::Controls};
     // Only tested on Windows so far; on Linux (PipeWire) the haptics play through the speaker
     Setting<bool> enable_dualsense_haptics{linkage,
 #ifdef _WIN32
@@ -1126,11 +1090,6 @@ struct Values {
                                            "enable_dualsense_haptics", Category::Controls};
     Setting<bool> rumble_frequency_mapping{linkage, false, "rumble_frequency_mapping",
                                            Category::Controls};
-    // Percent of each side's light rumble also played on the trigger motors, where a controller
-    // has them; 0 is off
-    Setting<u8, true> trigger_rumble_strength{linkage, 0, 0, 100, "trigger_rumble_strength",
-                                              Category::Controls};
-
     // HD rumble through RenHDrum (https://github.com/trzz1214/RenHDrum), ported from the
     // Eglantine hdrumble-mvp branch. Off by default: with the master switch off, or without
     // renhdrum.dll next to the emulator, every controller keeps the rumble it had before. The
@@ -1214,11 +1173,6 @@ struct Values {
     // Also drive the right stick from mouse motion for games that only expose a stick.
     Setting<bool> joycon2_mouse_stick_fallback{linkage, true, "joycon2_mouse_stick_fallback",
                                                Category::Controls};
-    Setting<bool> joycon2_mouse_left{linkage, false, "joycon2_mouse_left", Category::Controls};
-    // 0: mouse back button, 1: mouse forward button, 2: right mouse button.
-    Setting<u8, true> joycon2_mouse_both_hands_button{
-        linkage, 0, 0, 2, "joycon2_mouse_both_hands_button", Category::Controls};
-
     Setting<u8, true> mouse_panning_x_sensitivity{
                                                   linkage, 50, 1, 100, "mouse_panning_x_sensitivity", Category::Controls};
     Setting<u8, true> mouse_panning_y_sensitivity{
@@ -1270,8 +1224,6 @@ struct Values {
     bool record_frame_times;
     Setting<bool> use_gdbstub{linkage, false, "use_gdbstub", Category::Debugging};
     Setting<u16> gdbstub_port{linkage, 6543, "gdbstub_port", Category::Debugging};
-    Setting<bool> gdbstub_allow_network{linkage, false, "gdbstub_allow_network",
-                                        Category::Debugging};
     SwitchableSetting<std::string> program_args{linkage,
                                                 std::string(),
                                                 "program_args",
@@ -1342,17 +1294,12 @@ struct Values {
         linkage, true, "airplane_mode", Category::Network, Specialization::Default, true, true};
     Setting<bool> lan_play{linkage, false, "lan_play", Category::Network};
     Setting<bool> nextendo_enabled{linkage, false, "nextendo_enabled", Category::Network};
-    // Replaces the current user's nickname and icon with the Nextendo account's.
-    Setting<bool> nextendo_sync_profile{linkage, false, "nextendo_sync_profile", Category::Network};
     Setting<std::string> nextendo_server_ip{linkage, "51.178.29.194", "nextendo_server_ip",
                                            Category::Network};
     Setting<std::string> nextendo_nat_ip{linkage, "164.132.111.120", "nextendo_nat_ip",
                                         Category::Network};
     Setting<std::string> nextendo_client_id{linkage, "nxc_eHeSgpYwMkFV", "nextendo_client_id",
                                            Category::Network};
-    // Profiles missing from the NAND whose Nextendo sign-ins the user chose to keep, comma-separated.
-    Setting<std::string> nextendo_kept_accounts{linkage, std::string(), "nextendo_kept_accounts",
-                                                Category::Network};
     // Host redirect to a server the user runs (core/internal_network/local_redirect.h). Off: the
     // online_redirect_* values are ignored.
     Setting<bool> online_service_redirect{linkage, false, "online_service_redirect",

@@ -55,6 +55,7 @@
 #include "veshiru/shader_warm_dialog.h"
 #include "veshiru/game/home_view.h"
 #include "veshiru/simple_header.h"
+#include "veshiru/testing/profile_recording.h"
 #include "veshiru/whats_new_dialog.h"
 #include "video_core/shader_warm/shader_warm_builder.h"
 #ifdef VESHIRU_NX_TOOLS
@@ -542,7 +543,7 @@ MainWindow::MainWindow(const QStringList& launch_arguments)
     }
 
 #ifdef ENABLE_UPDATE_CHECKER
-    if (UISettings::values.check_for_updates) {
+    if (UISettings::values.check_for_updates && !Veshiru::ProfileRecording::IsRecorder) {
         update_future = QtConcurrent::run([]() { return UpdateChecker::Check(); });
         update_watcher.connect(&update_watcher, &QFutureWatcher<QString>::finished, this,
                                &MainWindow::OnEmulatorUpdateAvailable);
@@ -2905,6 +2906,7 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
     LOG_INFO(Compatibility, "Booting game: {:016X} | {} | {}", title_id, title_name, title_version);
     const auto gpu_vendor = QtCommon::system->GPU().Renderer().GetDeviceVendor();
     UpdateWindowTitle(title_name, title_version, gpu_vendor);
+    Veshiru::ProfileRecording::Recorder::GameStarted(title_id, title_name);
 
     loading_screen->Prepare(QtCommon::system->GetAppLoader());
     loading_screen->show();
@@ -3107,6 +3109,7 @@ void MainWindow::OnEmulationStopped() {
         QtCommon::emu_thread->wait();
         QtCommon::emu_thread.reset();
     }
+    Veshiru::ProfileRecording::Recorder::GameStopped();
     input_subsystem->StopHdRumble();
 
     if (shutdown_dialog) {
@@ -5947,7 +5950,10 @@ void MainWindow::UpdateWindowTitle(std::string_view title_name, std::string_view
 
     const auto override_title =
         fmt::format(fmt::runtime(std::string(Common::g_title_bar_format_idle)), build_id);
-    const auto window_title = override_title.empty() ? veshiru_title : override_title;
+    auto window_title = override_title.empty() ? veshiru_title : override_title;
+    if constexpr (Veshiru::ProfileRecording::IsRecorder) {
+        window_title = tr("Recording performance: close Veshiru when done").toStdString();
+    }
 
     if (title_name.empty()) {
         setWindowTitle(QString::fromStdString(window_title));
