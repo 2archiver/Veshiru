@@ -85,10 +85,9 @@ WhatsNewDialog::WhatsNewDialog(QWidget* parent) : QDialog(parent) {
     body->addLayout(header);
 
     body->addWidget(Item(QStringLiteral("wand"), tr("The home screen"),
-                         tr("Your games sit in one row, last played first. The selected game opens "
-                            "into a wide card with Play, Options and Favorite, lit by the colors "
-                            "of its own cover. Library and List, at the top, are the grid and the "
-                            "table.")));
+                         tr("Your games sit in one row of big square icons with their names underneath, "
+                            "last played first. Play, Options and Favorite are under the selected "
+                            "game. Library and List, at the top, are the grid and the table.")));
     body->addWidget(Item(QStringLiteral("gamepad"), tr("Play it from the couch"),
                          tr("Everything on the home screen works with a controller or the arrow "
                             "keys: pick a game, press A to play, or go down to the tiles for "
