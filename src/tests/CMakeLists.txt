@@ -643,6 +643,7 @@ add_test(NAME shader_jobs_tests COMMAND shader_jobs_tests)
 # shader_translation_tests.
 add_executable(shader_translation_tests
     video_core/stage_translation.cpp
+    ../video_core/nx2_refused_shaders.cpp
     ../video_core/shader_jobs.cpp
     ../video_core/shader_stage_translation.cpp
     ../video_core/stage_cache.cpp)

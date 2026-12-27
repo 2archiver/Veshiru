@@ -47,7 +47,7 @@ All external toolchain and dependency downloads in CI are cryptographically veri
 
 The profile build configures with `-DVESHIRU_PGO_BUILD=ON`, so it names itself `veshiru-pgo` in the window title and the About dialog, and its startup log line ends with `| PGO`. The plain build keeps the `Veshiru` name. `VESHIRU_PGO_BUILD=AUTO` (the default) also detects a `*-pgo` `VESHIRU_BUILD_PLATFORM`, `VESHIRU_PGO_USE`, or `-fprofile-use` in the compiler flags, so a local profile build is named the same way.
 
-`veshiru-windows.profdata` is an LLVM v13 indexed IR profile (`clang-cl` MSVC ABI, `?`-mangled C++ symbols and `D:\a\Veshiru\Veshiru\` normalized internal-linkage paths) merged with balanced session weights across Switch 1 and Switch 2 gameplay workloads (81,877 functions, Lichii's Windows profile among them at a third of the weight, covering `Core`, `Vulkan`, `VideoCommon`, `Shader`, `Dynarmic`, `AudioCore`, NUP zstd streaming and Qt UI paths).
+`veshiru-windows.profdata` is an LLVM v13 indexed IR profile (`clang-cl` MSVC ABI, `?`-mangled C++ symbols and `D:\a\Veshiru\Veshiru\` normalized internal-linkage paths) merged with balanced session weights across Switch 1 and Switch 2 gameplay workloads (`77,537` symbols, `23,103` active hot functions covering `Core`, `Vulkan`, `VideoCommon`, `Shader`, `Dynarmic`, `AudioCore`, NUP zstd streaming and Qt UI paths).
 
 ### Building with the profile locally
 
@@ -66,7 +66,7 @@ A missing profile is a configure error, a non-Clang compiler warns and builds wi
 
 ### What the release workflow checks
 
-Before it configures, the `windows-x86_64-pgo` job reads the profile's summary with `llvm-profdata show` from the pinned LLVM (after stripping any 8-byte inter-bucket alignment padding into a temporary copy, since `clang-cl -fprofile-use` looks up buckets by offset while `llvm-profdata show`'s sequential payload iterator requires contiguous buckets) and writes its SHA-256, the tool's exit code and the counts to the job summary and to a check annotation. It fails when `llvm-profdata` cannot read the profile, or reports no functions or a maximum function count of zero; it warns under `50,000` functions (the committed profile has 81,877). A profile that is unreadable or empty therefore fails the build instead of shipping a package that is PGO in name only.
+Before it configures, the `windows-x86_64-pgo` job reads the profile's summary with `llvm-profdata show` from the pinned LLVM (after stripping any 8-byte inter-bucket alignment padding into a temporary copy, since `clang-cl -fprofile-use` looks up buckets by offset while `llvm-profdata show`'s sequential payload iterator requires contiguous buckets) and writes its SHA-256, the tool's exit code and the counts to the job summary and to a check annotation. It fails when `llvm-profdata` cannot read the profile, or reports no functions or a maximum function count of zero; it warns under `50,000` functions (the committed profile has `77,537`). A profile that is unreadable or empty therefore fails the build instead of shipping a package that is PGO in name only.
 
 The check reads the summary only. The per-function listing (`--all-functions --counts`, tens of megabytes for this profile) crashed the first version of the step on the runner with exit code 139, so the per-function audit (MSVC-mangled symbols, functions with a non-zero count) is done by `tools/windows/merge-pgo-profiles.ps1` where a profile is produced.
 

@@ -35,9 +35,6 @@ go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them into a version
   idle card's time, long pauses on a busy one.
 - **The guest counter stays inline with Sync Core Speed on** at 100% speed, where the sync changes
   nothing. Every read of it left the JIT before.
-- **PGO profile: 10,195 functions match again.** Functions in anonymous namespaces carried the hash
-  of three other checkouts, so the release build found no counts for any of them, among them most of
-  the shader translation passes. Lichii's Windows profile is merged in at a third of the weight.
 
 ### Added
 
@@ -76,6 +73,8 @@ go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them into a version
 
 ### Verified
 
+- The PGO profile is 4.3.0's. A repaired one, with Lichii's Windows profile added, timed level with it
+  (+0.1% over 488 tests on one Windows machine), so it stayed out.
 - Checked without a game; nobody has compared frame rates with Lichii or Eglantine for this version.
 
 ## [4.3.0] - 2026-12-27

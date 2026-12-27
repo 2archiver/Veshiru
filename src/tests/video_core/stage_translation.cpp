@@ -480,18 +480,24 @@ TEST_CASE("A stage cache reuses a translation only when its recorded reads answe
         Shader::Backend::Bindings bindings;
         const std::vector<u32> spirv =
             Shader::Backend::SPIRV::EmitSPIRV(profile, {}, program, bindings);
-        const std::vector<u8> runtime_key{1, 2, 3};
+        const Shader::RuntimeInfo runtime_info{};
+        const Shader::Backend::Bindings bindings_in{};
         const auto reads = translation->reads;
-        cache.Insert(std::move(translation),
-                     StageCache::MakeEmitted(runtime_key, spirv, program, bindings));
+        cache.Add(translation,
+                  std::make_shared<const StageCache::Emitted>(StageCache::Emitted{
+                      runtime_info, bindings_in, spirv, StageCache::Summary(program), bindings}));
 
         FixtureEnvironment same{fixture.environment};
         const auto found = cache.Find(signature, same);
         REQUIRE(found);
-        const auto emitted = cache.FindEmitted(*found, runtime_key);
+        const auto emitted = cache.FindEmitted(*found, runtime_info, bindings_in);
         REQUIRE(emitted);
-        CHECK(emitted->Spirv() == spirv);
-        CHECK(!cache.FindEmitted(*found, {4}));
+        CHECK(emitted->spirv == spirv);
+        CHECK(StageCache::SameSummary(emitted->program, program));
+        // Another set of incoming bindings needs SPIR-V of its own
+        auto other_bindings = bindings_in;
+        ++other_bindings.unified;
+        CHECK(!cache.FindEmitted(*found, runtime_info, other_bindings));
 
         const auto cbuf_read =
             std::ranges::find(reads, u8{0}, &StageCache::Translation::Read::kind);
