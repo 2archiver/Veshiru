@@ -71,9 +71,6 @@ ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
       hotkeys_tab{std::make_unique<ConfigureHotkeys>(system_.HIDCore(), this)},
       input_tab{std::make_unique<ConfigureInput>(system_, this)},
       network_tab{std::make_unique<ConfigureNetwork>(system_, this)},
-      performance_state{std::make_unique<Performance::State>()},
-      performance_gpu_tab{
-          std::make_unique<ConfigureGpu>(*performance_state, vk_device_records, this)},
       performance_shaders_tab{std::make_unique<ConfigureShaders>(system_, *builder, this)},
       performance_ram_tab{std::make_unique<ConfigureRam>(system_, *builder, this)},
       profile_tab{std::make_unique<ConfigureProfileManager>(system_, this)},
@@ -99,7 +96,6 @@ ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
     ui->tabWidget->addTab(graphics_advanced_tab.get(), tr("GraphicsAdvanced"));
     ui->tabWidget->addTab(graphics_extensions_tab.get(), tr("GraphicsExtra"));
     ui->tabWidget->addTab(frame_gen_tab.get(), tr("Frame Generation"));
-    ui->tabWidget->addTab(performance_gpu_tab.get(), tr("GPU"));
     ui->tabWidget->addTab(performance_shaders_tab.get(), tr("Shaders"));
     ui->tabWidget->addTab(performance_ram_tab.get(), tr("RAM"));
     ui->tabWidget->addTab(hotkeys_tab.get(), tr("Hotkeys"));
@@ -119,7 +115,7 @@ ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
 
     SetConfiguration();
 
-    const std::array<std::pair<QWidget*, const char*>, 20> tab_icons{{
+    const std::array<std::pair<QWidget*, const char*>, 19> tab_icons{{
         {general_tab.get(), "sliders"},
         {hotkeys_tab.get(), "keyboard"},
         {ui_tab.get(), "list"},
@@ -136,7 +132,6 @@ ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
         {graphics_advanced_tab.get(), "layers"},
         {graphics_extensions_tab.get(), "wand"},
         {frame_gen_tab.get(), "wand"},
-        {performance_gpu_tab.get(), "monitor"},
         {performance_shaders_tab.get(), "layers"},
         {performance_ram_tab.get(), "cpu"},
         {audio_tab.get(), "audio"},
@@ -198,7 +193,6 @@ void ConfigureDialog::ApplyConfiguration() {
     graphics_advanced_tab->ApplyConfiguration();
     graphics_extensions_tab->ApplyConfiguration();
     frame_gen_tab->ApplyConfiguration();
-    performance_state->Apply();
     performance_shaders_tab->ApplyConfiguration();
     performance_ram_tab->ApplyConfiguration();
     audio_tab->ApplyConfiguration();
@@ -266,8 +260,8 @@ void ConfigureDialog::PopulateSelectionList() {
           frame_gen_tab.get()}},
         {tr("Performance"),
          "layers",
-         tr("Your graphics card, shader building and memory."),
-         {performance_gpu_tab.get(), performance_shaders_tab.get(), performance_ram_tab.get()}},
+         tr("Shader building and memory."),
+         {performance_shaders_tab.get(), performance_ram_tab.get()}},
         {tr("Audio"), "audio", tr("Output device and volume."), {audio_tab.get()}},
         {tr("Controls"), "gamepad", tr("Controllers, buttons, motion and vibration."),
          input_tab->GetSubTabs()},

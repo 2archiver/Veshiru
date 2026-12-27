@@ -63,9 +63,14 @@ go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them into a version
 
 - **The OpenGL renderer**, as upstream. Vulkan was the default already; a stored OpenGL choice becomes
   Vulkan. The game list's "Remove OpenGL Pipeline Cache" went with it.
+- **Settings > Performance > GPU.** Two of its four switches repeated what is on by default
+  (`EDEN_NX2_SPLIT=2`, `EDEN_NX2_FENCE_BATCH=1`), and nothing read the other two
+  (`EDEN_NX2_HOST_IMPORT`, `EDEN_NX2_BANK_REUPLOAD`). `nx2_switches.txt` works as before.
+- Thirteen stored settings that nothing read any more.
 
 ### Fixed
 
+- Settings > CPU no longer stretches its rows over the whole page.
 - Ocarina of Time, Mario Kart World, Tears of the Kingdom, Yoshi and Donkey Kong Bananza fixes from
   the same Lichii range, and a CPU recompiler error with two constants that cancel out (Lichii #4130).
 

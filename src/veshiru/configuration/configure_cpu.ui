@@ -18,7 +18,7 @@
   </property>
   <layout class="QVBoxLayout" name="vboxlayout_2" stretch="0">
    <item>
-    <layout class="QVBoxLayout" name="vboxlayout">
+    <layout class="QVBoxLayout" name="vboxlayout" stretch="0,0,0,1">
      <property name="bottomMargin">
       <number>0</number>
      </property>
