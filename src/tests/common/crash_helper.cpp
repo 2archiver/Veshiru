@@ -91,7 +91,7 @@ int main(int argc, char** argv) {
 #ifdef _WIN32
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
     _set_abort_behavior(0, _WRITE_ABORT_MSG);
-    Common::Windows::InstallCrashHandler(argv[1]);
+    Common::Windows::InstallCrashHandler();
 #endif
     const std::string how = argv[2];
     Common::CrashRecord::InstallHandlers();

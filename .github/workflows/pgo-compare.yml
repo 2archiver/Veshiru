@@ -92,7 +92,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          cmake --build build/compare --target tests --parallel > build-log.txt 2>&1 || {
+          cmake --build build/compare --target tests --parallel -- -k 0 > build-log.txt 2>&1 || {
             grep -nE " error: |fatal error|lld-link: error" build-log.txt | head -40
             exit 1
           }
