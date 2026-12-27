@@ -8,6 +8,7 @@
 #include <memory>
 #include <utility>
 #include <vector>
+#include <QAbstractItemView>
 #include <QApplication>
 #include <QDialog>
 #include <QDir>
@@ -189,7 +190,7 @@ void MainWindow::RunUiShots(const QString& directory) {
         }
     });
     s->Add(300, [home] { Press(home(), Qt::Key_Up); });
-    s->Add(400, [home] { Press(home(), Qt::Key_X); });
+    s->Add(400, [home] { Press(home(), Qt::Key_Menu); });
     s->Add(900, [s] {
         s->SaveScreen(QStringLiteral("screen_game_menu"));
         while (QWidget* const popup = QApplication::activePopupWidget()) {
@@ -212,6 +213,18 @@ void MainWindow::RunUiShots(const QString& directory) {
     s->Add(300, [this] { resize(1600, 900); });
 
     s->Add(500, [this] { SetGameListMode(Settings::GameListMode::GridView); });
+    s->Add(700, [this] {
+        for (auto* const view : game_list->findChildren<QAbstractItemView*>()) {
+            if (view->isVisible() && view->model() != nullptr && view->model()->rowCount() > 0) {
+                view->setFocus();
+                view->setCurrentIndex(
+                    view->model()->index(2, view->currentIndex().column() < 0
+                                                ? 0
+                                                : view->currentIndex().column(),
+                                         view->rootIndex()));
+            }
+        }
+    });
     s->Add(1200, [s, this] { s->Save(this, QStringLiteral("library")); });
     s->Add(300, [this] { SetGameListMode(Settings::GameListMode::TreeView); });
     s->Add(1200, [s, this] { s->Save(this, QStringLiteral("list")); });
