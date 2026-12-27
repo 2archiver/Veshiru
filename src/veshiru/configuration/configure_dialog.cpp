@@ -166,7 +166,7 @@ ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
 
     ui->selectorList->setFixedWidth(std::max(184, ui->selectorList->sizeHintForColumn(0) +
                                                       2 * ui->selectorList->frameWidth() + 32));
-    ConfigurationShared::FitToScreen(this, QSize(1160, 800));
+    ConfigurationShared::FitToScreen(this, QSize(1240, 820));
     ui->selectorList->setCurrentRow(0);
 
     // Selects the leftmost button on the bottom bar (Cancel as of writing)
