@@ -18,12 +18,12 @@ go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them into a version
   image outputs and performance summary.
 - **New app icon** in every executable.
 - **GPU render thread on by default (Lichii #3219).** Vulkan commands are recorded on GPURender (the
-  render follower), which the build 650 merge brought in. Apply Recommended Settings sets it, and an existing
-  config is moved to on once (`render_thread_default_migrated`). The pinning plan gives GPURender a
-  physical core of its own on CPUs with 8 or more performance cores; with fewer (the i7-10750H has
-  6) it runs on the guest cores' processors instead of wherever the scheduler puts it. Drivers the
-  follower does not support (AMD proprietary, MoltenVK, no host query reset) keep it off as before;
-  Graphics > Advanced > GPU render thread or `EDEN_NX2_RENDER_FOLLOWER=0` turns it off.
+  render follower), which the build 650 merge brought in. Apply Recommended Settings sets it, and an
+  existing config is moved to on once (`render_thread_default_migrated`). The pinning plan gives
+  GPURender a physical core of its own on CPUs with 8 or more performance cores; with fewer (the
+  i7-10750H has 6) it runs on the guest cores' processors instead of wherever the scheduler puts it.
+  Drivers the follower does not support (AMD proprietary, MoltenVK, no host query reset) keep it off
+  as before; Graphics > Extras > GPU render thread or `EDEN_NX2_RENDER_FOLLOWER=0` turns it off.
 - **Redesigned interface.** The library opens on a new home screen (`HomeView`, replacing the 4.2
   carousel): one row of covers, last played first, in which the selected game opens into a wide
   card with its play time, file details and Play, Options and Favorite. The backdrop takes its
