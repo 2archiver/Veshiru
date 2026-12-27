@@ -118,7 +118,7 @@ void GameCard::paintVeshiru(QPainter* painter, const QStyleOptionViewItem& optio
     // Room around the card for the outline
     const QRectF card = QRectF(getCardRect(option, index)).adjusted(4, 4, -4, -4);
     constexpr qreal inset = 8;
-    constexpr qreal radius = 16;
+    constexpr qreal radius = 24;
 
     if (selected || hovered) {
         painter->setPen(Qt::NoPen);
@@ -133,8 +133,9 @@ void GameCard::paintVeshiru(QPainter* painter, const QStyleOptionViewItem& optio
     if (icon_size > 0 && !pixmap.isNull()) {
         const qreal side = std::min(card.width() - 2 * inset, icon_size);
         const QRectF cover(card.left() + (card.width() - side) / 2, card.top() + inset, side, side);
+        const qreal cover_radius = side * 0.18; // As RoundedIcon rounds the picture itself
         QPainterPath clip;
-        clip.addRoundedRect(cover, 12, 12);
+        clip.addRoundedRect(cover, cover_radius, cover_radius);
         painter->save();
         painter->setClipPath(clip);
         painter->fillRect(cover, QColor(0x0f, 0x22, 0x50));
@@ -146,7 +147,8 @@ void GameCard::paintVeshiru(QPainter* painter, const QStyleOptionViewItem& optio
         painter->restore();
         painter->setBrush(Qt::NoBrush);
         painter->setPen(QPen(QColor(0x96, 0xc3, 0xff, 50), 1));
-        painter->drawRoundedRect(cover.adjusted(0.5, 0.5, -0.5, -0.5), 12, 12);
+        painter->drawRoundedRect(cover.adjusted(0.5, 0.5, -0.5, -0.5), cover_radius,
+                                 cover_radius);
 
         const u64 program_id = index.data(GameListItemPath::ProgramIdRole).toULongLong();
         if (program_id != 0 && UISettings::values.favorited_ids.contains(program_id)) {
