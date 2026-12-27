@@ -488,7 +488,10 @@ public:
         {
             std::shared_lock lock{cache->mutex};
             auto& code = *cache->block_of_code;
-            if (code.SpaceRemaining() < code.GetTotalCodeSize() / 2) {
+            // The guest keeps at least half of the code space for what it compiles itself. Space
+            // remaining is that of the fuller of the near and far parts, and far code is small.
+            if (code.CodeBytesUsed() > code.GetTotalCodeSize() / 2 ||
+                code.SpaceRemaining() < code.GetTotalCodeSize() / 16) {
                 return false;
             }
             if (cache->emitter->GetBasicBlock(descriptor)) {
