@@ -52,7 +52,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.build == 'true'
     runs-on: windows-2022
-    timeout-minutes: 120
+    timeout-minutes: 200
     permissions:
       contents: write
     # ccache rather than sccache: sccache has no direct mode for clang-cl, so every hit still ran the
@@ -176,12 +176,13 @@ jobs:
 
       - name: Take pictures
         shell: pwsh
-        timeout-minutes: 12
+        timeout-minutes: 20
         run: |
           try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { "$_" }
           $root = (Get-Location).Path -replace '\\', '/'
           $user = 'build/bin/user'
-          function Shoot($name, $config, $empty) {
+          function Shoot($name, $config, $empty, $size = "1600x900") {
+            $env:VESHIRU_UI_SHOTS_SIZE = $size
             Remove-Item -Recurse -Force $user -ErrorAction SilentlyContinue
             New-Item -ItemType Directory -Force "$user/config" | Out-Null
             Set-Content -Encoding utf8NoBOM "$user/config/qt-config.ini" $config
@@ -219,6 +220,10 @@ jobs:
           "@
           Shoot 'main' ($base -replace 'GAMES', "$root/shots-assets") $false
           Shoot 'empty' ($base -replace 'GAMES', 'SDMC') $true
+          Shoot 'one' ($base -replace 'GAMES', "$root/shots-one") $true '1920x1040'
+          Shoot 'three' ($base -replace 'GAMES', "$root/shots-three") $true '1920x1040'
+          Shoot 'many1080' ($base -replace 'GAMES', "$root/shots-assets") $true '1920x1040'
+          Shoot 'small' ($base -replace 'GAMES', "$root/shots-assets") $true '960x600'
           exit 0
 
       - name: Publish pictures to a scratch branch

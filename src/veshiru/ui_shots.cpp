@@ -25,6 +25,7 @@
 #include <QTimer>
 #include <QToolButton>
 #include "common/settings_enums.h"
+#include "frontend_common/play_time_manager.h"
 #include "qt_common/config/uisettings.h"
 #include "qt_common/game_list/game_list_p.h"
 #include "qt_common/game_list/model.h"
@@ -140,11 +141,18 @@ void MainWindow::RunUiShots(const QString& directory) {
     s->directory = directory;
     const auto modal = [] { return QApplication::activeModalWidget(); };
     const bool empty = qEnvironmentVariableIsSet("VESHIRU_UI_SHOTS_EMPTY");
+    const QStringList size = qEnvironmentVariable("VESHIRU_UI_SHOTS_SIZE", QStringLiteral("1600x900"))
+                                 .split(QLatin1Char('x'));
+    const int shot_width = size[0].toInt();
+    const int shot_height = size[1].toInt();
+    for (u64 i = 0; i < 12; i += 2) {
+        play_time_manager->SetPlayTime(0x0500000000010000ULL + i * 0x10000, 2000 + i * 7000);
+    }
 
-    s->Add(500, [this] {
+    s->Add(500, [this, shot_width, shot_height] {
         showNormal();
         move(0, 0);
-        resize(1600, 900);
+        resize(shot_width, shot_height);
     });
     for (int i = 0; i < 8; ++i) {
         s->Add(1500, [s, i, modal] {
@@ -154,9 +162,9 @@ void MainWindow::RunUiShots(const QString& directory) {
             }
         });
     }
-    s->Add(500, [this] {
+    s->Add(500, [this, shot_width, shot_height] {
         move(0, 0);
-        resize(1600, 900);
+        resize(shot_width, shot_height);
         activateWindow();
     });
     s->Add(1500, [s, this] {
@@ -164,6 +172,12 @@ void MainWindow::RunUiShots(const QString& directory) {
         s->SaveScreen(QStringLiteral("screen_home"));
     });
     if (empty) {
+        for (int i = 0; i < 2; ++i) {
+            s->Add(700, [this] { Press(game_list->GetHomeView(), Qt::Key_Right); });
+        }
+        s->Add(1200, [s, this] { s->Save(this, QStringLiteral("home_2")); });
+        s->Add(100, [this] { Press(game_list->GetHomeView(), Qt::Key_End); });
+        s->Add(1200, [s, this] { s->Save(this, QStringLiteral("home_end")); });
         s->Add(500, [] { qApp->quit(); });
         s->Add(4000, [] { std::exit(0); });
         Script::Run(script);
