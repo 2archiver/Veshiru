@@ -206,18 +206,19 @@ jobs:
           enable_discord_presence\default=false
           enable_discord_presence=false
 
-          [UIGameList]
-          game_list_mode\default=false
-          game_list_mode=0
-          icon_migration_version\default=false
-          icon_migration_version=370
+          UIGameList\game_list_mode\default=false
+          UIGameList\game_list_mode=0
+          UIGameList\icon_migration_version\default=false
+          UIGameList\icon_migration_version=370
+          Paths\gamedirs\size=1
+          Paths\gamedirs\1\path=GAMES
 
           [Debugging]
           perform_vulkan_check\default=false
           perform_vulkan_check=false
           "@
-          Shoot 'main' ($base + "`n[Paths]`ngamedirs\size=1`ngamedirs\1\path=$root/shots-assets`n") $false
-          Shoot 'empty' $base $true
+          Shoot 'main' ($base -replace 'GAMES', "$root/shots-assets") $false
+          Shoot 'empty' ($base -replace 'GAMES', 'SDMC') $true
           exit 0
 
       - name: Publish pictures to a scratch branch
