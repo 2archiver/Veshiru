@@ -93,9 +93,9 @@ WhatsNewDialog::WhatsNewDialog(QWidget* parent) : QDialog(parent) {
                             "keys: pick a game, press A to play, or go down to the tiles for "
                             "docked mode, upscaling, frame generation and volume.")));
     body->addWidget(Item(QStringLiteral("sliders"), tr("Settings, laid out again"),
-                         tr("The same options on clearer pages. Logs and debugging tools moved "
-                            "from General to a page of their own, Testing, at the end of the "
-                            "list.")));
+                         tr("The same options on clearer pages. Logs, debugging tools and the new "
+                            "performance recording have a page of their own, Testing, at the end "
+                            "of the list.")));
     body->addWidget(Item(QStringLiteral("reset"), tr("Prefer the old layout?"),
                          tr("The menus are under More, at the top right. View > Simple Interface "
                             "brings back the menu bar and the full status bar. Help > What's New "

@@ -63,6 +63,7 @@ These options control executables and build flavors.
   - `VESHIRU_PGO_BUILD` (AUTO) Name the build `veshiru-pgo` in its window title and About dialog: `ON`, `OFF`, or `AUTO` to detect a `*-pgo` build platform, `VESHIRU_PGO_USE`, or `-fprofile-use` in the compiler flags.
   - `VESHIRU_PGO_USE` (empty) LLVM IR PGO profile to optimize with (`-fprofile-use`), such as `veshiru-windows.profdata`. Clang or clang-cl only; a build that sets it is named `veshiru-pgo` under `VESHIRU_PGO_BUILD=AUTO`. The release workflow passes the same flags through `CMAKE_C_FLAGS`/`CMAKE_CXX_FLAGS`; see `docs/CI.md`.
   - `VESHIRU_PGO_GENERATE` (empty) Directory for LLVM IR PGO raw profile output (`-fprofile-generate`). Clang or clang-cl only; exclusive with `VESHIRU_PGO_USE`. Used to record a new profile; see `docs/CI.md`.
+  - `VESHIRU_PROFILE_RECORDER` (OFF) Build `veshiru-recorder`, the program behind Settings > Testing > Performance Recording, instead of `veshiru`. Clang or clang-cl only; see `docs/CI.md`.
 - `VESHIRU_DISABLE_LLVM` (OFF) Do not attempt to link to the LLVM demangler
   - Really only useful for CI or distribution builds
 

@@ -8,12 +8,70 @@ go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them into a version
 
 ## [Unreleased]
 
+## [4.4.0] - 2026-12-27
+
+### Performance
+
+- **Lichii's CPU, memory and sound work merged, and its GPU work up to today** (zortos293/Lichii
+  `41a81a5edb`, GPL-3.0). 4.3.0 took the GPU half of build 650 only; the CPU recompiler, guest memory
+  and audio changes since mid November had not reached Veshiru. New here: one JIT code cache shared
+  by all guest cores with a lock-free lookup, the November and December x64 code generation work
+  (dense hot code, host return prediction, host flags kept between instructions), the guest counter
+  read inline, coalesced GPU mapping runs, software read traps and the page watch, asynchronous
+  shader translation with a reused stage cache, and fast-linked pipelines on the emulated path.
+- **NVIDIA: shaders read an access's only possible buffer directly** (Lichii #4140, #4143, merged
+  upstream today). Lichii measured half the build time for Ocarina of Time's vertex and fragment
+  pipelines (220 s to 106 s) and a longest cold-cache freeze of 3 s instead of 14 to 15 s, on an L4.
+- **The GPU front thread sleeps through packets it does not wait for** (Lichii #4118).
+- **CPU code a game needed before is compiled ahead by idle cores.** The blocks each build of a game
+  had compiled are listed in `cache/jit_blocks`; at the next launch guest cores with nothing to run
+  compile them into the shared cache. After Eglantine's `8ffeb17af0`, which has a cache per core.
+  `EDEN_NX2_JIT_AHEAD=0` turns it off.
+- **ASTC textures decoded on the CPU are 4 to 7 times faster**: Lichii's SSE4.1 decoder with
+  Veshiru's own scalar path under it. 1024x1024 textures: 4x4 blocks 20.7 to 2.9 ms, 6x6 11.0 to
+  2.3 ms, 8x8 7.6 to 1.7 ms on one test machine. All 14 block sizes give the same pixels as 4.3.0.
+- **Force maximum clocks steps aside for the game.** Its filler work ran back to back on the graphics
+  card, also while a game had the card fully busy. It now follows how long a filler takes: half of an
+  idle card's time, long pauses on a busy one.
+- **The guest counter stays inline with Sync Core Speed on** at 100% speed, where the sync changes
+  nothing. Every read of it left the JIT before.
+- **PGO profile: 10,195 functions match again.** Functions in anonymous namespaces carried the hash
+  of three other checkouts, so the release build found no counts for any of them, among them most of
+  the shader translation passes. Lichii's Windows profile is merged in at a third of the weight.
+
+### Added
+
+- **Settings > Testing > Performance Recording.** Start closes Veshiru and opens the recorder
+  (`veshiru-recorder.exe`, the same program with counters); after a session, one zip on the desktop
+  holds the counts, the version, and which game ran for how long. It is also written after a crash,
+  up to the last full minute. `veshiru.exe` carries no counters. `tools/pgo/add_recordings.py` puts
+  recordings into the PGO profile in one step, and the `pgo-compare` workflow times two profiles on
+  one machine. See `docs/CI.md`.
+- CPU settings **Compile CPU code at startup** and **Back off spinning threads**, and **Mario Kart
+  World: 60 FPS mode**, all from Lichii and off by default.
+
 ### Changed
 
+- **Force maximum clocks starts off**, as in Lichii and Satsuma. It heats a laptop whose processor
+  and graphics card share their cooling. A choice already stored is kept.
 - **Home screen: square icons with the name underneath.** Every game in the row, the selected one
   included, is its own square icon, uncropped, with its name below it. The wide card of 4.3.0 is
   gone: the selected icon is a little larger and keeps the turning outline, and its play time,
   compatibility, Play, Options and Favorite sit under its name.
+
+### Removed
+
+- **The OpenGL renderer**, as upstream. Vulkan was the default already; a stored OpenGL choice becomes
+  Vulkan. The game list's "Remove OpenGL Pipeline Cache" went with it.
+
+### Fixed
+
+- Ocarina of Time, Mario Kart World, Tears of the Kingdom, Yoshi and Donkey Kong Bananza fixes from
+  the same Lichii range, and a CPU recompiler error with two constants that cancel out (Lichii #4130).
+
+### Verified
+
+- Checked without a game; nobody has compared frame rates with Lichii or Eglantine for this version.
 
 ## [4.3.0] - 2026-12-27
 

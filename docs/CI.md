@@ -47,7 +47,7 @@ All external toolchain and dependency downloads in CI are cryptographically veri
 
 The profile build configures with `-DVESHIRU_PGO_BUILD=ON`, so it names itself `veshiru-pgo` in the window title and the About dialog, and its startup log line ends with `| PGO`. The plain build keeps the `Veshiru` name. `VESHIRU_PGO_BUILD=AUTO` (the default) also detects a `*-pgo` `VESHIRU_BUILD_PLATFORM`, `VESHIRU_PGO_USE`, or `-fprofile-use` in the compiler flags, so a local profile build is named the same way.
 
-`veshiru-windows.profdata` is an LLVM v13 indexed IR profile (`clang-cl` MSVC ABI, `?`-mangled C++ symbols and `D:\a\Veshiru\Veshiru\` normalized internal-linkage paths) merged with balanced session weights across Switch 1 and Switch 2 gameplay workloads (`77,537` symbols, `23,103` active hot functions covering `Core`, `Vulkan`, `VideoCommon`, `Shader`, `Dynarmic`, `AudioCore`, NUP zstd streaming and Qt UI paths).
+`veshiru-windows.profdata` is an LLVM v13 indexed IR profile (`clang-cl` MSVC ABI, `?`-mangled C++ symbols and `D:\a\Veshiru\Veshiru\` normalized internal-linkage paths) merged with balanced session weights across Switch 1 and Switch 2 gameplay workloads (81,877 functions, Lichii's Windows profile among them at a third of the weight, covering `Core`, `Vulkan`, `VideoCommon`, `Shader`, `Dynarmic`, `AudioCore`, NUP zstd streaming and Qt UI paths).
 
 ### Building with the profile locally
 
@@ -66,9 +66,23 @@ A missing profile is a configure error, a non-Clang compiler warns and builds wi
 
 ### What the release workflow checks
 
-Before it configures, the `windows-x86_64-pgo` job reads the profile's summary with `llvm-profdata show` from the pinned LLVM (after stripping any 8-byte inter-bucket alignment padding into a temporary copy, since `clang-cl -fprofile-use` looks up buckets by offset while `llvm-profdata show`'s sequential payload iterator requires contiguous buckets) and writes its SHA-256, the tool's exit code and the counts to the job summary and to a check annotation. It fails when `llvm-profdata` cannot read the profile, or reports no functions or a maximum function count of zero; it warns under `50,000` functions (the committed profile has `77,537`). A profile that is unreadable or empty therefore fails the build instead of shipping a package that is PGO in name only.
+Before it configures, the `windows-x86_64-pgo` job reads the profile's summary with `llvm-profdata show` from the pinned LLVM (after stripping any 8-byte inter-bucket alignment padding into a temporary copy, since `clang-cl -fprofile-use` looks up buckets by offset while `llvm-profdata show`'s sequential payload iterator requires contiguous buckets) and writes its SHA-256, the tool's exit code and the counts to the job summary and to a check annotation. It fails when `llvm-profdata` cannot read the profile, or reports no functions or a maximum function count of zero; it warns under `50,000` functions (the committed profile has 81,877). A profile that is unreadable or empty therefore fails the build instead of shipping a package that is PGO in name only.
 
 The check reads the summary only. The per-function listing (`--all-functions --counts`, tens of megabytes for this profile) crashed the first version of the step on the runner with exit code 139, so the per-function audit (MSVC-mangled symbols, functions with a non-zero count) is done by `tools/windows/merge-pgo-profiles.ps1` where a profile is produced.
+
+### Performance recordings from the app
+
+Every release carries `veshiru-recorder.exe`: the same source built with `VESHIRU_PROFILE_RECORDER=ON` (`-fprofile-generate`, counting in bursts of about one in fifty with LLVM's sampled instrumentation, no ThinLTO: the functions' hashes are the same without it). `veshiru.exe` has no counters. **Settings > Testing > Performance Recording** closes Veshiru, runs the recorder on the same games, keys, saves and settings, and puts `veshiru-recording-<date>.zip` on the desktop when it ends, also after a crash (`src/veshiru/testing/profile_recording.h`). The zip holds `recording.json` (commit, version, compiler, and the title, ID and seconds of each game) and the raw counters.
+
+1. Add the zips to the profile, any number at once:
+   ```bash
+   python3 tools/pgo/add_recordings.py veshiru-recording-*.zip
+   ```
+   It says which games and which commit each one is from, how many source files changed since, gives every recording the same weight, and writes `veshiru-windows.profdata`.
+2. Commit the profile and push the commit to a branch named `claude/pgo-compare-<topic>`, or dispatch `pgo-compare`. It builds the test program with the old and the new profile and times both on one machine. That covers code that runs without a game, not a game's frame rate.
+3. Release as usual. The release workflow has the recorder write a recording and reads it back, and reports the recorder's and the packages' sizes as annotations.
+
+File-local functions are stored under their source path, and functions in an anonymous namespace also under a hash of it. The profile must name the checkout the release is built in, `D:\a\Veshiru\Veshiru\`; `tools/pgo/add_recordings.py --names-only` corrects one that does not.
 
 ### Retraining a multi-game PGO profile
 
