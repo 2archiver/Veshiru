@@ -88,6 +88,12 @@ jobs:
             runner: windows-2022
             pgo: true
             profile: veshiru-windows.profdata
+          # veshiru-recorder.exe, which goes into both packages: the program behind Settings >
+          # Testing > Performance Recording (docs/CI.md). No ThinLTO: its counters are the same
+          # without it, and it links in minutes.
+          - platform: windows-x86_64-recorder
+            runner: windows-2022
+            recorder: true
 
     steps:
       - name: Check out source
@@ -362,8 +368,14 @@ jobs:
         run: |
           set -euo pipefail
           build_tag="$RELEASE_TAG"
-          flags="-DWIN32 -D_WINDOWS -DNOMINMAX -flto=thin"
+          flags="-DWIN32 -D_WINDOWS -DNOMINMAX"
           pgo_build=OFF
+          recorder=OFF
+          if [ '${{ matrix.recorder }}' = true ]; then
+            recorder=ON
+          else
+            flags+=" -flto=thin"
+          fi
           if [ -n '${{ matrix.profile }}' ]; then
             flags+=" -fprofile-use=$(cygpath -m "$PWD/${{ matrix.profile }}")"
             flags+=" -Wno-error=profile-instr-out-of-date -Wno-error=profile-instr-unprofiled"
@@ -385,6 +397,7 @@ jobs:
             "-DVESHIRU_BUILD_TAG=${build_tag}" \
             -DVESHIRU_BUILD_PLATFORM=${{ matrix.platform }} \
             "-DVESHIRU_PGO_BUILD=${pgo_build}" \
+            "-DVESHIRU_PROFILE_RECORDER=${recorder}" \
             -DUSE_DISCORD_PRESENCE=ON \
             -DENABLE_RENHDRUM=ON \
             "-DRENHDRUM_DLL=$RENHDRUM_DLL" \
@@ -408,7 +421,9 @@ jobs:
         shell: bash
         run: |
           sccache --zero-stats
-          cmake --build build/release --target veshiru veshiru-cmd veshiru-updater --parallel
+          targets="veshiru veshiru-cmd veshiru-updater"
+          if [ '${{ matrix.recorder }}' = true ]; then targets=veshiru; fi
+          cmake --build build/release --target $targets --parallel
           sccache --show-stats
 
       - name: Stop sccache on Windows
@@ -425,7 +440,45 @@ jobs:
             .sccache
           key: ${{ steps.compiler-cache.outputs.cache-primary-key }}
 
+      # The recorder writes and packs a recording here, and the pinned llvm-profdata reads it: a
+      # recorder whose files nobody can use must not ship.
+      - name: Check the performance recorder
+        if: matrix.recorder
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          windeployqt --release --dir build/release/bin --libdir build/release/bin --plugindir build/release/bin/plugins --no-compiler-runtime --no-opengl-sw --no-system-d3d-compiler --no-translations build/release/bin/veshiru-recorder.exe
+          $dir = Join-Path $env:RUNNER_TEMP 'recording-check'
+          New-Item -ItemType Directory $dir | Out-Null
+          Push-Location build/release/bin
+          $output = & ./veshiru-recorder.exe --version
+          if ($LASTEXITCODE -ne 0 -or ($output -join "`n") -notmatch [regex]::Escape("Veshiru $env:RELEASE_TAG (")) {
+            throw "veshiru-recorder.exe --version did not report $env:RELEASE_TAG (exit ${LASTEXITCODE}): $output"
+          }
+          & ./veshiru-recorder.exe --check-recorder $dir
+          if ($LASTEXITCODE -ne 0) { throw "The recorder wrote no recording (exit $LASTEXITCODE)" }
+          Pop-Location
+          $zip = Get-ChildItem $dir -Filter veshiru-recording-*.zip
+          Expand-Archive $zip.FullName -DestinationPath (Join-Path $dir 'zip')
+          Get-Content (Join-Path $dir 'zip/recording.json')
+          & "$env:LLVM_ROOT/bin/llvm-profdata.exe" merge -o (Join-Path $dir 'check.profdata') (Join-Path $dir 'zip/veshiru.profraw')
+          if ($LASTEXITCODE -ne 0) { throw 'llvm-profdata cannot read the recording' }
+          $exe = [math]::Round((Get-Item build/release/bin/veshiru-recorder.exe).Length / 1MB, 1)
+          $size = [math]::Round($zip.Length / 1MB, 1)
+          Write-Host "::notice title=Performance recorder::veshiru-recorder.exe is $exe MiB; an empty recording's zip is $size MiB"
+
+      - name: Upload the performance recorder
+        if: matrix.recorder
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: recorder-${{ github.sha }}
+          path: build/release/bin/veshiru-recorder.exe
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Package Windows binary
+        if: ${{ !matrix.recorder }}
         shell: pwsh
         run: |
           foreach ($exe in 'veshiru.exe', 'veshiru-cmd.exe') {
@@ -442,6 +495,7 @@ jobs:
           windeployqt --release --dir build/release/bin --libdir build/release/bin --plugindir build/release/bin/plugins --no-compiler-runtime --no-opengl-sw --no-system-d3d-compiler --no-translations build/release/bin/veshiru.exe
 
       - name: Verify packaged console executables and version
+        if: ${{ !matrix.recorder }}
         shell: pwsh
         env:
           RELEASE_TAG: ${{ inputs.release_tag }}
@@ -465,6 +519,7 @@ jobs:
           }
 
       - name: Include licenses and model notices
+        if: ${{ !matrix.recorder }}
         shell: pwsh
         run: |
           Copy-Item LICENSE.txt -Destination build/release/bin
@@ -473,6 +528,7 @@ jobs:
       # The artifact is the bin folder itself: GitHub zips artifacts on download, and uploading a
       # zip gave a zip inside a zip. The release job zips it once for the release.
       - name: Upload Windows binary
+        if: ${{ !matrix.recorder }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: veshiru-${{ matrix.platform }}-${{ github.sha }}
@@ -494,6 +550,12 @@ jobs:
           pattern: veshiru-*-${{ github.sha }}
           path: artifacts
 
+      - name: Download the performance recorder
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: recorder-${{ github.sha }}
+          path: recorder
+
       - name: Package release files
         shell: bash
         run: |
@@ -505,6 +567,7 @@ jobs:
           # stable names let the notes table link to them.
           strip_sha() { sed "s/-${GITHUB_SHA}//" <<< "$1"; }
           for artifact in artifacts/*/; do
+            install -m 0644 recorder/veshiru-recorder.exe "$artifact/veshiru-recorder.exe"
             name=$(strip_sha "$(basename "$artifact")")
             archive="${name}.zip"
             (cd "$artifact" && zip -qr "${GITHUB_WORKSPACE}/release-dist/${archive}" .)
@@ -515,6 +578,9 @@ jobs:
           # releases too; renaming them here would silently disable updates.
           for name in veshiru-windows-x86_64 veshiru-windows-x86_64-pgo; do
             unzip -tq "release-dist/$name.zip"
+            size=$(( $(stat -c %s "release-dist/$name.zip") / 1048576 ))
+            recorder=$(unzip -v "release-dist/$name.zip" | awk '$NF == "veshiru-recorder.exe" { print int($3 / 1048576) }')
+            echo "::notice title=Package size::$name.zip is $size MiB, $recorder MiB of it the performance recorder"
           done
           (cd release-dist && sha256sum -- *.zip > SHA256SUMS.txt && sha256sum --check SHA256SUMS.txt)
 

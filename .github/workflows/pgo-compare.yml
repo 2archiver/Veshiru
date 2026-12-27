@@ -1,0 +1,126 @@
+# SPDX-FileCopyrightText: Copyright 2026 Veshiru Emulator Project
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Is this branch's PGO profile better than the one another branch has? Builds the test program with
+# each, the way the release is built, and times both on one machine (tools/pgo/compare_builds.py).
+name: pgo-compare
+
+on:
+  push:
+    branches: ['claude/pgo-compare*']
+  workflow_dispatch:
+    inputs:
+      base:
+        description: Branch, tag or commit whose veshiru-windows.profdata to compare with
+        type: string
+        default: main
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Tests with the ${{ matrix.profile }} profile
+    runs-on: windows-2022
+    timeout-minutes: 150
+    strategy:
+      matrix:
+        profile: [old, new]
+    env:
+      SCCACHE_DIR: ${{ github.workspace }}/.sccache
+      SCCACHE_CACHE_SIZE: 3G
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - name: Take the other branch's profile
+        if: matrix.profile == 'old'
+        shell: bash
+        env:
+          BASE: ${{ inputs.base || 'main' }}
+        run: |
+          commit=$(git rev-parse --verify "origin/$BASE^{commit}" 2>/dev/null || git rev-parse --verify "$BASE^{commit}")
+          git checkout "$commit" -- veshiru-windows.profdata
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
+      - name: Install LLVM
+        shell: pwsh
+        run: ./tools/windows/install-llvm.ps1
+      - uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4
+        with:
+          version: "6.8.3"
+          host: windows
+          target: desktop
+          arch: win64_msvc2022_64
+          modules: qtcharts
+          cache: true
+      - name: Install Vulkan SDK
+        shell: pwsh
+        run: ./tools/windows/install-vulkan-sdk.ps1
+      - name: Restore CPM downloads
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: .cache/cpm
+          key: cpm-windows-x86_64-pgo-v2-${{ hashFiles('cpmfile.json', 'CMakeLists.txt', 'CMakeModules/CPM*.cmake', 'externals/**/CMakeLists.txt', 'src/**/CMakeLists.txt') }}
+          restore-keys: |
+            cpm-windows-x86_64-pgo-v2-
+            cpm-windows-x86_64-v2-
+            cpm-Windows-
+      - name: Configure
+        shell: bash
+        run: |
+          set -euo pipefail
+          flags="-DWIN32 -D_WINDOWS -DNOMINMAX -flto=thin -fprofile-use=$(cygpath -m "$PWD/veshiru-windows.profdata")"
+          flags+=" -Wno-error=profile-instr-out-of-date -Wno-error=profile-instr-unprofiled -Wno-error=backend-plugin"
+          flags+=" -mllvm -pgo-warn-missing-function"
+          cmake -S . -B build/compare -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_TESTING=ON -DVESHIRU_TESTS=ON -DVESHIRU_CMD=OFF -DVESHIRU_ROOM=OFF \
+            -DVESHIRU_ROOM_STANDALONE=OFF -DVESHIRU_USE_BUNDLED_QT=OFF -DENABLE_QT_TRANSLATION=OFF \
+            -DVESHIRU_USE_BUNDLED_SDL3=ON -DENABLE_UPDATE_CHECKER=ON -DVESHIRU_PGO_BUILD=ON \
+            -DUSE_DISCORD_PRESENCE=ON -DENABLE_RENHDRUM=OFF \
+            "-DCMAKE_C_COMPILER=$LLVM_ROOT/bin/clang-cl.exe" "-DCMAKE_CXX_COMPILER=$LLVM_ROOT/bin/clang-cl.exe" \
+            "-DCMAKE_LINKER=$LLVM_ROOT/bin/lld-link.exe" "-DCMAKE_AR=$LLVM_ROOT/bin/llvm-lib.exe" \
+            "-DCMAKE_C_FLAGS=$flags" "-DCMAKE_CXX_FLAGS=-EHsc $flags"
+      - name: Build the test program
+        shell: bash
+        run: |
+          set -o pipefail
+          cmake --build build/compare --target tests --parallel > build-log.txt 2>&1 || {
+            grep -nE " error: |fatal error|lld-link: error" build-log.txt | head -40
+            exit 1
+          }
+          changed=$(grep -oE 'function control flow change detected \(hash mismatch\) \S+' build-log.txt | sort -u | wc -l)
+          missing=$(grep -oE 'no profile data available for function \S+' build-log.txt | sort -u | wc -l)
+          anonymous=$(grep -oE 'no profile data available for function \S+' build-log.txt | sort -u | grep -c '?A0x' || true)
+          echo "::notice title=${{ matrix.profile }} profile::$changed functions changed since it was recorded, $missing have no record, $anonymous of those in an anonymous namespace"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: tests-${{ matrix.profile }}
+          path: |
+            build/compare/bin/*.exe
+            build/compare/bin/*.dll
+          retention-days: 3
+
+  compare:
+    name: Time both on one machine
+    needs: build
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          path: ${{ runner.temp }}/builds
+      - name: Compare
+        shell: bash
+        run: |
+          set -o pipefail
+          builds=$(cygpath -m "$RUNNER_TEMP/builds")
+          old=$(find "$builds/tests-old" -name tests.exe | head -1)
+          new=$(find "$builds/tests-new" -name tests.exe | head -1)
+          python tools/pgo/compare_builds.py "$old" "$new" | tee compare.txt
+          echo '```' >> "$GITHUB_STEP_SUMMARY"; cat compare.txt >> "$GITHUB_STEP_SUMMARY"; echo '```' >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=PGO comparison::$(tail -1 compare.txt)"

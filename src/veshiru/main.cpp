@@ -330,6 +330,11 @@ int main(int argc, char* argv[]) try {
     if (argc >= 2 && std::string_view{argv[1]} == Veshiru::ProfileRecording::SessionArgument) {
         return Veshiru::ProfileRecording::RunSession(argc, argv);
     }
+#ifdef VESHIRU_PROFILE_RECORDER
+    if (argc == 3 && std::string_view{argv[1]} == "--check-recorder") {
+        return Veshiru::ProfileRecording::Recorder::Check(QString::fromLocal8Bit(argv[2]));
+    }
+#endif
 #if VESHIRU_ROOM
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--room") == 0) {

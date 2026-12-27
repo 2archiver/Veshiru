@@ -416,6 +416,18 @@ void End() {
     }
 }
 
+int Check(const QString& dir) {
+    const QString recording = QDir(dir).filePath(QStringLiteral("recording"));
+    if (!QDir().mkpath(recording)) {
+        return EXIT_FAILURE;
+    }
+    writer = std::make_unique<Writer>(recording);
+    GameStarted(0, "Check");
+    End();
+    const PackResult result = Pack(recording, dir);
+    return result.zip_path.isEmpty() ? EXIT_FAILURE : EXIT_SUCCESS;
+}
+
 #else
 
 bool Begin() {
@@ -427,6 +439,10 @@ void GameStarted(unsigned long long, const std::string&) {}
 void GameStopped() {}
 
 void End() {}
+
+int Check(const QString&) {
+    return EXIT_FAILURE;
+}
 
 #endif
 

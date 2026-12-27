@@ -256,6 +256,13 @@ if (VESHIRU_PROFILE_RECORDER)
         # The recorder names its files itself; nothing is written here.
         set(VESHIRU_PGO_GENERATE "veshiru-recording")
     endif()
+    # Count in bursts, about one in fifty: every thread adding to the same counters all the time
+    # made a small multi-threaded test six times slower, this makes it about 1.3 times, with the
+    # same proportions. Games then run close to how they do in the ordinary program.
+    foreach (option IN ITEMS -sampled-instrumentation -sampled-instr-burst-duration=200
+                             -sampled-instr-period=10007)
+        add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:SHELL:-mllvm ${option}>")
+    endforeach()
 endif()
 if (VESHIRU_PGO_GENERATE)
     if (CXX_CLANG_CL OR CXX_CLANG)

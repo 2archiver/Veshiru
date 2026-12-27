@@ -61,6 +61,9 @@ void GameStarted(unsigned long long title_id, const std::string& name);
 void GameStopped();
 /// Writes the final counters. Call it when the emulation has stopped and no window is left.
 void End();
+/// Writes and packs a recording of nothing into `dir`: the release workflow checks the recorder with
+/// it, on a machine without a graphics card.
+int Check(const QString& dir);
 
 } // namespace Recorder
 
