@@ -8,6 +8,13 @@ go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them into a version
 
 ## [Unreleased]
 
+### Changed
+
+- **Home screen: square icons with the name underneath.** Every game in the row, the selected one
+  included, is its own square icon, uncropped, with its name below it. The wide card of 4.3.0 is
+  gone: the selected icon is a little larger and keeps the turning outline, and its play time,
+  compatibility, Play, Options and Favorite sit under its name.
+
 ## [4.3.0] - 2026-12-27
 
 ### Changed

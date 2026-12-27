@@ -21,8 +21,9 @@ class QPainter;
 class QTimer;
 class QVariantAnimation;
 
-/// Veshiru's home screen: one row of covers where the selected game opens into a wide card with
-/// its name, status, play time and buttons, over a blue backdrop lit by that game's own cover.
+/// Veshiru's home screen: one row of square game icons with their names underneath. The selected
+/// one carries a moving outline, its play time and its buttons, over a blue backdrop lit by the
+/// icon's own colors.
 /// Quick settings sit under the row, and the keyboard or a controller reaches all of it.
 ///
 /// Everything is painted here rather than built from child widgets, so a frame of the moving
@@ -89,36 +90,38 @@ private:
         QString title;
         QString status;
         QColor status_color;
-        QString details;
         u64 program_id{};
         u64 play_time{};
         bool favorite{};
         bool art_loaded{};
         QPixmap art;
-        QPixmap small_art; ///< At the size of a closed card
-        QPixmap large_art; ///< At the size of the open card
+        QPixmap small_art; ///< At the size of the other icons
+        QPixmap large_art; ///< At the size of the selected icon
     };
 
     enum class Zone { Row, Tiles };
     enum class Button { None = -1, Play, Options, Favorite, Count };
 
     struct Metrics {
-        qreal margin;    ///< Left and right edge of the content
-        qreal card;      ///< Height of the open card, and width of its cover
-        qreal info;      ///< Width of the open card's text
-        qreal small;     ///< Side of a closed card
-        qreal gap;       ///< Between cards
-        qreal card_top;  ///< Top of the open card
+        qreal margin;   ///< Left and right edge of the content
+        qreal card;     ///< Side of the selected game's icon
+        qreal small;    ///< Side of the other icons
+        qreal gap;      ///< Between icons
+        qreal card_top; ///< Top of the selected icon
+        qreal name_top; ///< Top of the names under the icons
+        qreal button_top;
+        qreal button; ///< Height of Play, Options and Favorite
         qreal tile_top;
         qreal tile_height;
-        qreal scale;     ///< Text and button scale, 1 at a 720p window
+        qreal scale; ///< Text and button scale, 1 at a 720p window
     };
 
     Metrics Layout() const;
-    /// How open a card is: 1 for the selected one, moving between two while the row slides.
+    /// How selected an icon is: 1 for the selected one, moving between two while the row slides.
     qreal Openness(int index) const;
     QRectF CardRect(int index, const Metrics& m) const;
-    QRectF ButtonRect(Button button, const QRectF& card, const Metrics& m) const;
+    QRectF NameRect(int index, const Metrics& m) const;
+    QRectF ButtonRect(Button button, const Metrics& m) const;
     QRectF TileRect(int index, const Metrics& m) const;
     QRegion OutlineRegion() const;
 
@@ -136,10 +139,10 @@ private:
     void LoadArt(Entry& entry);
     const QPixmap& ScaledArt(Entry& entry, bool large, const Metrics& m);
 
-    void PaintClosedCard(QPainter& painter, Entry& entry, const QRectF& rect, const Metrics& m,
-                         bool hovered);
-    void PaintOpenCard(QPainter& painter, Entry& entry, const QRectF& rect, qreal openness,
-                       const Metrics& m);
+    void PaintIcon(QPainter& painter, int index, const Metrics& m);
+    void PaintName(QPainter& painter, int index, const Metrics& m);
+    /// The selected game's play time and its buttons.
+    void PaintSelected(QPainter& painter, const Metrics& m);
     void PaintTiles(QPainter& painter, const Metrics& m);
     void PaintFooter(QPainter& painter, const Metrics& m);
 

@@ -46,9 +46,10 @@ constexpr qreal OutlineWidth = 4;
 constexpr qreal OutlineGap = 6;
 /// How far the glow around the outline reaches.
 constexpr int OutlineReach = 16;
-constexpr qreal CardRadius = 22;
-constexpr qreal ClosedCardRadius = 18;
-/// Cards further than this from the selected one drop their scaled covers.
+constexpr qreal IconRadius = 8;
+/// How much larger the selected game's icon is.
+constexpr qreal SelectedGrowth = 1.07;
+/// Icons further than this from the selected one drop their scaled pictures.
 constexpr int KeptCards = 12;
 
 QFont Sized(QFont font, qreal pixels, QFont::Weight weight = QFont::Normal) {
@@ -205,15 +206,10 @@ void HomeView::Rebuild() {
                               .toULongLong();
         entry.status = index.siblingAtColumn(GameListModel::COLUMN_COMPAT).data().toString();
         if (const auto compat = QtCommon::Game::FindSatsumaCompat(entry.program_id)) {
-            entry.status_color = QColor(QString::fromLatin1(
-                compat->color.data(), static_cast<int>(compat->color.size())));
+            entry.status_color = QColor(
+                QString::fromLatin1(compat->color.data(), static_cast<int>(compat->color.size())));
         }
 
-        QStringList details{index.data(GameListItemPath::FileTypeRole).toString(),
-                            index.siblingAtColumn(GameListModel::COLUMN_SIZE).data().toString(),
-                            index.data(GameListItemPath::VersionRole).toString()};
-        details.removeAll(QString{});
-        entry.details = details.join(QStringLiteral("  ·  "));
         entries.push_back(std::move(entry));
     }
 
@@ -291,7 +287,19 @@ const QPixmap& HomeView::ScaledArt(Entry& entry, bool large, const Metrics& m) {
     const qreal ratio = devicePixelRatioF();
     const int pixels = qRound((large ? m.card : m.small) * ratio);
     if (!entry.art.isNull() && scaled.width() != pixels) {
-        scaled = entry.art.scaled(pixels, pixels, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        // Whole and in its own shape: a picture that is not square gets bars, not a crop.
+        const QPixmap fitted =
+            entry.art.scaled(pixels, pixels, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        if (std::abs(fitted.width() - fitted.height()) <= 1) {
+            scaled =
+                entry.art.scaled(pixels, pixels, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        } else {
+            scaled = QPixmap(pixels, pixels);
+            scaled.fill(QColor(0x0d, 0x20, 0x4c));
+            QPainter painter(&scaled);
+            painter.drawPixmap((pixels - fitted.width()) / 2, (pixels - fitted.height()) / 2,
+                               fitted.width(), fitted.height(), fitted);
+        }
         scaled.setDevicePixelRatio(ratio);
     }
     return scaled;
@@ -305,22 +313,26 @@ HomeView::Metrics HomeView::Layout() const {
     const qreal h = height();
     m.scale = std::clamp(std::min(w / 1280.0, h / 620.0), 0.8, 1.5);
     m.margin = std::clamp(w * 0.045, 24.0, 110.0);
-    m.gap = 20 * m.scale;
     m.tile_height = tiles.empty() ? 0 : 58 * m.scale;
 
-    const qreal label = 44 * m.scale;
-    const qreal below = tiles.empty() ? 0 : 40 * m.scale;
-    const qreal foot = 54 * m.scale;
-    const qreal room = h - label - below - m.tile_height - foot - 20 * m.scale;
-    m.card = std::clamp(std::min(room, w * 0.29), 130.0, 460.0);
-    m.info = std::clamp(m.card * 1.12, 230.0, 470.0);
-    m.info = std::min(m.info, std::max(120.0, w - 2 * m.margin - m.card));
-    m.small = m.card * 0.84;
+    m.button = 42 * m.scale;
 
-    const qreal group = label + m.card + below + m.tile_height;
+    const qreal label = 48 * m.scale;
+    // Under an icon: its name, and for the selected game a line about it and its buttons.
+    const qreal text = 72 * m.scale;
+    const qreal below = tiles.empty() ? 0 : 34 * m.scale;
+    const qreal foot = 54 * m.scale;
+    const qreal room = h - label - text - m.button - below - m.tile_height - foot - 12 * m.scale;
+    m.card = std::clamp(std::min(room, w * 0.215), 110.0, 420.0);
+    m.small = m.card / SelectedGrowth;
+    m.gap = std::max(26 * m.scale, m.card * 0.09);
+
+    const qreal group = label + m.card + text + m.button + below + m.tile_height;
     const qreal top = std::max(4.0, (h - foot - group) * 0.5);
     m.card_top = top + label;
-    m.tile_top = m.card_top + m.card + below;
+    m.name_top = m.card_top + m.card + 16 * m.scale;
+    m.button_top = m.card_top + m.card + text;
+    m.tile_top = m.button_top + m.button + below;
     return m;
 }
 
@@ -329,46 +341,36 @@ qreal HomeView::Openness(int index) const {
 }
 
 QRectF HomeView::CardRect(int index, const Metrics& m) const {
-    const qreal opened = m.card + m.info - m.small; // What opening adds to a card's width
     const qreal step = m.small + m.gap;
-    const int base = static_cast<int>(std::floor(position));
-    // Left edge of a card in the row, counting the part of the open cards before it.
-    const auto row_left = [&](int card) {
-        qreal left = card * step;
-        for (const int other : {base, base + 1}) {
-            if (other < card) {
-                left += opened * Openness(other);
-            }
-        }
-        return left;
-    };
-    const qreal part = position - base;
-    const qreal current = row_left(base) * (1 - part) + row_left(base + 1) * part;
-    // After the first game, a slice of the previous cover stays in view on the left.
-    const qreal peek = std::min(position, 1.0) * (m.small * 0.4);
-    const qreal total = VisibleCount() * step - m.gap + opened;
+    const qreal total = VisibleCount() * step - m.gap;
+    // Past the second game, the one before the selected stays in view on the left.
     const qreal scroll =
-        std::clamp(current - peek, 0.0, std::max(0.0, total - (width() - 2 * m.margin)));
-
-    const qreal open = Openness(index);
-    const qreal height = m.small + (m.card - m.small) * open;
-    return {m.margin + row_left(index) - scroll, m.card_top + (m.card - height) * 0.5,
-            m.small + opened * open, height};
+        std::clamp((position - 1) * step, 0.0, std::max(0.0, total - (width() - 2 * m.margin)));
+    const qreal side = m.small + (m.card - m.small) * Openness(index);
+    const qreal center = m.margin + index * step - scroll + m.small * 0.5;
+    return {center - side * 0.5, m.card_top + (m.card - side) * 0.5, side, side};
 }
 
-QRectF HomeView::ButtonRect(Button button, const QRectF& card, const Metrics& m) const {
-    const qreal side = 42 * m.scale;
-    const qreal play_width = 122 * m.scale;
-    const qreal pad = 24 * m.scale;
-    const qreal left = card.left() + card.height() + pad;
-    const qreal top = card.bottom() - pad - side;
+QRectF HomeView::NameRect(int index, const Metrics& m) const {
+    const QRectF icon = CardRect(index, m);
+    const qreal name_width = m.small + m.gap * 0.6;
+    return {icon.center().x() - name_width * 0.5, m.name_top, name_width, 24 * m.scale};
+}
+
+QRectF HomeView::ButtonRect(Button button, const Metrics& m) const {
+    const qreal side = m.button;
+    const qreal play_width = 112 * m.scale;
+    const qreal gap = 9 * m.scale;
+    const qreal total = play_width + 2 * (gap + side);
+    const qreal left = std::clamp(CardRect(selected, m).center().x() - total * 0.5, m.margin,
+                                  std::max(m.margin, width() - m.margin - total));
     switch (button) {
     case Button::Play:
-        return {left, top, play_width, side};
+        return {left, m.button_top, play_width, side};
     case Button::Options:
-        return {left + play_width + 10 * m.scale, top, side, side};
+        return {left + play_width + gap, m.button_top, side, side};
     case Button::Favorite:
-        return {left + play_width + 18 * m.scale + side, top, side, side};
+        return {left + play_width + 2 * gap + side, m.button_top, side, side};
     case Button::None:
     case Button::Count:
         break;
@@ -400,7 +402,7 @@ QRegion HomeView::OutlineRegion() const {
 int HomeView::CardAt(const QPointF& point) const {
     const Metrics m = Layout();
     for (int i = 0; i < VisibleCount(); ++i) {
-        if (CardRect(i, m).contains(point)) {
+        if (CardRect(i, m).contains(point) || NameRect(i, m).contains(point)) {
             return i;
         }
     }
@@ -412,9 +414,8 @@ HomeView::Button HomeView::ButtonAt(const QPointF& point) const {
         return Button::None;
     }
     const Metrics m = Layout();
-    const QRectF card = CardRect(selected, m);
     for (int i = 0; i < static_cast<int>(Button::Count); ++i) {
-        if (ButtonRect(static_cast<Button>(i), card, m).contains(point)) {
+        if (ButtonRect(static_cast<Button>(i), m).contains(point)) {
             return static_cast<Button>(i);
         }
     }
@@ -455,7 +456,7 @@ void HomeView::Select(int index) {
         }
     }
     slide->stop();
-    // A long jump starts next to its target instead of opening every card on the way.
+    // A long jump starts next to its target instead of passing every game on the way.
     if (std::abs(position - selected) > 3) {
         position = selected + (position > selected ? 3 : -3);
     }
@@ -472,7 +473,7 @@ void HomeView::OpenMenu() {
         return;
     }
     const Metrics m = Layout();
-    const QRectF button = ButtonRect(Button::Options, CardRect(selected, m), m);
+    const QRectF button = ButtonRect(Button::Options, m);
     emit MenuRequested(entries[visible[selected]].index,
                        mapToGlobal(QPointF(button.left(), button.bottom() + 6).toPoint()));
 }
@@ -634,7 +635,7 @@ void HomeView::mousePressEvent(QMouseEvent* event) {
         ActivateTile(tile);
         return;
     }
-    pressed_button = card == selected ? ButtonAt(point) : Button::None;
+    pressed_button = ButtonAt(point);
     if (pressed_button == Button::None && card >= 0) {
         Select(card);
     }
@@ -681,8 +682,7 @@ void HomeView::mouseDoubleClickEvent(QMouseEvent* event) {
 void HomeView::mouseMoveEvent(QMouseEvent* event) {
     const int card = CardAt(event->position());
     const int tile = TileAt(event->position());
-    const Button button = card >= 0 && card == selected ? ButtonAt(event->position())
-                                                        : Button::None;
+    const Button button = ButtonAt(event->position());
     if (card == hovered_card && tile == hovered_tile && button == hovered_button) {
         return;
     }
@@ -752,8 +752,7 @@ void HomeView::changeEvent(QEvent* event) {
 
 void HomeView::UpdateOutlineTimer() {
     // Nothing moves behind another program's window, or while a setting has the focus.
-    const bool run =
-        isVisible() && isActiveWindow() && zone == Zone::Row && !visible.empty();
+    const bool run = isVisible() && isActiveWindow() && zone == Zone::Row && !visible.empty();
     if (run && !outline_timer->isActive()) {
         outline_timer->start();
     } else if (!run && outline_timer->isActive()) {
@@ -848,18 +847,21 @@ void HomeView::UpdateBackdrop() {
 
 // ---- Painting ----
 
-void HomeView::PaintClosedCard(QPainter& painter, Entry& entry, const QRectF& rect,
-                               const Metrics& m, bool hovered) {
-    const QPainterPath shape = RoundedPath(rect, ClosedCardRadius);
-    const QPixmap& art = ScaledArt(entry, false, m);
+void HomeView::PaintIcon(QPainter& painter, int index, const Metrics& m) {
+    Entry& entry = entries[visible[index]];
+    const QRectF rect = CardRect(index, m);
+    const qreal openness = Openness(index);
+    const bool hovered = index == hovered_card;
+
     painter.save();
-    painter.setClipPath(shape);
+    painter.setClipPath(RoundedPath(rect, IconRadius));
+    const QPixmap& art = ScaledArt(entry, openness > 0, m);
     if (art.isNull()) {
         painter.fillRect(rect, QColor(0x12, 0x2c, 0x66));
     } else {
-        painter.drawPixmap(rect.topLeft(), art);
+        painter.drawPixmap(rect, art, QRectF(art.rect()));
     }
-    painter.fillRect(rect, QColor(0x05, 0x0e, 0x26, hovered ? 20 : 74));
+    painter.fillRect(rect, QColor(0x05, 0x0e, 0x26, hovered ? 0 : qRound(46 * (1 - openness))));
     painter.restore();
     if (art.isNull()) {
         painter.setFont(Sized(font(), 16 * m.scale, QFont::DemiBold));
@@ -868,157 +870,106 @@ void HomeView::PaintClosedCard(QPainter& painter, Entry& entry, const QRectF& re
                          entry.title);
     }
     painter.setBrush(Qt::NoBrush);
-    painter.setPen(QPen(WithAlpha(EdgeLine, hovered ? 170 : 48), hovered ? 2 : 1));
-    painter.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), ClosedCardRadius,
-                            ClosedCardRadius);
-}
+    painter.setPen(QPen(WithAlpha(EdgeLine, hovered ? 170 : 56), hovered ? 2 : 1));
+    painter.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), IconRadius, IconRadius);
 
-void HomeView::PaintOpenCard(QPainter& painter, Entry& entry, const QRectF& rect, qreal openness,
-                             const Metrics& m) {
-    const qreal radius = ClosedCardRadius + (CardRadius - ClosedCardRadius) * openness;
-    const QRectF cover(rect.left(), rect.top(), rect.height(), rect.height());
-
-    painter.save();
-    painter.setClipPath(RoundedPath(rect, radius));
-    QLinearGradient surface(rect.topLeft(), rect.bottomRight());
-    surface.setColorAt(0, QColor(0x17, 0x3c, 0x8c));
-    surface.setColorAt(1, QColor(0x09, 0x18, 0x3e));
-    painter.fillRect(rect, surface);
-
-    const QPixmap& art = ScaledArt(entry, true, m);
-    if (art.isNull()) {
-        painter.fillRect(cover, QColor(0x12, 0x2c, 0x66));
-        painter.setFont(Sized(font(), 18 * m.scale, QFont::DemiBold));
-        painter.setPen(TextPrimary);
-        painter.drawText(cover.adjusted(16, 16, -16, -16), Qt::AlignCenter | Qt::TextWordWrap,
-                         entry.title);
-    } else {
-        painter.drawPixmap(cover, art, QRectF(art.rect()));
-    }
-    if (openness < 1) {
-        painter.fillRect(cover, QColor(0x05, 0x0e, 0x26, qRound(74 * (1 - openness))));
-    }
-
-    // The text comes in during the second half of the opening.
-    const qreal text_opacity = std::clamp((openness - 0.45) / 0.55, 0.0, 1.0);
-    if (text_opacity > 0) {
-        painter.setOpacity(text_opacity);
-        const qreal s = m.scale;
-        const qreal pad = 24 * s;
-        const qreal left = cover.right() + pad;
-        const qreal text_width = std::max<qreal>(40, m.info - pad - 20 * s);
-        const QRectF play = ButtonRect(Button::Play, rect, m);
-        qreal y = rect.top() + 22 * s;
-
-        if (!entry.status.isEmpty()) {
-            painter.setPen(Qt::NoPen);
-            painter.setBrush(entry.status_color.isValid() ? entry.status_color : AccentLight);
-            const qreal dot = 9 * s;
-            painter.drawEllipse(QRectF(left, y + 5 * s, dot, dot));
-            painter.setFont(Sized(font(), 13 * s, QFont::Medium));
-            painter.setPen(TextSecondary);
-            painter.drawText(QRectF(left + dot + 8 * s, y, text_width - dot, 19 * s),
-                             Qt::AlignLeft | Qt::AlignVCenter, entry.status);
-            y += 26 * s;
-        }
-
-        // Two lines of small text stay under the name, whatever its length.
-        const qreal line = 21 * s;
-        const qreal title_room = std::max<qreal>(24 * s, play.top() - 14 * s - 2 * line - y);
-        qreal title_size = std::clamp(m.card * 0.092, 18.0, 38.0);
-        QRectF title_rect;
-        for (;; title_size -= 2) {
-            painter.setFont(Sized(font(), title_size, QFont::Bold));
-            title_rect = painter.boundingRect(QRectF(left, y, text_width, 4000),
-                                              Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap,
-                                              entry.title);
-            if (title_rect.height() <= title_room && title_rect.width() <= text_width + 1) {
-                break;
-            }
-            if (title_size <= 15) {
-                title_rect.setHeight(std::min(title_rect.height(), title_room));
-                break;
-            }
-        }
-        painter.setPen(TextPrimary);
-        painter.drawText(QRectF(left, y, text_width, title_rect.height() + 2),
-                         Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap, entry.title);
-        y += title_rect.height() + 6 * s;
-
-        painter.setFont(Sized(font(), 13 * s));
-        painter.setPen(TextSecondary);
-        QString played = tr("Not played yet");
-        if (entry.play_time >= 3600) {
-            played = tr("Played %1 h %2 min")
-                         .arg(entry.play_time / 3600)
-                         .arg(entry.play_time % 3600 / 60);
-        } else if (entry.play_time > 0) {
-            played = tr("Played %1 min").arg(std::max<u64>(1, entry.play_time / 60));
-        }
-        painter.drawText(QRectF(left, y, text_width, line), Qt::AlignLeft | Qt::AlignVCenter,
-                         played);
-        painter.setPen(TextMuted);
-        painter.drawText(QRectF(left, y + line, text_width, line),
-                         Qt::AlignLeft | Qt::AlignVCenter,
-                         painter.fontMetrics().elidedText(entry.details, Qt::ElideRight,
-                                                          static_cast<int>(text_width)));
-
-        // Play, Options, Favorite
-        const auto lit = [this](Button button) { return hovered_button == button; };
-        const auto down = [this](Button button) { return pressed_button == button; };
-        QLinearGradient fill(play.topLeft(), play.bottomRight());
-        fill.setColorAt(0, lit(Button::Play) ? AccentLight.lighter(112) : AccentLight);
-        fill.setColorAt(1, down(Button::Play) ? Accent.darker(115) : Accent);
-        painter.setPen(Qt::NoPen);
-        painter.setBrush(fill);
-        painter.drawRoundedRect(play, play.height() / 2, play.height() / 2);
-        painter.setBrush(OnAccent);
-        const QFont play_font = Sized(font(), 15 * s, QFont::Bold);
-        const qreal play_text = QFontMetricsF(play_font).horizontalAdvance(tr("Play"));
-        const QPointF mark(play.center().x() - (play_text + 22 * s) / 2, play.center().y());
-        QPolygonF triangle;
-        triangle << mark + QPointF(0, -7 * s) << mark + QPointF(0, 7 * s)
-                 << mark + QPointF(12 * s, 0);
-        painter.drawPolygon(triangle);
-        painter.setPen(OnAccent);
-        painter.setFont(play_font);
-        painter.drawText(QRectF(mark.x() + 22 * s, play.top(), play_text + 2, play.height()),
-                         Qt::AlignLeft | Qt::AlignVCenter, tr("Play"));
-
-        for (const Button button : {Button::Options, Button::Favorite}) {
-            const QRectF disc = ButtonRect(button, rect, m);
-            painter.setPen(QPen(WithAlpha(EdgeLine, lit(button) ? 200 : 78), 1));
-            painter.setBrush(QColor(0x78, 0xaa, 0xff, down(button) ? 90 : lit(button) ? 66 : 38));
-            painter.drawEllipse(disc);
-            if (button == Button::Options) {
-                painter.setPen(Qt::NoPen);
-                painter.setBrush(QColor(0xea, 0xf3, 0xff));
-                for (const int offset : {-7, 0, 7}) {
-                    painter.drawEllipse(disc.center() + QPointF(offset * s, 0), 2.2 * s, 2.2 * s);
-                }
-            } else {
-                const QColor star = entry.favorite ? AccentLight : QColor(0xea, 0xf3, 0xff);
-                painter.setPen(QPen(star, 1.5 * s, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-                painter.setBrush(entry.favorite ? QBrush(star) : QBrush(Qt::NoBrush));
-                painter.drawPolygon(StarShape(disc.center() + QPointF(0, 0.6 * s), 9 * s));
-            }
-        }
-    }
-    painter.restore();
-
-    if (zone == Zone::Row) {
+    if (openness > 0 && zone == Zone::Row) {
         const qreal grow = OutlineGap;
         const qreal strength = openness * (isActiveWindow() ? 1.0 : 0.5);
         const qreal turn =
             static_cast<qreal>(outline_clock.elapsed() % Veshiru::MovingOutlinePeriod) /
             Veshiru::MovingOutlinePeriod;
         Veshiru::PaintMovingOutline(painter, rect.adjusted(-grow, -grow, grow, grow),
-                                    radius + grow, OutlineWidth, turn, 7.5, strength);
-    } else {
-        painter.setBrush(Qt::NoBrush);
-        painter.setPen(QPen(WithAlpha(EdgeLine, 90), 1.5));
-        painter.drawRoundedRect(rect, radius, radius);
+                                    IconRadius + grow, OutlineWidth, turn, 7.5, strength);
     }
+}
+
+void HomeView::PaintName(QPainter& painter, int index, const Metrics& m) {
+    const Entry& entry = entries[visible[index]];
+    const QRectF rect = NameRect(index, m);
+    const qreal openness = Openness(index);
+    painter.setFont(
+        Sized(font(), (15 + 2 * openness) * m.scale, openness > 0.5 ? QFont::Bold : QFont::Medium));
+    painter.setPen(openness > 0.5 || index == hovered_card ? TextPrimary : TextSecondary);
+    painter.drawText(rect, Qt::AlignCenter,
+                     painter.fontMetrics().elidedText(entry.title, Qt::ElideRight,
+                                                      static_cast<int>(rect.width())));
+}
+
+void HomeView::PaintSelected(QPainter& painter, const Metrics& m) {
+    const Entry& entry = entries[visible[selected]];
+    const qreal s = m.scale;
+    painter.save();
+    // The line and the buttons come in as the row settles on the game.
+    painter.setOpacity(std::clamp((Openness(selected) - 0.4) / 0.6, 0.0, 1.0));
+
+    QString played = tr("Not played yet");
+    if (entry.play_time >= 3600) {
+        played =
+            tr("Played %1 h %2 min").arg(entry.play_time / 3600).arg(entry.play_time % 3600 / 60);
+    } else if (entry.play_time > 0) {
+        played = tr("Played %1 min").arg(std::max<u64>(1, entry.play_time / 60));
+    }
+    const QRectF name = NameRect(selected, m);
+    const QRectF line(name.left(), name.bottom() + s, name.width(), 19 * s);
+    const bool has_status = !entry.status.isEmpty();
+    const qreal dot = has_status ? 8 * s : 0;
+    const qreal dot_room = has_status ? dot + 7 * s : 0;
+    painter.setFont(Sized(font(), 12.5 * s, QFont::Medium));
+    const QString info = painter.fontMetrics().elidedText(
+        has_status ? QStringLiteral("%1  ·  %2").arg(entry.status, played) : played, Qt::ElideRight,
+        static_cast<int>(line.width() - dot_room));
+    const qreal info_width = QFontMetricsF(painter.font()).horizontalAdvance(info);
+    const qreal left = line.center().x() - (dot_room + info_width) * 0.5;
+    if (has_status) {
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(entry.status_color.isValid() ? entry.status_color : AccentLight);
+        painter.drawEllipse(QRectF(left, line.center().y() - dot * 0.5, dot, dot));
+    }
+    painter.setPen(TextSecondary);
+    painter.drawText(QRectF(left + dot_room, line.top(), info_width + 2, line.height()),
+                     Qt::AlignLeft | Qt::AlignVCenter, info);
+
+    const auto lit = [this](Button button) { return hovered_button == button; };
+    const auto down = [this](Button button) { return pressed_button == button; };
+    const QRectF play = ButtonRect(Button::Play, m);
+    QLinearGradient fill(play.topLeft(), play.bottomRight());
+    fill.setColorAt(0, lit(Button::Play) ? AccentLight.lighter(112) : AccentLight);
+    fill.setColorAt(1, down(Button::Play) ? Accent.darker(115) : Accent);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(fill);
+    painter.drawRoundedRect(play, play.height() / 2, play.height() / 2);
+    painter.setBrush(OnAccent);
+    const QFont play_font = Sized(font(), 15 * s, QFont::Bold);
+    const qreal play_text = QFontMetricsF(play_font).horizontalAdvance(tr("Play"));
+    const QPointF mark(play.center().x() - (play_text + 22 * s) / 2, play.center().y());
+    QPolygonF triangle;
+    triangle << mark + QPointF(0, -7 * s) << mark + QPointF(0, 7 * s) << mark + QPointF(12 * s, 0);
+    painter.drawPolygon(triangle);
+    painter.setPen(OnAccent);
+    painter.setFont(play_font);
+    painter.drawText(QRectF(mark.x() + 22 * s, play.top(), play_text + 2, play.height()),
+                     Qt::AlignLeft | Qt::AlignVCenter, tr("Play"));
+
+    for (const Button button : {Button::Options, Button::Favorite}) {
+        const QRectF disc = ButtonRect(button, m);
+        painter.setPen(QPen(WithAlpha(EdgeLine, lit(button) ? 200 : 78), 1));
+        painter.setBrush(QColor(0x78, 0xaa, 0xff, down(button) ? 90 : lit(button) ? 66 : 38));
+        painter.drawEllipse(disc);
+        if (button == Button::Options) {
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(QColor(0xea, 0xf3, 0xff));
+            for (const int offset : {-7, 0, 7}) {
+                painter.drawEllipse(disc.center() + QPointF(offset * s, 0), 2.2 * s, 2.2 * s);
+            }
+        } else {
+            const QColor star = entry.favorite ? AccentLight : QColor(0xea, 0xf3, 0xff);
+            painter.setPen(QPen(star, 1.5 * s, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            painter.setBrush(entry.favorite ? QBrush(star) : QBrush(Qt::NoBrush));
+            painter.drawPolygon(StarShape(disc.center() + QPointF(0, 0.6 * s), 9 * s));
+        }
+    }
+    painter.restore();
 }
 
 void HomeView::PaintTiles(QPainter& painter, const Metrics& m) {
@@ -1027,7 +978,9 @@ void HomeView::PaintTiles(QPainter& painter, const Metrics& m) {
         const QRectF rect = TileRect(i, m);
         const bool focused = zone == Zone::Tiles && i == focused_tile;
         const bool hovered = i == hovered_tile;
-        painter.setPen(QPen(WithAlpha(EdgeLine, focused ? 255 : hovered ? 130 : 44),
+        painter.setPen(QPen(WithAlpha(EdgeLine, focused   ? 255
+                                                : hovered ? 130
+                                                          : 44),
                             focused ? 2 : 1));
         painter.setBrush(QColor(0x12, 0x2e, 0x74, focused || hovered ? 225 : 150));
         painter.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), 14 * s, 14 * s);
@@ -1036,10 +989,10 @@ void HomeView::PaintTiles(QPainter& painter, const Metrics& m) {
         const int text_width = static_cast<int>(rect.width() - 2 * pad);
         painter.setFont(Sized(font(), 11.5 * s, QFont::Medium));
         painter.setPen(TextMuted);
-        painter.drawText(QRectF(rect.left() + pad, rect.top() + 9 * s, text_width, 17 * s),
-                         Qt::AlignLeft | Qt::AlignVCenter,
-                         painter.fontMetrics().elidedText(tiles[i].caption, Qt::ElideRight,
-                                                          text_width));
+        painter.drawText(
+            QRectF(rect.left() + pad, rect.top() + 9 * s, text_width, 17 * s),
+            Qt::AlignLeft | Qt::AlignVCenter,
+            painter.fontMetrics().elidedText(tiles[i].caption, Qt::ElideRight, text_width));
         QString value = tiles[i].value ? tiles[i].value() : QString{};
         if (focused && stepping_tile) {
             value = QStringLiteral("‹  %1  ›").arg(value);
@@ -1132,7 +1085,7 @@ void HomeView::paintEvent(QPaintEvent* event) {
         return event->region().intersects(rect.toAlignedRect());
     };
 
-    const QRectF label(m.margin, m.card_top - 42 * m.scale, width() - 2 * m.margin, 24 * m.scale);
+    const QRectF label(m.margin, m.card_top - 46 * m.scale, width() - 2 * m.margin, 24 * m.scale);
     if (touches(label)) {
         QString heading = tr("Your games");
         if (!filter.isEmpty()) {
@@ -1159,21 +1112,28 @@ void HomeView::paintEvent(QPaintEvent* event) {
                          filter.isEmpty() ? tr("Looking for your games...")
                                           : tr("No games match \"%1\"").arg(filter));
     }
-    // Closed cards first, so the open one's outline is over its neighbours.
-    std::vector<int> open;
+    // The selected icon last, so its outline is over its neighbours.
+    std::vector<int> raised;
     for (int i = 0; i < VisibleCount(); ++i) {
         const QRectF rect = CardRect(i, m);
-        if (rect.right() < -OutlineReach || rect.left() > width() + OutlineReach) {
+        if (rect.right() < -m.gap - OutlineReach || rect.left() > width() + m.gap + OutlineReach) {
             continue;
         }
         if (Openness(i) > 0) {
-            open.push_back(i);
+            raised.push_back(i);
         } else if (touches(rect)) {
-            PaintClosedCard(painter, entries[visible[i]], rect, m, i == hovered_card);
+            PaintIcon(painter, i, m);
+        }
+        if (touches(NameRect(i, m))) {
+            PaintName(painter, i, m);
         }
     }
-    for (const int i : open) {
-        PaintOpenCard(painter, entries[visible[i]], CardRect(i, m), Openness(i), m);
+    for (const int i : raised) {
+        PaintIcon(painter, i, m);
+    }
+    if (!visible.empty() &&
+        touches(QRectF(0, m.name_top, width(), m.button_top + m.button - m.name_top))) {
+        PaintSelected(painter, m);
     }
 
     if (!tiles.empty() && touches(QRectF(0, m.tile_top, width(), m.tile_height))) {
