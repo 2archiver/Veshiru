@@ -6819,7 +6819,7 @@ static QPalette VeshiruPalette() {
     palette.setColor(QPalette::Window, window);
     palette.setColor(QPalette::WindowText, text);
     palette.setColor(QPalette::Base, window);
-    palette.setColor(QPalette::AlternateBase, QColor(0x0e, 0x1e, 0x45));
+    palette.setColor(QPalette::AlternateBase, QColor(0x0a, 0x18, 0x36));
     palette.setColor(QPalette::ToolTipBase, QColor(0x16, 0x30, 0x64));
     palette.setColor(QPalette::ToolTipText, text);
     palette.setColor(QPalette::PlaceholderText, QColor(0x8a, 0xa2, 0xce));

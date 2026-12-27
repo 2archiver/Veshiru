@@ -802,7 +802,7 @@ void HomeView::UpdateBackdrop() {
         painter.fillRect(all, QColor(0x0a, 0x24, 0x6e, 158));
 
         QLinearGradient shade(0, 0, 0, h);
-        shade.setColorAt(0.0, QColor(0x07, 0x12, 0x2b, 255)); // Meets the header's color
+        shade.setColorAt(0.0, QColor(0x07, 0x14, 0x34, 180));
         shade.setColorAt(0.22, QColor(0x07, 0x14, 0x34, 120));
         shade.setColorAt(0.55, QColor(0x05, 0x10, 0x2a, 90));
         shade.setColorAt(1.0, QColor(0x04, 0x0a, 0x18, 248));
@@ -812,6 +812,12 @@ void HomeView::UpdateBackdrop() {
         light.setColorAt(0.0, QColor(0x2c, 0x7c, 0xff, 84));
         light.setColorAt(1.0, QColor(0x2c, 0x7c, 0xff, 0));
         painter.fillRect(all, light);
+
+        // The header's color at the very top, so the two read as one surface.
+        QLinearGradient top(0, 0, 0, h * 0.18);
+        top.setColorAt(0.0, QColor(0x07, 0x12, 0x2b, 255));
+        top.setColorAt(1.0, QColor(0x07, 0x12, 0x2b, 0));
+        painter.fillRect(QRectF(0, 0, w, h * 0.18), top);
 
         // A little grain, so the dark gradients do not show as bands.
         QImage grain(96, 96, QImage::Format_ARGB32_Premultiplied);
@@ -967,15 +973,16 @@ void HomeView::PaintOpenCard(QPainter& painter, Entry& entry, const QRectF& rect
         painter.setBrush(fill);
         painter.drawRoundedRect(play, play.height() / 2, play.height() / 2);
         painter.setBrush(OnAccent);
-        const QPointF mark(play.left() + 26 * s, play.center().y());
+        const QFont play_font = Sized(font(), 15 * s, QFont::Bold);
+        const qreal play_text = QFontMetricsF(play_font).horizontalAdvance(tr("Play"));
+        const QPointF mark(play.center().x() - (play_text + 22 * s) / 2, play.center().y());
         QPolygonF triangle;
         triangle << mark + QPointF(0, -7 * s) << mark + QPointF(0, 7 * s)
                  << mark + QPointF(12 * s, 0);
         painter.drawPolygon(triangle);
         painter.setPen(OnAccent);
-        painter.setFont(Sized(font(), 15 * s, QFont::Bold));
-        painter.drawText(QRectF(play.left() + 44 * s, play.top(), play.width() - 54 * s,
-                                play.height()),
+        painter.setFont(play_font);
+        painter.drawText(QRectF(mark.x() + 22 * s, play.top(), play_text + 2, play.height()),
                          Qt::AlignLeft | Qt::AlignVCenter, tr("Play"));
 
         for (const Button button : {Button::Options, Button::Favorite}) {

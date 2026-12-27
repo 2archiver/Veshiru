@@ -765,7 +765,7 @@ QDialog#QtControllerSelectorDialog QGroupBox::title {
 
 QAbstractItemView {
     background-color: #08132D;
-    alternate-background-color: #0E1E45;
+    alternate-background-color: #0A1836;
     border: 0;
     selection-background-color: #17305E;
     selection-color: #ffffff;
