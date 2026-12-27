@@ -1090,8 +1090,9 @@ void HomeView::paintEvent(QPaintEvent* event) {
         QString heading = tr("Your games");
         if (!filter.isEmpty()) {
             heading = tr("Search results");
-        } else if (!visible.empty() && Core::LaunchTimestampCache::GetLaunchTimestamp(
-                                           entries[visible.front()].program_id) > 0) {
+        } else if (!visible.empty() && (entries[visible.front()].play_time > 0 ||
+                                        Core::LaunchTimestampCache::GetLaunchCount(
+                                            entries[visible.front()].program_id) > 0)) {
             heading = tr("Jump back in");
         }
         painter.setFont(Sized(font(), 14 * m.scale, QFont::DemiBold));
