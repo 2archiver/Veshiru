@@ -1294,7 +1294,9 @@ void QtHomeMenuDialog::PaintTopBar(QPainter& p) {
 
     const qreal clock_right = wifi_cx - wifi_r * 1.35;
     if (use_12h) {
-        const QString time_str = now.toString(QStringLiteral("h:mm"));
+        // Qt only counts to 12 when the format itself holds AP.
+        const QString time_str =
+            now.toString(QStringLiteral("h:mm AP")).section(QLatin1Char(' '), 0, 0);
         const QString ap_str = now.toString(QStringLiteral("AP"));
         QFont ap_font = font();
         ap_font.setPixelSize(std::max(10, static_cast<int>(clock_px * 0.56)));

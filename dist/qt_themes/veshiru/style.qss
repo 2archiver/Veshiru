@@ -728,6 +728,11 @@ QGroupBox::title {
     font-weight: 600;
 }
 
+/* Eight button columns share a player's page, so its buttons keep narrow sides. */
+QWidget#ConfigureInputPlayer QPushButton {
+    padding: 0 4px;
+}
+
 /* Plain containers inside a card let the card show through. */
 QGroupBox .QWidget,
 QGroupBox .QFrame,
@@ -1749,7 +1754,7 @@ QLabel#SimpleHeaderTitle {
 QWidget#SimpleHeaderViews {
     background-color: #0B1B40;
     border: 1px solid #1B3568;
-    border-radius: 19px;
+    border-radius: 17px;
 }
 
 QPushButton#SimpleHeaderView {
