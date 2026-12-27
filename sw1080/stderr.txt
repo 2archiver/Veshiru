@@ -1,0 +1,12 @@
+[0.026s] [Error]    [Common.Filesystem] Failed to open the file at path=<path>
+[0.026s] [Error]    [Common.Filesystem] Failed to clear the filesystem access log.
+[0.026s] [Error]    [Common.Filesystem] Failed to open the file at path=<path>
+[0.031s] [Error]    [Common.Filesystem] Filesystem object at new_path= is not a directory
+[0.031s] [Error]    [Common.Filesystem] Filesystem object at new_path= is not a directory
+[0.031s] [Error]    [Common.Filesystem] Filesystem object at new_path= is not a directory
+[0.031s] [Error]    [Common.Filesystem] Filesystem object at new_path= is not a directory
+[0.031s] [Error]    [Common.Filesystem] Filesystem object at new_path= is not a directory
+[0.033s] [Error]    [Common.Filesystem] Filesystem object at new_path= is not a directory
+[0.156s] [Error]    [Common.Filesystem] Filesystem object at path=<path>
+[0.166s] [Error]    [Render.Vulkan] Required instance extension VK_KHR_win32_surface is not available
+[0.166s] [Error]    [Frontend] Failed to enumerate devices with error: VK_ERROR_EXTENSION_NOT_PRESENT

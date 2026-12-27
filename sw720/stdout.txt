@@ -1,0 +1,33 @@
+[0.001s] [Info]     [Frontend] Veshiru Version: dd9e03ee8b-claude/veshiru-ui-shots | Commit: dd9e03ee8b20aadb1c1bbf1c8c3d118ced01b666 | Built: 2026-12-27T10:41:53Z | Clang 22.1.8 | Qt 6.8.3
+[0.002s] [Info]     [Frontend] Host: Windows 10 Version 21H2 (Build 20348.6019) | AMD EPYC 9V74 80-Core Processor                 (4 threads) | 16.0 GiB RAM
+[0.030s] [Warning]  [Service.ACC] Failed to load profile data from save data... Generating new user 'Eden' with random UUID.
+[0.030s] [Info]     [Service.ACC] Writing profiles.dat to <path>
+[0.048s] [Info]     [Config] Writing Global configuration to: <path>
+[0.053s] [Info]     [Config] Writing Global configuration to: <path>
+[0.252s] [Info]     [Input] Udp Initialization started
+[0.252s] [Info]     [Input] Starting communication with UDP input server on <ip>:26760
+[0.294s] [Info]     [Input] Joycon driver Initialization started
+[0.313s] [Info]     [Frontend] Discovery: candidates=12 directories=1 skipped_romfs=0 errors=0 cancelled=false
+[0.349s] [Info]     [Frontend] Game discovery finished: elapsed_ms=36 watched=1 cancelled=false
+[0.349s] [Info]     [Frontend] library refresh: 12 entries, 0 reused, 12 parsed, 36 ms (reason: settings)
+[5.776s] [Warning]  [Frontend] Decryption keys are missing. NCA, NSP and XCI games need them; use Tools > Install Decryption Keys with keys from your own console.
+[5.776s] [Info]     [Service.FS] Synthesizing system archive 'SystemVersion' (0x100000000000809).
+[5.776s] [Warning]  [Common.Filesystem] called, using hardcoded firmware version: c2663accb7490a6ccfe9bc4dfd120ca215490525, NintendoSDK Firmware for NX 23.0.0-4.0
+[5.776s] [Info]     [Service.FS]     - System archive generation successful!
+[5.776s] [Warning]  [Frontend] No firmware installed. If a game or applet needs it, use Tools > Install Firmware with firmware from your own console.
+[5.777s] [Info]     [Frontend] Discovery: candidates=12 directories=1 skipped_romfs=0 errors=0 cancelled=false
+[5.787s] [Warning]  [Frontend] Configured Vulkan device 0 is unavailable; check Graphics settings and install a current Vulkan driver
+[5.787s] [Info]     [Config] [profile] Auto -> Light: 2C/4T (low), 16 GiB RAM (mid), 0 MiB VRAM (mid) -> resolution Res3_4X, VRAM Conservative, ASTC Bc3, anisotropy Default, sparse spill 256 MiB; 3 changed
+[5.787s] [Info]     [Config] [profile] resolution_setup: 3 -> 2
+[5.787s] [Info]     [Config] [profile] max_anisotropy: 0 -> 1
+[5.787s] [Info]     [Config] [profile] nvn_sparse_spill_mib: -1 -> 256
+[5.788s] [Info]     [Config] Writing Global configuration to: <path>
+[5.792s] [Info]     [Config] Writing Global configuration to: <path>
+[5.806s] [Info]     [Frontend] Game discovery finished: elapsed_ms=28 watched=1 cancelled=false
+[5.806s] [Info]     [Frontend] library refresh: 12 entries, 12 reused, 0 parsed, 28 ms (reason: startup)
+[5.852s] [Info]     [Frontend] Frontend ready
+[49.954s] [Info]     [Config] Writing Global configuration to: <path>
+[49.957s] [Info]     [Config] Writing Global configuration to: <path>
+[50.452s] [Info]     [Frontend] Closing frontend after emulation cleanup
+[50.465s] [Info]     [Config] Writing Global configuration to: <path>
+[50.468s] [Info]     [Config] Writing Global configuration to: <path>

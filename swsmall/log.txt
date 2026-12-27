@@ -1,0 +1,10 @@
+startup_0: WhatsNewDialog 600x460
+home_1: MainWindow 900x620
+sw_first: QtHomeMenuDialog 900x620
+sw_third: QtHomeMenuDialog 900x620
+sw_end: QtHomeMenuDialog 900x620
+sw_long: QtHomeMenuDialog 900x620
+sw_sheet: QtHomeMenuDialog 900x620
+sw_dock: QtHomeMenuDialog 900x620
+sw_dark_dock: QtHomeMenuDialog 900x620
+sw_dark: QtHomeMenuDialog 900x620

@@ -1,0 +1,45 @@
+[   0.001909] Frontend <Info> qt_common\qt_common.cpp:192:LogStartupInfo: Veshiru Version: dd9e03ee8b-claude/veshiru-ui-shots | Commit: dd9e03ee8b20aadb1c1bbf1c8c3d118ced01b666 | Built: 2026-12-27T10:41:53Z | Clang 22.1.8 | Qt 6.8.3
+[   0.002364] Frontend <Info> qt_common\qt_common.cpp:200:LogStartupInfo: Host: Windows 10 Version 21H2 (Build 20348.6019) | AMD EPYC 9V74 80-Core Processor                 (4 threads) | 16.0 GiB RAM
+[   0.029991] Common.Filesystem <Error> common\fs\file.cpp:285:Open: Failed to open the file at path=<path>
+[   0.030008] Common.Filesystem <Error> core\reporter.cpp:365:ClearFSAccessLog: Failed to clear the filesystem access log.
+[   0.030079] Common.Filesystem <Error> common\fs\file.cpp:285:Open: Failed to open the file at path=<path>
+[   0.030091] Service.ACC <Warning> core\hle\service\acc\profile_manager.cpp:418:ParseUserSaveFile: Failed to load profile data from save data... Generating new user 'Eden' with random UUID.
+[   0.030172] Service.ACC <Info> core\hle\service\acc\profile_manager.cpp:477:WriteUserSaveFile: Writing profiles.dat to <path>
+[   0.046972] Common.Filesystem <Error> common\fs\path_util.cpp:340:SetEdenPath: Filesystem object at new_path= is not a directory
+[   0.047013] Common.Filesystem <Error> common\fs\path_util.cpp:340:SetEdenPath: Filesystem object at new_path= is not a directory
+[   0.047014] Common.Filesystem <Error> common\fs\path_util.cpp:340:SetEdenPath: Filesystem object at new_path= is not a directory
+[   0.047015] Common.Filesystem <Error> common\fs\path_util.cpp:340:SetEdenPath: Filesystem object at new_path= is not a directory
+[   0.047016] Common.Filesystem <Error> common\fs\path_util.cpp:340:SetEdenPath: Filesystem object at new_path= is not a directory
+[   0.048667] Config <Info> frontend_common\config.cpp:121:WriteToIni: Writing Global configuration to: <path>
+[   0.049874] Common.Filesystem <Error> common\fs\path_util.cpp:340:SetEdenPath: Filesystem object at new_path= is not a directory
+[   0.053872] Config <Info> frontend_common\config.cpp:121:WriteToIni: Writing Global configuration to: <path>
+[   0.252551] Input <Info> input_common\drivers\udp_client.cpp:147:UDPClient: Udp Initialization started
+[   0.252600] Input <Info> input_common\drivers\udp_client.cpp:341:StartCommunication: Starting communication with UDP input server on <ip>:26760
+[   0.294355] Input <Info> input_common\drivers\joycon.cpp:24:Joycons: Joycon driver Initialization started
+[   0.313227] Frontend <Info> qt_common\game_list\worker.cpp:845:run: Discovery: candidates=12 directories=1 skipped_romfs=0 errors=0 cancelled=false
+[   0.349438] Frontend <Info> qt_common\game_list\worker.cpp:882:run: Game discovery finished: elapsed_ms=36 watched=1 cancelled=false
+[   0.349457] Frontend <Info> qt_common\game_list\worker.cpp:885:run: library refresh: 12 entries, 0 reused, 12 parsed, 36 ms (reason: settings)
+[   5.776437] Frontend <Warning> \veshiru\\main_window.cpp:6424:OnCheckFirmwareDecryption: Decryption keys are missing. NCA, NSP and XCI games need them; use Tools > Install Decryption Keys with keys from your own console.
+[   5.776524] Service.FS <Info> core\file_sys\system_archive\system_archive.cpp:106:SynthesizeSystemArchive: Synthesizing system archive 'SystemVersion' (0x100000000000809).
+[   5.776557] Common.Filesystem <Warning> core\file_sys\system_archive\system_version.cpp:14:SystemVersion: called, using hardcoded firmware version: c2663accb7490a6ccfe9bc4dfd120ca215490525, NintendoSDK Firmware for NX 23.0.0-4.0
+[   5.776627] Service.FS <Info> core\file_sys\system_archive\system_archive.cpp:110:SynthesizeSystemArchive:     - System archive generation successful!
+[   5.776814] Frontend <Warning> \veshiru\\main_window.cpp:6528:SetFirmwareVersion: No firmware installed. If a game or applet needs it, use Tools > Install Firmware with firmware from your own console.
+[   5.777066] Common.Filesystem <Error> common\fs\fs.cpp:434:IterateDirEntries: Filesystem object at path=<path>
+[   5.777492] Frontend <Info> qt_common\game_list\worker.cpp:845:run: Discovery: candidates=12 directories=1 skipped_romfs=0 errors=0 cancelled=false
+[   5.786849] Render.Vulkan <Error> video_core\vulkan_common\vulkan_instance.cpp:44:AreExtensionsSupported: Required instance extension VK_KHR_win32_surface is not available
+[   5.787769] Frontend <Error> qt_common\util\vk.cpp:146:PopulateRecords: Failed to enumerate devices with error: VK_ERROR_EXTENSION_NOT_PRESENT
+[   5.787783] Frontend <Warning> \veshiru\\main_window.cpp:646:MainWindow: Configured Vulkan device 0 is unavailable; check Graphics settings and install a current Vulkan driver
+[   5.787885] Config <Info> \veshiru\\main_window.cpp:5120:ApplyHostPerformanceProfile: [profile] Auto -> Light: 2C/4T (low), 16 GiB RAM (mid), 0 MiB VRAM (mid) -> resolution Res3_4X, VRAM Conservative, ASTC Bc3, anisotropy Default, sparse spill 256 MiB; 3 changed
+[   5.787891] Config <Info> \veshiru\\main_window.cpp:5124:ApplyHostPerformanceProfile: [profile] resolution_setup: 3 -> 2
+[   5.787892] Config <Info> \veshiru\\main_window.cpp:5124:ApplyHostPerformanceProfile: [profile] max_anisotropy: 0 -> 1
+[   5.787892] Config <Info> \veshiru\\main_window.cpp:5124:ApplyHostPerformanceProfile: [profile] nvn_sparse_spill_mib: -1 -> 256
+[   5.788918] Config <Info> frontend_common\config.cpp:121:WriteToIni: Writing Global configuration to: <path>
+[   5.792790] Config <Info> frontend_common\config.cpp:121:WriteToIni: Writing Global configuration to: <path>
+[   5.806057] Frontend <Info> qt_common\game_list\worker.cpp:882:run: Game discovery finished: elapsed_ms=28 watched=1 cancelled=false
+[   5.806060] Frontend <Info> qt_common\game_list\worker.cpp:885:run: library refresh: 12 entries, 12 reused, 0 parsed, 28 ms (reason: startup)
+[   5.852973] Frontend <Info> \veshiru\\main.cpp:297:operator(): Frontend ready
+[  49.954489] Config <Info> frontend_common\config.cpp:121:WriteToIni: Writing Global configuration to: <path>
+[  49.957556] Config <Info> frontend_common\config.cpp:121:WriteToIni: Writing Global configuration to: <path>
+[  50.452197] Frontend <Info> \veshiru\\main_window.cpp:6687:closeEvent: Closing frontend after emulation cleanup
+[  50.465081] Config <Info> frontend_common\config.cpp:121:WriteToIni: Writing Global configuration to: <path>
+[  50.468459] Config <Info> frontend_common\config.cpp:121:WriteToIni: Writing Global configuration to: <path>
