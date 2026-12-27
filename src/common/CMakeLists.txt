@@ -6,17 +6,11 @@
 
 # GPL-2.0-or-later
 
-if(DEFINED ENV{AZURECIREPO})
-    set(BUILD_REPOSITORY $ENV{AZURECIREPO})
-endif()
 if(DEFINED ENV{TITLEBARFORMATIDLE})
     set(TITLE_BAR_FORMAT_IDLE $ENV{TITLEBARFORMATIDLE})
 endif()
 if(DEFINED ENV{TITLEBARFORMATRUNNING})
     set(TITLE_BAR_FORMAT_RUNNING $ENV{TITLEBARFORMATRUNNING})
-endif()
-if(DEFINED ENV{DISPLAYVERSION})
-    set(DISPLAY_VERSION $ENV{DISPLAYVERSION})
 endif()
 
 # The display identity: what the window title and the About dialog show. CI
@@ -63,6 +57,7 @@ add_library(
     assert.h
     boot_counter.h
     atomic_ops.h
+    atomic_ref.h
     bit_field.h
     bit_util.h
     bounded_threadsafe_queue.h
@@ -78,6 +73,8 @@ add_library(
     container_hash.h
     core_pinning.cpp
     core_pinning.h
+    crash_record.cpp
+    crash_record.h
     demangle.cpp
     demangle.h
     device_power_state.cpp
@@ -87,8 +84,16 @@ add_library(
     div_ceil.h
     dkb_cpu_trace.cpp
     dkb_cpu_trace.h
+    jit_symbols.cpp
+    jit_symbols.h
+    code_module.cpp
+    code_module.h
+    nx2_activity.cpp
+    nx2_activity.h
+    nx2_module_table.h
     nx2_sampler.cpp
     nx2_sampler.h
+    nx2_stack_snapshot.cpp
     dynamic_library.cpp
     dynamic_library.h
     elf.h
@@ -136,6 +141,8 @@ add_library(
     math_util.h
     memory_detect.cpp
     memory_detect.h
+    memory_numbers.cpp
+    memory_numbers.h
     multi_level_page_table.cpp
     multi_level_page_table.h
     nx2_sampler.cpp
@@ -157,6 +164,8 @@ add_library(
     ${CMAKE_CURRENT_BINARY_DIR}/scm_rev.cpp
     scm_rev.h
     scope_exit.h
+    sdl_audio_mutex.cpp
+    sdl_audio_mutex.h
     shutdown_progress.h
     spin_recursive_mutex.h
     scratch_buffer.h
@@ -200,6 +209,7 @@ add_library(
     adpf.cpp
     adpf.h
     thread_queue_list.h
+    thread_reservation.h
     thread_worker.h
     threadsafe_queue.h
     time_zone.cpp
@@ -231,9 +241,11 @@ add_library(
 # The ZBIC decoder runs once per module at load, so a profile buys it nothing, and the aarch64
 # PGO build returns errors for NSOs the plain build decodes (#95). -fno-profile-instr-use is the
 # spelling both clang and clang-cl accept; it overrides -fprofile-use from CMAKE_CXX_FLAGS.
+# -fno-profile-generate does the same for a training build: instrumented, the decoder reports
+# "Data corruption detected" for Ocarina of Time's main NSO and the game does not load.
 set_source_files_properties(zbic_compression.cpp PROPERTIES
     INCLUDE_DIRECTORIES "${ZBIC_INCLUDE_DIR}"
-    COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:AppleClang,Clang,GNU>:-Wno-unused-function;-Wno-missing-declarations;-Wno-shadow>;$<$<CXX_COMPILER_ID:MSVC>:/wd4505;/wd5245>;$<$<CXX_COMPILER_ID:AppleClang,Clang>:-fno-profile-instr-use>")
+    COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:AppleClang,Clang,GNU>:-Wno-unused-function;-Wno-missing-declarations;-Wno-shadow>;$<$<CXX_COMPILER_ID:MSVC>:/wd4505;/wd5245>;$<$<CXX_COMPILER_ID:AppleClang,Clang>:-fno-profile-instr-use;-fno-profile-generate>")
 
 if(WIN32)
     target_sources(common PRIVATE windows/cpu_layout.cpp
@@ -325,6 +337,11 @@ else()
     target_link_libraries(common PUBLIC Boost::headers)
 endif()
 target_link_libraries(common PRIVATE OpenSSL::SSL OpenSSL::Crypto)
+if (APPLE)
+    # device_power_state.cpp reads the battery through IOKit's power sources. Builds without Qt
+    # or SDL, such as the fuzzers, do not get IOKit from anywhere else.
+    target_link_libraries(common PRIVATE "-framework IOKit" "-framework CoreFoundation")
+endif()
 target_link_libraries(common PUBLIC Boost::filesystem Boost::context httplib::httplib nlohmann_json::nlohmann_json)
 
 if (lz4_ADDED)

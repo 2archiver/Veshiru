@@ -3,13 +3,13 @@
 
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <memory>
 #include <mutex>
 #include <optional>
-#include <span>
+#include <set>
 #include <unordered_map>
-#include <unordered_set>
 #include <vector>
 
 #include "common/common_types.h"
@@ -20,46 +20,41 @@
 
 namespace VideoCommon {
 
-/// Reuses translated and emitted native shader stages across pipelines.
+/// Reuses the translated and emitted native shader stages of a pipeline for another pipeline.
 ///
-/// Pipelines that differ only in fixed state (blending, depth, render targets) translate the same
-/// programs again: in Ocarina of Time 64% of the stages a cold boot translated gave SPIR-V the
-/// same program had already given, half of the translation time. A stage's IR depends only on its
-/// program, the environment's constant properties and the answers to the reads translation makes
-/// (constant buffer values, texture types and formats, storage pointer checks, ...); its SPIR-V
-/// also on the runtime info and the bindings the earlier stages took. A translation is reused when
-/// those reads, replayed in the order translation made them, give the same answers: translation
-/// is deterministic, so every read replayed up to a difference is one it would make too. Emitted
-/// stages are reused when the runtime info and bindings are also byte-for-byte equal.
+/// Pipelines that differ only in fixed state (blending, depth, render targets) or share a stage
+/// (such as a heavy fragment shader paired with many vertex shaders) otherwise translate the same
+/// programs again. A stage's IR depends only on its program, the environment's constant
+/// properties, the recompiler settings and the answers to the reads translation makes; its SPIR-V
+/// also on the runtime info, the bindings the earlier stages took, and whether stages use separate
+/// descriptor sets (graphics pipeline libraries).
 ///
-/// Thread safe: pipelines are built on the GPU thread, translation workers and boot workers.
+/// Thread safe: pipelines are built on the GPU thread, shader job workers and boot workers.
 class StageCache {
 public:
-    /// What a reused stage stands in for: the program's metadata, without its IR.
+    /// A stage's SPIR-V for one runtime info, incoming bindings, and layout mode
     struct Emitted {
-        std::vector<u8> runtime_key; ///< Serialized runtime info and incoming bindings
-        std::vector<u8> spirv_zstd;
+        Shader::RuntimeInfo runtime_info;
+        Shader::Backend::Bindings bindings_in;
+        std::vector<u32> spirv;
         Shader::IR::Program program; ///< After emission, without IR
         Shader::Backend::Bindings bindings_out;
-
-        [[nodiscard]] std::vector<u32> Spirv() const;
+        bool separate_stage_bindings{false};
     };
 
-    [[nodiscard]] static std::shared_ptr<const Emitted> MakeEmitted(
-        std::vector<u8> runtime_key, std::span<const u32> spirv, const Shader::IR::Program& program,
-        const Shader::Backend::Bindings& bindings_out);
-
     struct Translation {
-        std::vector<u8> signature;
         struct Read {
             u8 kind;
             u32 a, b, c;
             u64 value;
+
+            bool operator==(const Read&) const = default;
         };
+
+        std::vector<u8> signature;
         std::vector<Read> reads;
         Shader::IR::Program program; ///< After translation, without IR
-
-        mutable std::mutex emitted_mutex;
+        /// Guarded by the cache's mutex
         mutable std::vector<std::shared_ptr<const Emitted>> emitted;
     };
 
@@ -70,26 +65,29 @@ public:
 
         u64 ReadInstruction(u32 address) override;
         u32 TranslateProgramAddress(u32 address) const override;
+        u32 ProgramSizeLimit() const override;
         bool IsNativeProgram() const override;
         bool IsCbufStorageBufferPointer(u32 index, u32 offset) override;
         bool IsCbufIndirectStorageBufferPointer(u32 index, u32 offset, u32 indirect) override;
         std::vector<std::pair<u32, u32>> NullStoragePointerSlots() const override;
         std::vector<u64> MappedStoragePointerKeys() const override;
-        bool HasNativeInstructions() const override;
         u32 ReadCbufValue(u32 index, u32 offset) override;
         Shader::TextureType ReadTextureType(u32 handle) override;
         Shader::TexturePixelFormat ReadTexturePixelFormat(u32 handle) override;
         bool IsTexturePixelFormatInteger(u32 handle) override;
         u32 ReadViewportTransformState() override;
         u32 TextureBoundBuffer() const override;
+        std::optional<bool> TextureBoundBufferIsRegister() const override;
         u32 LocalMemorySize() const override;
+        u32 LocalMemoryHighSize() override;
         u32 SharedMemorySize() const override;
         std::array<u32, 3> WorkgroupSize() const override;
         bool HasHLEMacroState() const override;
+        bool HasNativeInstructions() const override;
         std::optional<Shader::ReplaceConstant> GetReplaceConstBuffer(u32 bank, u32 offset) override;
         void Dump(u64 pipeline_hash, u64 shader_hash) override;
 
-        std::vector<Translation::Read> TakeReads() {
+        [[nodiscard]] std::vector<Translation::Read> TakeReads() {
             return std::move(reads);
         }
 
@@ -98,24 +96,8 @@ public:
 
         Shader::Environment& inner;
         std::vector<Translation::Read> reads;
-        std::unordered_set<u64> logged;
+        std::set<std::array<u32, 4>> logged;
     };
-
-    StageCache();
-
-    [[nodiscard]] bool Enabled() const noexcept {
-        return enabled;
-    }
-
-    /// Bytes kept before the cache starts over (by RAM usage tier)
-    void SetMaxBytes(size_t value) noexcept {
-        max_bytes = value;
-    }
-
-    /// Whether verification mode is active: every reused stage is also built and compared.
-    [[nodiscard]] bool Verify() const noexcept {
-        return verify;
-    }
 
     /// The bytes translation depends on besides the reads: program, slot, environment constants and
     /// the settings the recompiler reads.
@@ -126,44 +108,41 @@ public:
     [[nodiscard]] std::shared_ptr<const Translation> Find(const std::vector<u8>& signature,
                                                           Shader::Environment& env);
 
-    /// The emitted stage of `translation` for `runtime_key`, or null.
-    [[nodiscard]] std::shared_ptr<const Emitted> FindEmitted(const Translation& translation,
-                                                             const std::vector<u8>& runtime_key);
+    /// The SPIR-V of `translation` for this runtime info, incoming bindings and layout mode, or
+    /// null.
+    [[nodiscard]] std::shared_ptr<const Emitted> FindEmitted(
+        const Translation& translation, const Shader::RuntimeInfo& runtime_info,
+        const Shader::Backend::Bindings& bindings_in, bool separate_stage_bindings = false);
 
-    /// Makes a translation (from a Recorder) findable, with its first emitted stage.
-    void Insert(std::shared_ptr<Translation> translation, std::shared_ptr<const Emitted> emitted);
-
-    /// Adds an emitted stage to a translation found earlier.
-    void AddEmitted(const Translation& translation, std::shared_ptr<const Emitted> emitted);
-
-    [[nodiscard]] static std::vector<u8> RuntimeKey(const Shader::RuntimeInfo& info,
-                                                    const Shader::Backend::Bindings& bindings);
+    /// Makes `emitted` findable as SPIR-V of `translation`, adding the translation unless the
+    /// cache holds it or an equal one.
+    void Add(const std::shared_ptr<const Translation>& translation,
+             std::shared_ptr<const Emitted> emitted);
 
     /// Program metadata without its IR.
     [[nodiscard]] static Shader::IR::Program Summary(const Shader::IR::Program& program);
 
-    /// Counts for the periodic log line.
-    void CountReuse(bool emitted);
-    void CountTranslated();
+    /// Whether two programs have the same metadata (what Summary keeps).
+    [[nodiscard]] static bool SameSummary(const Shader::IR::Program& a,
+                                          const Shader::IR::Program& b);
+
+    /// Counts for the periodic log line: a pipeline built from reused stages only, partial stage
+    /// reuse, and verify mismatches.
+    void CountReusedPipeline(size_t stages);
+    void CountReusedStages(size_t stages);
     void CountVerifyMismatch(u64 unique_hash);
 
 private:
-    void Account(size_t bytes);
     void Log();
-
-    bool enabled{};
-    bool verify{};
 
     std::mutex mutex;
     std::unordered_map<u64, std::vector<std::shared_ptr<const Translation>>> translations;
     size_t bytes{};
-    size_t max_bytes{size_t{256} << 20};
-    u64 clears{};
-    u64 cleared_bytes{};
 
-    std::atomic<u64> reused_emitted{};
-    std::atomic<u64> reused_translation{};
-    std::atomic<u64> translated{};
+    std::atomic<u64> reused_pipelines{};
+    std::atomic<u64> reused_stages{};
+    std::atomic<u64> recorded_translations{};
+    std::atomic<u64> recorded_spirv{};
     std::atomic<u64> verify_mismatches{};
     std::atomic<s64> last_log{};
 };

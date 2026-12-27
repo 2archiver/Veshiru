@@ -8,6 +8,8 @@
 
 #include <boost/container/small_vector.hpp>
 
+#include "common/settings.h"
+#include "core/core.h"
 #include "core/hle/service/nvdrv/devices/nvdisp_disp0.h"
 #include "core/hle/service/nvnflinger/buffer_item.h"
 #include "core/hle/service/nvnflinger/buffer_item_consumer.h"
@@ -92,6 +94,7 @@ u32 HardwareComposer::ComposeLocked(f32* out_speed_scale, Display& display,
             wanted_ids.push_back(layer->consumer_id);
         }
     }
+    bool has_new_game_buffer{};
 
     // Acquire all necessary framebuffers.
     for (auto& layer : display.stack.layers) {
@@ -125,6 +128,7 @@ u32 HardwareComposer::ComposeLocked(f32* out_speed_scale, Display& display,
         // If we acquired a new buffer, we need to present.
         if (result == CacheStatus::BufferAcquired) {
             has_acquired_buffer = true;
+            has_new_game_buffer |= layer->visible && !layer->is_overlay;
         }
 
         const auto& buffer = m_framebuffers[consumer_id];
@@ -179,6 +183,10 @@ u32 HardwareComposer::ComposeLocked(f32* out_speed_scale, Display& display,
 
         // Composite.
         nvdisp.Composite(composition_stack);
+        // Count game frames, not overlay updates or repeated scans of a cached buffer.
+        if (has_new_game_buffer && !Settings::CurrentProgramIsSwitch2()) {
+            Core::RecordGuestPresent();
+        }
     }
 
     // Advance by 1 frame (60 FPS compositing)

@@ -14,15 +14,6 @@ function(create_resource file output filename)
     file(WRITE "${PROJECT_BINARY_DIR}/dist/${output}" "const unsigned char ${filename}[] = {${filedata}};\nconst unsigned ${filename}_size = sizeof(${filename});\n")
 endfunction()
 
-if (ENABLE_OPENGL)
-    list(APPEND OPENGL_SOURCES
-        emu_window/emu_window_sdl3_gl.cpp
-        emu_window/emu_window_sdl3_gl.h
-    )
-else()
-    set(OPENGL_SOURCES "")
-endif()
-
 add_executable(veshiru-cmd
     emu_window/emu_window_sdl3.cpp
     emu_window/emu_window_sdl3.h
@@ -35,13 +26,9 @@ add_executable(veshiru-cmd
     sdl_config.h
     veshiru.cpp
     veshiru.rc
-    ${OPENGL_SOURCES}
 )
 
 target_link_libraries(veshiru-cmd PRIVATE common core input_common frontend_common video_core)
-if (ENABLE_OPENGL)
-    target_link_libraries(veshiru-cmd PRIVATE glad)
-endif()
 target_link_libraries(veshiru-cmd PRIVATE ${PLATFORM_LIBRARIES} Threads::Threads)
 
 create_resource("../../dist/veshiru.bmp" "veshiru_cmd/veshiru_icon.h" "veshiru_icon")

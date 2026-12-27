@@ -35,7 +35,7 @@ Id StoragePointer(EmitContext& ctx, const IR::Value& binding, const IR::Value& o
     if (!binding.IsImmediate()) {
         throw NotImplementedException("Dynamic storage buffer indexing");
     }
-    const Id ssbo{ctx.ssbos[binding.U32()].*member_ptr};
+    const Id ssbo{ctx.StorageBuffer(binding.U32(), type_def, member_ptr)};
     const Id index{StorageIndex(ctx, offset, element_size, index_offset)};
     return ctx.OpAccessChain(type_def.element, ssbo, ctx.u32_zero_value, index);
 }
@@ -103,22 +103,42 @@ void WriteRawSubword(EmitContext& ctx, Id address, Id value, u32 bits) {
     ctx.OpFunctionCall(ctx.void_id, ctx.raw_global_subword_write_func, word_address, value,
                        bit_offset, ctx.Const(bits));
 }
+
+/// The bits of an 8 or 16-bit global load, from the 32-bit word that holds them. These accesses
+/// are naturally aligned, so a value never spans two words.
+template <u32 bit_size, bool is_signed>
+Id LoadGlobalSubword(EmitContext& ctx, IR::Inst* inst, Id address) {
+    if (!ctx.profile.support_int64) {
+        return EmitLoadGlobal32(ctx, inst, address);
+    }
+    const Id word_address{ctx.OpBitwiseAnd(ctx.U64, address, ctx.Constant(ctx.U64, ~u64{3}))};
+    const Id word{EmitLoadGlobal32(ctx, inst, word_address)};
+    const Id byte{ctx.OpBitwiseAnd(ctx.U32[1], ctx.OpUConvert(ctx.U32[1], address), ctx.Const(3u))};
+    const Id shift{ctx.OpShiftLeftLogical(ctx.U32[1], byte, ctx.Const(3u))};
+    const Id bits{ctx.Const(bit_size)};
+    return is_signed ? ctx.OpBitFieldSExtract(ctx.U32[1], word, shift, bits)
+                     : ctx.OpBitFieldUExtract(ctx.U32[1], word, shift, bits);
+}
 } // Anonymous namespace
 
-Id EmitLoadGlobalU8(EmitContext& ctx, Id address) {
-    return LoadRawSubword(ctx, address, 8, false);
+Id EmitLoadGlobalU8(EmitContext& ctx, IR::Inst* inst, Id address) {
+    return ctx.raw_global_memory ? LoadRawSubword(ctx, address, 8, false)
+                                 : LoadGlobalSubword<8, false>(ctx, inst, address);
 }
 
-Id EmitLoadGlobalS8(EmitContext& ctx, Id address) {
-    return LoadRawSubword(ctx, address, 8, true);
+Id EmitLoadGlobalS8(EmitContext& ctx, IR::Inst* inst, Id address) {
+    return ctx.raw_global_memory ? LoadRawSubword(ctx, address, 8, true)
+                                 : LoadGlobalSubword<8, true>(ctx, inst, address);
 }
 
-Id EmitLoadGlobalU16(EmitContext& ctx, Id address) {
-    return LoadRawSubword(ctx, address, 16, false);
+Id EmitLoadGlobalU16(EmitContext& ctx, IR::Inst* inst, Id address) {
+    return ctx.raw_global_memory ? LoadRawSubword(ctx, address, 16, false)
+                                 : LoadGlobalSubword<16, false>(ctx, inst, address);
 }
 
-Id EmitLoadGlobalS16(EmitContext& ctx, Id address) {
-    return LoadRawSubword(ctx, address, 16, true);
+Id EmitLoadGlobalS16(EmitContext& ctx, IR::Inst* inst, Id address) {
+    return ctx.raw_global_memory ? LoadRawSubword(ctx, address, 16, true)
+                                 : LoadGlobalSubword<16, true>(ctx, inst, address);
 }
 
 Id EmitLoadGlobal32(EmitContext& ctx, IR::Inst* inst, Id address) {
@@ -164,8 +184,19 @@ void EmitWriteGlobalS8(EmitContext& ctx, Id address, Id value) {
     WriteRawSubword(ctx, address, value, 8);
 }
 
-void EmitWriteGlobalU16(EmitContext& ctx, Id address, Id value) {
-    WriteRawSubword(ctx, address, value, 16);
+void EmitWriteGlobalU16(EmitContext& ctx, IR::Inst* inst, Id address, Id value) {
+    if (ctx.raw_global_memory) {
+        WriteRawSubword(ctx, address, value, 16);
+        return;
+    }
+    if (!ctx.profile.support_int64) {
+        throw NotImplementedException("16-bit global store requires 64-bit addresses");
+    }
+    const Id write = ctx.GlobalMemoryFunctionsOf(*inst).write_u16;
+    if (!Sirit::ValidId(write)) {
+        throw NotImplementedException("No routable 16-bit storage buffer for global store");
+    }
+    ctx.OpFunctionCall(ctx.void_id, write, address, ctx.OpUConvert(ctx.U16, value));
 }
 
 void EmitWriteGlobalS16(EmitContext& ctx, Id address, Id value) {
@@ -280,7 +311,8 @@ static Id LoadStorage32At(EmitContext& ctx, const IR::Value& binding, Id word_in
     if (!binding.IsImmediate()) {
         throw NotImplementedException("Dynamic storage buffer indexing");
     }
-    const Id ssbo{ctx.ssbos[binding.U32()].U32};
+    const Id ssbo{
+        ctx.StorageBuffer(binding.U32(), ctx.storage_types.U32, &StorageDefinitions::U32)};
     const Id pointer{ctx.OpAccessChain(ctx.storage_types.U32.element, ssbo, ctx.u32_zero_value,
                                        word_index)};
     return ctx.OpLoad(ctx.U32[1], pointer);
@@ -290,7 +322,8 @@ static void WriteStorage32At(EmitContext& ctx, const IR::Value& binding, Id word
     if (!binding.IsImmediate()) {
         throw NotImplementedException("Dynamic storage buffer indexing");
     }
-    const Id ssbo{ctx.ssbos[binding.U32()].U32};
+    const Id ssbo{
+        ctx.StorageBuffer(binding.U32(), ctx.storage_types.U32, &StorageDefinitions::U32)};
     const Id pointer{ctx.OpAccessChain(ctx.storage_types.U32.element, ssbo, ctx.u32_zero_value,
                                        word_index)};
     ctx.OpStore(pointer, value);

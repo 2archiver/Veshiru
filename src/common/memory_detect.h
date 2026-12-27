@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <optional>
+#include <string_view>
 
 #include "common/common_types.h"
 
@@ -30,6 +31,15 @@ struct HostRam {
 
 [[nodiscard]] HostRam GetHostRam();
 
+/// The sum of the MEMORY_DEVICE_<n>_SIZE entries in udev's data for the DMI device
+/// (/run/udev/data/+dmi:id), or 0 without any.
+[[nodiscard]] u64 InstalledRamFromUdev(std::string_view data);
+
+/// The host's RAM from udev's data for the DMI device and the memory the OS manages. The udev total
+/// counts as installed RAM only when it covers the managed memory; otherwise the result is the
+/// managed memory.
+[[nodiscard]] HostRam HostRamFromUdev(std::string_view data, u64 managed);
+
 /// Whether the host has less than the 16 GiB of RAM Switch 2 titles need. Memory the OS manages
 /// passes from 12 GiB, so a 16 GiB machine that reserves up to 4 GiB for its GPU still passes.
 [[nodiscard]] bool IsBelowSwitch2RamMinimum(HostRam ram);
@@ -45,25 +55,24 @@ struct ProcessMemoryUsage {
 
 [[nodiscard]] ProcessMemoryUsage GetProcessMemoryUsage();
 
-/// Commit the system can still hand out, in bytes: its commit limit (RAM plus the page files)
-/// minus what is committed, or less where a job object limits this process. No value where the
-/// host reports no such limit (anything but Windows).
-[[nodiscard]] std::optional<u64> GetSystemCommitRoom();
-
-/// Physical memory the host can hand out now without paging anything out (0 when unknown).
 /// Page faults this process has taken since it started, soft and hard, in every thread.
 [[nodiscard]] u64 GetProcessPageFaults();
 
-/// Commit this process can still take, in bytes (Lichii's name for GetSystemCommitRoom).
-[[nodiscard]] inline std::optional<u64> GetProcessCommitRoom() {
-    return GetSystemCommitRoom();
+/// Commit this process can still take, in bytes: the system's remaining commit, or less under
+/// a job object's commit limit. No value if the query fails or the host is not Windows.
+[[nodiscard]] std::optional<u64> GetProcessCommitRoom();
+
+/// The older name of GetProcessCommitRoom.
+[[nodiscard]] inline std::optional<u64> GetSystemCommitRoom() {
+    return GetProcessCommitRoom();
 }
 
-[[nodiscard]] u64 GetAvailablePhysicalMemory();
+/// Physical memory the host can hand out now without paging anything out, or no value when unknown.
+[[nodiscard]] std::optional<u64> GetAvailablePhysicalMemory();
 
 /// Whether the host is short of RAM: less than a quarter of it, and less than 4 GiB, free.
-[[nodiscard]] constexpr bool IsLowOnMemory(u64 available, u64 total) {
-    return available != 0 && available < (std::min<u64>)(total / 4, u64{4} << 30);
+[[nodiscard]] constexpr bool IsLowOnMemory(std::optional<u64> available, u64 total) {
+    return available.has_value() && *available < (std::min<u64>)(total / 4, u64{4} << 30);
 }
 
 /// IsLowOnMemory for this host, read again at most once a second.

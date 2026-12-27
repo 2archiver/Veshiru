@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "common/common_types.h"
+#include "common/memory_numbers.h"
 #include "video_core/vulkan_common/sparse_spill_report.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
@@ -166,6 +167,10 @@ namespace Vulkan {
                               AllocationKind kind, bool transient = false) const {
             return CreateImage(ci, dedicated, transient, kind);
         }
+
+        /// What an error about a refused request says of it. Reads the graphics memory again first.
+        [[nodiscard]] Common::MemoryNumbers::Refused RefusedRequest(VkResult result, u64 bytes,
+                                                                    MemoryUsage usage) const;
 
         /// CreateImage, but a null image instead of an exception when there is no memory for it.
         vk::Image TryCreateImage(const VkImageCreateInfo &ci, bool dedicated = false,

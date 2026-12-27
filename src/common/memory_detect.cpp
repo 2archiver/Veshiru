@@ -7,6 +7,7 @@
 #include <psapi.h>
 // clang-format on
 #else
+#include <sys/resource.h>
 #include <sys/types.h>
 #if defined(__APPLE__) || defined(__FreeBSD__)
 #include <sys/sysctl.h>
@@ -22,6 +23,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <fstream>
+#include <iterator>
 #include <string>
 #include <string_view>
 #endif
@@ -34,6 +36,19 @@
 #include "common/memory_detect.h"
 
 namespace Common {
+
+#ifdef __MINGW32__
+namespace {
+// MinGW's psapi.h does not declare PROCESS_MEMORY_COUNTERS_EX2 (Windows 10 1809 and later):
+// the Windows SDK's layout, spelled out.
+struct PROCESS_MEMORY_COUNTERS_EX2 : PROCESS_MEMORY_COUNTERS_EX {
+    SIZE_T PrivateWorkingSetSize;
+    ULONG64 SharedCommitUsage;
+};
+static_assert(sizeof(PROCESS_MEMORY_COUNTERS_EX2) ==
+              sizeof(PROCESS_MEMORY_COUNTERS_EX) + sizeof(SIZE_T) + sizeof(ULONG64));
+} // Anonymous namespace
+#endif
 
 // Detects the RAM and Swapfile sizes
 static MemoryInfo Detect() {
@@ -93,8 +108,59 @@ HostRam GetHostRam() {
 #ifdef __APPLE__
     return {GetMemInfo().TotalPhysicalMemory, true};
 #else
+#ifdef __linux__
+    // udev keeps the firmware's memory devices (SMBIOS type 17) readable without root. This
+    // counts memory the GPU reserves, e.g. the Steam Deck's 16 GiB, of which Linux manages 11.5.
+    if (std::ifstream file{"/run/udev/data/+dmi:id"}) {
+        const std::string data{std::istreambuf_iterator<char>{file}, {}};
+        return HostRamFromUdev(data, GetMemInfo().TotalPhysicalMemory);
+    }
+#endif
     return {GetMemInfo().TotalPhysicalMemory, false};
 #endif
+}
+
+HostRam HostRamFromUdev(std::string_view data, u64 managed) {
+    // Installed RAM is never less than what the OS manages. A smaller total is a partial one:
+    // udev has no size entry for a device whose size the firmware reports as unknown.
+    if (const u64 installed = InstalledRamFromUdev(data); installed != 0 && installed >= managed) {
+        return {installed, true};
+    }
+    return {managed, false};
+}
+
+u64 InstalledRamFromUdev(std::string_view data) {
+    constexpr std::string_view prefix = "E:MEMORY_DEVICE_";
+    constexpr std::string_view suffix = "_SIZE=";
+    u64 total = 0;
+    while (!data.empty()) {
+        const size_t end = data.find('\n');
+        std::string_view line = data.substr(0, end);
+        data = end == std::string_view::npos ? std::string_view{} : data.substr(end + 1);
+        if (!line.starts_with(prefix)) {
+            continue;
+        }
+        line.remove_prefix(prefix.size());
+        const size_t digits = line.find_first_not_of("0123456789");
+        if (digits == 0 || digits == std::string_view::npos ||
+            !line.substr(digits).starts_with(suffix)) {
+            continue;
+        }
+        line.remove_prefix(digits + suffix.size());
+        u64 size = 0;
+        bool valid = !line.empty();
+        for (const char c : line) {
+            if (c < '0' || c > '9') {
+                valid = false;
+                break;
+            }
+            size = size * 10 + static_cast<u64>(c - '0');
+        }
+        if (valid) {
+            total += size;
+        }
+    }
+    return total;
 }
 
 bool IsBelowSwitch2RamMinimum(HostRam ram) {
@@ -137,19 +203,6 @@ ProcessMemoryUsage GetProcessMemoryUsage() {
     return usage;
 }
 
-std::optional<u64> GetSystemCommitRoom() {
-#ifdef _WIN32
-    // Not GetPerformanceInfo: it also counts every process's handles and threads, ~3 ms a call
-    // (i7-10700F, 200 processes) on the GPU thread checking the texture cache's thresholds.
-    MEMORYSTATUSEX status{};
-    status.dwLength = sizeof(status);
-    if (GlobalMemoryStatusEx(&status)) {
-        return status.ullAvailPageFile;
-    }
-#endif
-    return std::nullopt;
-}
-
 u64 GetProcessPageFaults() {
 #ifdef _WIN32
     PROCESS_MEMORY_COUNTERS counters{};
@@ -167,21 +220,32 @@ u64 GetProcessPageFaults() {
 #endif
 }
 
-u64 GetAvailablePhysicalMemory() {
+std::optional<u64> GetProcessCommitRoom() {
+#ifdef _WIN32
+    MEMORYSTATUSEX status{};
+    status.dwLength = sizeof(status);
+    if (GlobalMemoryStatusEx(&status)) {
+        return status.ullAvailPageFile;
+    }
+#endif
+    return std::nullopt;
+}
+
+std::optional<u64> GetAvailablePhysicalMemory() {
 #ifdef _WIN32
     MEMORYSTATUSEX memorystatus;
     memorystatus.dwLength = sizeof(memorystatus);
     if (!GlobalMemoryStatusEx(&memorystatus)) {
-        return 0;
+        return std::nullopt;
     }
     return memorystatus.ullAvailPhys;
 #elif defined(__linux__)
     // MemAvailable counts the page cache the kernel can drop, which sysinfo's freeram doesn't.
     std::FILE* const file = std::fopen("/proc/meminfo", "r");
     if (file == nullptr) {
-        return 0;
+        return std::nullopt;
     }
-    u64 available_kib = 0;
+    std::optional<u64> available_kib;
     char line[128];
     while (std::fgets(line, sizeof(line), file) != nullptr) {
         unsigned long long value = 0;
@@ -191,9 +255,12 @@ u64 GetAvailablePhysicalMemory() {
         }
     }
     std::fclose(file);
-    return available_kib * 1024;
+    if (!available_kib) {
+        return std::nullopt;
+    }
+    return *available_kib * 1024;
 #else
-    return 0;
+    return std::nullopt;
 #endif
 }
 

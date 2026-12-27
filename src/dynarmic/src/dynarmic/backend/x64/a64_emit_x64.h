@@ -9,6 +9,7 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <map>
 #include <optional>
 #include <tuple>
@@ -34,7 +35,9 @@ inline bool HostCallReturn(const A64::UserConfig& conf) {
 }
 
 struct A64EmitContext final : public EmitContext {
-    A64EmitContext(const A64::UserConfig& conf, RegAlloc& reg_alloc, IR::Block& block, boost::container::stable_vector<Xbyak::Label>& shared_labels);
+    A64EmitContext(const A64::UserConfig& conf, RegAlloc& reg_alloc, IR::Block& block,
+                   LabelPool& shared_labels, std::vector<DeferredEmit>& deferred_emits,
+                   std::vector<DeferredEmit>& far_deferred_emits);
 
     A64::LocationDescriptor Location() const;
     bool IsSingleStep() const;
@@ -54,12 +57,12 @@ public:
 
     /// Emit host machine code for a basic block with intermediate representation `block`.
     /// @note block is modified.
-    BlockDescriptor Emit(IR::Block& block) noexcept;
+    BlockDescriptor Emit(IR::Block& block, std::atomic<u8>* entered = nullptr) noexcept;
 
     void ClearCache() override;
 
-    /// Returns whether a block was dropped.
-    bool InvalidateCacheRanges(const boost::icl::interval_set<u64>& ranges);
+    /// Returns the descriptors of dropped blocks.
+    ::Common::unordered_set<IR::LocationDescriptor> InvalidateCacheRanges(const boost::icl::interval_set<u64>& ranges, A64::UserConfig::Counters* counters = nullptr);
 
 //protected:
     struct FastDispatchEntry {
@@ -70,9 +73,14 @@ public:
     static constexpr size_t default_fast_dispatch_table_bits = 20;
     /// Entries per set when conf.fast_dispatch_set_associative (one 64-byte cache line).
     static constexpr size_t fast_dispatch_ways = 4;
+    struct alignas(64) FastDispatchSet {
+        std::array<FastDispatchEntry, fast_dispatch_ways> ways{};
+    };
+    static_assert(sizeof(FastDispatchSet) == fast_dispatch_ways * sizeof(FastDispatchEntry));
 
     void GenMemory128Accessors();
     void GenFastmemFallbacks();
+    void GenCntpctFallback();
     void GenTerminalHandlers();
 
     // Microinstruction emitters
@@ -101,7 +109,7 @@ public:
     };
     std::optional<DoNotFastmemMarker> ShouldFastmem(A64EmitContext& ctx, IR::Inst* inst) const;
     void AddFastmemPatch(CodePtr location, CodePtr resume_location, void (*callback)(), const DoNotFastmemMarker& marker, bool recompile);
-    FakeCall FastmemCallback(u64 rip);
+    std::optional<FakeCall> FastmemCallback(u64 rip, u64 jit_state);
 
     // The running Jit's objects, loaded from the JIT state so the code serves every Jit
     ArgCallback JitCallback(const ArgCallback& cb) const;
@@ -123,6 +131,14 @@ public:
     void EmitExclusiveReadMemoryInline(A64EmitContext& ctx, IR::Inst* inst);
     template<std::size_t bitsize, auto callback>
     void EmitExclusiveWriteMemoryInline(A64EmitContext& ctx, IR::Inst* inst);
+    using AtomicFallbackFn = bool (*)(const A64::UserConfig*, u64, u64*, const u32*);
+    void EmitAtomicNotRetired(IR::Inst* inst);
+    void EmitAtomicStubCall(IR::Inst* inst, Xbyak::Reg64 result, AtomicFallbackFn fallback);
+    void EmitAtomicHostCall(A64EmitContext& ctx, IR::Inst* inst, AtomicFallbackFn fallback);
+    template<std::size_t bitsize, bool is_add>
+    void EmitAtomicRmw(A64EmitContext& ctx, IR::Inst* inst);
+    template<std::size_t bitsize>
+    void EmitAtomicCas(A64EmitContext& ctx, IR::Inst* inst);
 
     // Terminal instruction emitters
     bool EmitLeafTerminal(IR::Term::LeafTerminal const& terminal, IR::LocationDescriptor initial_location, bool is_single_step) noexcept override;
@@ -166,13 +182,15 @@ public:
     /// Points the compact exit whose rel32 is at `displacement` to the block, or its exit stub.
     void RelinkCompactPatch(const u8* displacement, const IR::LocationDescriptor& target_desc, CodePtr target_code_ptr);
     std::vector<FastmemPatchInfo> fastmem_patch_info;  // sorted by rip
-    ::Common::unordered_map<std::tuple<bool, size_t, int, int>, void (*)()> read_fallbacks;
-    ::Common::unordered_map<std::tuple<bool, size_t, int, int>, void (*)()> write_fallbacks;
-    ::Common::unordered_map<std::tuple<bool, size_t, int, int>, void (*)()> exclusive_write_fallbacks;
+    FallbackTable read_fallbacks{};
+    FallbackTable write_fallbacks{};
+    FallbackTable exclusive_write_fallbacks{};
     ::Common::unordered_set<DoNotFastmemMarker> do_not_fastmem;
-    boost::container::stable_vector<Xbyak::Label> shared_labels;
     const void* terminal_handler_pop_rsb_hint = nullptr;
     const void* terminal_handler_fast_dispatch_hint = nullptr;
+    const void* cntpct_fallback = nullptr;
+    /// The set of a location in a Jit's fast dispatch table, hashed as the dispatcher does.
+    FastDispatchEntry* (*fast_dispatch_table_lookup)(u64 location, FastDispatchEntry* table) = nullptr;
     A64::Jit* jit_interface = nullptr;
     void (*memory_read_128)() = nullptr;
     void (*memory_write_128)() = nullptr;

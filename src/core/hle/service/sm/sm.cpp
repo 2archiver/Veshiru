@@ -34,6 +34,7 @@ constexpr Result ResultInvalidClient(ErrorModule::SM, 2);
 constexpr Result ResultAlreadyRegistered(ErrorModule::SM, 4);
 constexpr Result ResultInvalidServiceName(ErrorModule::SM, 6);
 constexpr Result ResultNotRegistered(ErrorModule::SM, 7);
+constexpr Result ResultNotAllowed(ErrorModule::SM, 8);
 
 ServiceManager::ServiceManager(Kernel::KernelCore& kernel_) : kernel{kernel_} {
     controller_interface = std::make_unique<Controller>(kernel.System());
@@ -55,8 +56,7 @@ bool ServiceManager::WaitForService(const std::string& name) {
             LOG_INFO(Service_SM, "Gave up waiting for {}: the services are closing", name);
             return false;
         }
-        // Checks again every 100 ms, or at once when Close runs.
-        waiters_changed.wait_for(l, std::chrono::milliseconds{100});
+        waiters_changed.wait(l);
     }
     return true;
 }
@@ -108,6 +108,9 @@ Result ServiceManager::RegisterService(Kernel::KServerPort** out_server_port, st
 
     service_ports.emplace(name, std::addressof(port->GetClientPort()));
     registered_services.emplace(name, handler);
+    if (service_waiters != 0) {
+        waiters_changed.notify_all();
+    }
     if (deferral_event) {
         deferral_event->Signal(kernel);
     }
@@ -212,26 +215,18 @@ namespace {
 
 // A session served by a Switch 2 stub interface named after the missing service (see
 // nx2_stub_interface.h), set up like a session handed out by a service.
-Kernel::KClientSession* CreateStubSession(Core::System& system, HLERequestContext& ctx,
-                                          const std::string& name) {
+Result CreateStubSession(Kernel::KClientSession** out_client, Core::System& system,
+                         HLERequestContext& ctx, const std::string& name) {
     auto& kernel = system.Kernel();
-    ASSERT(Kernel::GetCurrentProcess(kernel).GetResourceLimit()->Reserve(
-        kernel, Kernel::LimitableResource::SessionCountMax, 1));
-
-    auto* session = Kernel::KSession::Create(kernel);
-    session->Initialize(kernel, nullptr, 0);
-    Kernel::KSession::Register(kernel, session);
-
-    auto manager =
-        std::make_shared<SessionRequestManager>(kernel, ctx.GetManager()->GetServerManager());
+    auto& server_manager = ctx.GetManager()->GetServerManager();
+    auto manager = std::make_shared<SessionRequestManager>(kernel, server_manager);
     if (name == "stpl:u") {
         manager->SetSessionHandler(std::make_shared<INx2StreamPlayService>(system));
     } else {
         manager->SetSessionHandler(std::make_shared<INx2StubInterface>(
             system, INx2StubInterface::InternName(fmt::format("{}{}", Nx2StubPrefix, name))));
     }
-    ctx.GetManager()->GetServerManager().RegisterSession(&session->GetServerSession(), manager);
-    return &session->GetClientSession();
+    R_RETURN(CreateSession(out_client, kernel, server_manager, std::move(manager)));
 }
 
 } // namespace
@@ -243,6 +238,16 @@ Result SM::GetServiceImpl(Kernel::KClientSession** out_client_session, HLEReques
 
     IPC::RequestParser rp{ctx};
     std::string name(PopServiceName(rp));
+
+    // An application's access control lists bsd:u, not the system or admin socket services. The
+    // Switch 2 socket client tries bsd:s first and, given it, opens one session by default, so a
+    // Poll that waits holds up every other socket call of the game (Mario Kart World's gRPC).
+    const auto* const requester = ctx.GetThread().GetOwnerProcess();
+    if ((name == "bsd:s" || name == "bsd:a") && requester != nullptr &&
+        requester->IsApplication()) {
+        LOG_INFO(Service_SM, "Refusing {} to the application, as its access control does", name);
+        return ResultNotAllowed;
+    }
 
     // Find the named port.
     Kernel::KClientPort* client_port{};
@@ -261,8 +266,7 @@ Result SM::GetServiceImpl(Kernel::KClientSession** out_client_session, HLEReques
         if (caller != nullptr && caller->IsSwitch2()) {
             LOG_WARNING(Service_SM, "(STUBBED) Switch 2 service {} does not exist, returning a stub",
                         name);
-            *out_client_session = CreateStubSession(system, ctx, name);
-            return ResultSuccess;
+            return CreateStubSession(out_client_session, system, ctx, name);
         }
         LOG_INFO(Service_SM, "Waiting for service {} to become available", name);
         ctx.SetIsDeferred();

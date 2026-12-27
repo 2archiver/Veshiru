@@ -17,6 +17,11 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "common/scope_exit.h"
+#include "core/core_timing.h"
+#include "core/hle/kernel/k_thread.h"
+#include "core/hle/kernel/kernel.h"
+#include "tests/core/system_test_context.h"
 #include "common/common_funcs.h"
 #include "core/core.h"
 #include "core/file_sys/vfs/vfs_vector.h"
@@ -1007,8 +1012,22 @@ private:
 TEST_CASE("NVN bridge: sdk module layout includes the thunk region only when enabled",
           "[nvn][bridge]") {
     const SwitchGuard switch_guard;
+    // The loader compares the image with the kernel's memory pools.
+    ScopedSystemTestContext environment;
     Core::System system;
-    Kernel::KProcess process{system.Kernel()};
+    REQUIRE(system.Initialize());
+    auto& kernel = system.Kernel();
+    Kernel::KThread bootstrap{kernel};
+    REQUIRE(Kernel::KThread::InitializeDummyThread(system, &bootstrap, nullptr).IsSuccess());
+    kernel.SetCurrentEmuThread(&bootstrap);
+    kernel.Initialize();
+    SCOPE_EXIT {
+        system.CoreTiming().ClearPendingEvents();
+        kernel.Shutdown();
+        kernel.SetCurrentEmuThread(nullptr);
+        kernel.UnregisterKernelObject(&bootstrap);
+    };
+    Kernel::KProcess process{kernel};
     Loader::NSOHeader header{};
     header.magic = Common::MakeMagic('N', 'S', 'O', '0');
     const std::vector<u8> text(16, 0x42);

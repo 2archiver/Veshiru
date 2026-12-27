@@ -19,16 +19,37 @@
 
 #include "common/common_types.h"
 #include "common/logging.h"
-#include "common/settings.h"
 #include "video_core/fsr4_support.h"
 #include "video_core/vulkan_common/descriptor_limits.h"
 #include "video_core/vulkan_common/device_buffer_pool.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 
-#include <vulkan/vulkan_beta.h>
+// VK_KHR_portability_subset was permanently disabled and removed from Vulkan-Headers 1.4.370.
+constexpr const char* PORTABILITY_SUBSET_EXTENSION_NAME = "VK_KHR_portability_subset";
+
+struct PortabilitySubsetFeatures {
+    VkStructureType sType;
+    void* pNext;
+    VkBool32 constantAlphaColorBlendFactors;
+    VkBool32 events;
+    VkBool32 imageViewFormatReinterpretation;
+    VkBool32 imageViewFormatSwizzle;
+    VkBool32 imageView2DOn3DImage;
+    VkBool32 multisampleArrayImage;
+    VkBool32 mutableComparisonSamplers;
+    VkBool32 pointPolygons;
+    VkBool32 samplerMipLodBias;
+    VkBool32 separateStencilMaskRef;
+    VkBool32 shaderSampleRateInterpolationFunctions;
+    VkBool32 tessellationIsolines;
+    VkBool32 tessellationPointMode;
+    VkBool32 triangleFans;
+    VkBool32 vertexAttributeAccessBeyondStride;
+};
 
 VK_DEFINE_HANDLE(VmaAllocator)
 VK_DEFINE_HANDLE(VmaPool)
+struct VmaBudget;
 
 // Define all features which may be used by the implementation here.
 // Vulkan version in the macro describes the minimum version required for feature availability.
@@ -228,6 +249,10 @@ VK_DEFINE_HANDLE(VmaPool)
     FEATURE_NAME(bit16_storage, uniformAndStorageBuffer16BitAccess)                                \
     FEATURE_NAME(bit8_storage, uniformAndStorageBuffer8BitAccess)
 
+namespace VideoCommon {
+struct FramebufferTestAccess;
+}
+
 namespace Vulkan {
 
 class NsightAftermathTracker;
@@ -237,6 +262,63 @@ enum class FormatType { Linear, Optimal, Buffer };
 
 /// Subgroup size of the guest emulated hardware (Nvidia has 32 threads per subgroup).
 const u32 GuestWarpSize = 32;
+
+/// The most push descriptors Veshiru puts in one set on MoltenVK.
+///
+/// MoltenVK reports maxPushDescriptors as maxPerStageResources (287 on Apple GPUs: 31 buffers and
+/// 256 textures), but it binds a push descriptor set one Metal slot per descriptor, and a stage has
+/// 31 buffer slots. MoltenVK takes slot 0 for push constants, and slots from the top for itself: 4
+/// implicit buffers in compute (27 to 30); in graphics, vertex buffers from slot 30 down and up to 8
+/// implicit buffers below them. A set within the reported limit can then need slots that do not
+/// exist, and its pipeline fails ("goes above the limit 31", KhronosGroup/MoltenVK#2908).
+///
+/// The limit counts every descriptor and only buffers take buffer slots, so 16 holds a push set to
+/// 16 buffer slots: a compute stage keeps 10 slots spare, and a graphics stage fits 6 vertex buffers
+/// with all 8 implicit buffers in use (1 + 16 + 6 + 8 = 31). One limit covers both kinds of pipeline,
+/// and a larger one would fit compute but take the slots graphics needs for vertex buffers.
+/// Ryujinx's MoltenVK fork reported the same 16 (a MoltenVK patch, lost in later versions).
+constexpr u32 MoltenVKMaxPushDescriptors = 16;
+
+/// The maxPushDescriptors Veshiru uses for a driver that reports `reported`.
+[[nodiscard]] constexpr u32 UsableMaxPushDescriptors(VkDriverId driver_id, u32 reported) noexcept {
+    if (driver_id == VK_DRIVER_ID_MOLTENVK && reported > MoltenVKMaxPushDescriptors) {
+        return MoltenVKMaxPushDescriptors;
+    }
+    return reported;
+}
+
+struct QueueFamilies {
+    std::optional<u32> graphics;
+    std::optional<u32> present;
+};
+
+// Draws and compute dispatches share the main command pool. Prefer a family that can also
+// present, but allow a separate presentation queue when the surface requires it.
+template <typename SupportsPresent>
+[[nodiscard]] QueueFamilies SelectQueueFamilies(std::span<const VkQueueFamilyProperties> families,
+                                                bool has_surface, SupportsPresent supports_present) {
+    QueueFamilies result;
+    constexpr VkQueueFlags required = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT;
+    for (u32 index = 0; index < families.size(); ++index) {
+        const auto& family = families[index];
+        if (family.queueCount == 0) {
+            continue;
+        }
+        const bool main = (family.queueFlags & required) == required;
+        const bool present = has_surface && supports_present(index);
+        if (main && (!has_surface || present)) {
+            return {index, index};
+        }
+        // With separate presentation, leave room for extra queues such as Streamline's.
+        if (main && (!result.graphics || family.queueCount > families[*result.graphics].queueCount)) {
+            result.graphics = index;
+        }
+        if (present && !result.present) {
+            result.present = index;
+        }
+    }
+    return result;
+}
 
 enum class NvidiaArchitecture {
     Arch_KeplerOrOlder,
@@ -255,6 +337,8 @@ enum class NvidiaArchitecture {
 
 /// Handles data specific to a physical device.
 class Device {
+    friend struct VideoCommon::FramebufferTestAccess;
+
 public:
     explicit Device(VkInstance instance, vk::PhysicalDevice physical, VkSurfaceKHR surface,
                     const vk::InstanceDispatch& dld);
@@ -277,7 +361,9 @@ public:
     /// Logs a device loss and what the driver knows about it, then ends the process. Nothing can
     /// run on a lost device, and the vk::Exception a caller would throw ends it anyway, as an
     /// unhandled exception on whichever thread saw the loss (#1934).
-    [[noreturn]] void ReportLoss(std::source_location location = std::source_location::current()) const;
+    /// code: what an automatic report says when no driver call returned the loss.
+    [[noreturn]] void ReportLoss(std::source_location location = std::source_location::current(),
+                                 const char* code = "") const;
 
     /// Ends the process when submitted GPU work stopped making progress without the driver
     /// reporting a loss (EDEN_NX2_GPU_WATCHDOG). Makes no Vulkan calls.
@@ -460,6 +546,13 @@ public:
         return GetDriverID() != VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS;
     }
 
+    /// Whether a reused command buffer keeps drawing through the task shader path when its last
+    /// recording ended on a pipeline with a task shader. AMD's RDNA4 driver did before 2.0.373
+    /// (Adrenalin 25.11.1), and crashed on the next draw of a pipeline with only a mesh shader.
+    bool HasStaleTaskDrawsInReusedCommandBuffers() const {
+        return stale_task_draws;
+    }
+
     /// Returns true for tile-based deferred renderers.
     bool IsTiler() const {
         switch (GetDriverID()) {
@@ -499,6 +592,15 @@ public:
     std::array<u32, 3> GetMaxComputeWorkGroupCount() const {
         const auto& count = properties.properties.limits.maxComputeWorkGroupCount;
         return {count[0], count[1], count[2]};
+    }
+
+    u32 GetMaxComputeWorkGroupInvocations() const {
+        return properties.properties.limits.maxComputeWorkGroupInvocations;
+    }
+
+    std::array<u32, 3> GetMaxComputeWorkGroupSize() const {
+        const auto& size = properties.properties.limits.maxComputeWorkGroupSize;
+        return {size[0], size[1], size[2]};
     }
 
     /// Returns the maximum size for push constants.
@@ -562,6 +664,10 @@ FN_MAX_LIMIT_LIST
 
     bool IsSampledImageArrayNonUniformIndexingSupported() const {
         return features.descriptor_indexing.shaderSampledImageArrayNonUniformIndexing;
+    }
+
+    bool IsStorageBufferArrayNonUniformIndexingSupported() const {
+        return features.descriptor_indexing.shaderStorageBufferArrayNonUniformIndexing;
     }
 
     bool IsStorageImageArrayNonUniformIndexingSupported() const {
@@ -852,10 +958,23 @@ FN_MAX_LIMIT_LIST
         return cooperative_hmma_16x16x16;
     }
 
+    /// Returns true if the driver's compiler crashes on chained 16x16x16 multiply-adds whose first
+    /// accumulator is built from one scalar, or that continue matrices from other blocks.
+    bool HasBrokenCooperativeHmmaChains() const {
+        return broken_cooperative_hmma_chains;
+    }
+
     /// Returns true if the guest's HMMA can run through shared memory on 8x8x8 cooperative
     /// matrices with fp16 inputs and an fp32 accumulator.
     bool IsCooperativeHmma8x8x8Supported() const {
         return cooperative_hmma_8x8x8;
+    }
+
+    /// Returns true if the guest's HMMA can run through shared memory as one transposed 8x16x16
+    /// cooperative matrix product of 16-bit floats, with compute subgroups forced to the guest's
+    /// 32 lanes.
+    bool IsCooperativeHmma8x16x16Supported() const {
+        return cooperative_hmma_8x16x16;
     }
 
     /// Returns true if the device supports VK_KHR_shader_maximal_reconvergence.
@@ -1106,6 +1225,15 @@ FN_MAX_LIMIT_LIST
         return features.line_rasterization.stippledRectangularLines != VK_FALSE;
     }
 
+    bool SupportsStippledSmoothLines() const {
+        return features.line_rasterization.stippledSmoothLines != VK_FALSE;
+    }
+
+    /// Returns true if lines are rasterized as the specification's strict lines.
+    bool IsStrictLines() const {
+        return properties.properties.limits.strictLines != VK_FALSE;
+    }
+
     bool SupportsAlphaToOne() const {
         return features.features.alphaToOne != VK_FALSE;
     }
@@ -1307,6 +1435,15 @@ FN_MAX_LIMIT_LIST
     /// Memory the allocator holds from the driver in active heaps but has no allocation in (the
     /// unused part of its blocks). GetDeviceMemoryUsage() does not count it, yet the driver does:
     /// with the heap at its budget it is not available to new images.
+    /// Whether GetDeviceMemoryBudget() caps the heap's budget to the share an integrated GPU
+    /// gets. Elsewhere the two are the same figure, though two reads of it may differ.
+    bool CapsDeviceMemoryBudget() const {
+        return is_integrated && !IsMoltenVK();
+    }
+
+    /// Memory the allocator holds from the driver in the main device-local heap but has no
+    /// allocation in (the unused part of its blocks). GetDeviceMemoryUsage() does not count it,
+    /// yet the driver does: with the heap at its budget it is not available to new images.
     u64 GetDeviceMemorySlack() const;
 
     /// True if any background vkFreeMemory calls are still queued or running.
@@ -1472,13 +1609,24 @@ FN_MAX_LIMIT_LIST
     /// cache keeps what its compiler built, and a VkPipelineCache costs far more than it saves.
     bool DriverCachesPipelines() const noexcept;
 
+    /// Apple's PCI vendor ID, which its own GPUs report (not Intel or AMD GPUs in a Mac).
+    static constexpr u32 VendorApple = 0x106B;
+
+    /// Whether the GPU pays for a render pass's area even where nothing is drawn: Apple's GPUs
+    /// through MoltenVK. Narrower than IsTiler on purpose: only measured there (a 1x1 draw in a
+    /// 32768x32768 pass, 2.7 ms on an M6), and the other tilers' drivers may bound the area
+    /// themselves.
+    bool HasRenderAreaCost() const noexcept {
+        return IsMoltenVK() && GetVendorID() == VendorApple;
+    }
+
     bool IsMoltenVK() const noexcept {
         return properties.driver.driverID == VK_DRIVER_ID_MOLTENVK;
     }
 
     /// Samplers may use a nonzero mipLodBias (false on portability subset devices without it).
     bool SupportsSamplerMipLodBias() const {
-        return !loaded_extensions.contains(VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME) ||
+        return !loaded_extensions.contains(PORTABILITY_SUBSET_EXTENSION_NAME) ||
                portability_subset_features.samplerMipLodBias == VK_TRUE;
     }
 
@@ -1538,6 +1686,9 @@ private:
     void SaveStaticPipelineCache() const;
 
 private:
+    u64 HeapMemoryBudget(const VkPhysicalDeviceMemoryBudgetPropertiesEXT& budget,
+                         std::span<const VmaBudget> heap_budgets) const;
+
     VkInstance instance;         ///< Vulkan instance.
     VmaAllocator allocator{};    ///< VMA allocator.
     mutable std::mutex separate_pools_mutex;
@@ -1625,7 +1776,7 @@ private:
     VkPhysicalDevicePresentId2FeaturesKHR present_id2_features{};
     VkPhysicalDevicePresentWait2FeaturesKHR present_wait2_features{};
     /// Enabled as the driver reports them (VK_KHR_portability_subset devices only).
-    VkPhysicalDevicePortabilitySubsetFeaturesKHR portability_subset_features{};
+    PortabilitySubsetFeatures portability_subset_features{};
     VkPhysicalDeviceProperties2 properties2{};
 
     // Misc features
@@ -1637,6 +1788,9 @@ private:
     bool cooperative_hmma_16x8x16{};           ///< HMMA runs on the guest's matrix shape.
     bool cooperative_hmma_16x16x16{};          ///< HMMA runs on 16x16x16 matrices.
     bool cooperative_hmma_8x8x8{};             ///< HMMA runs on 8x8x8 matrices.
+    bool cooperative_hmma_8x16x16{};           ///< HMMA runs on transposed 8x16x16 products.
+    bool broken_cooperative_hmma_chains{};       ///< Crashes compiling some chained HMMA.
+    bool stale_task_draws{};                     ///< Reused command buffers keep task draws.
     bool fp8_matrix_shapes{}; ///< 16x16x16 FP16 and FP8 matrices with FP32 results (fsr4-vk).
     bool is_integrated{};                      ///< Is GPU an iGPU.
     bool is_virtual{};                         ///< Is GPU a virtual GPU.

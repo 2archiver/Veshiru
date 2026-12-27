@@ -91,8 +91,7 @@ private:
 
     /* Turns a Vulkan present mode into a textual string for a UI
      * (and eventually for a human to read) */
-    const QString TranslateVSyncMode(VkPresentModeKHR mode,
-                                     Settings::RendererBackend backend) const;
+    const QString TranslateVSyncMode(VkPresentModeKHR mode) const;
 
     Settings::RendererBackend GetCurrentGraphicsBackend() const;
 

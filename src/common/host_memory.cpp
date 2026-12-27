@@ -1398,9 +1398,9 @@ void HostMemory::ClearBackingRegion(size_t physical_offset, size_t length, u32 f
     }
 }
 
-void HostMemory::MarkUsed(size_t physical_offset, size_t length) {
+bool HostMemory::MarkUsed(size_t physical_offset, size_t length) {
     if (length == 0) {
-        return;
+        return true;
     }
     const size_t last = (physical_offset + length - 1) >> GranuleShift;
     for (size_t index = physical_offset >> GranuleShift; index <= last; ++index) {
@@ -1408,6 +1408,7 @@ void HostMemory::MarkUsed(size_t physical_offset, size_t length) {
             granules[index].fetch_or(GranuleUsed, std::memory_order_release);
         }
     }
+    return true;
 }
 
 void HostMemory::MarkDirty(size_t physical_offset, size_t length) {
@@ -1426,6 +1427,10 @@ void HostMemory::ForgetContents() {
             granules[index].fetch_or(GranuleDirty, std::memory_order_release);
         }
     }
+}
+
+void HostMemory::ResetVirtualMappings() {
+    Unmap(0, virtual_size, false);
 }
 
 void HostMemory::EnableDirectMappedAddress() {

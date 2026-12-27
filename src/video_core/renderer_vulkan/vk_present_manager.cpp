@@ -8,6 +8,7 @@
 
 #include "common/display_hdr.h"
 #include "common/dkb_frame_trace.h"
+#include "common/nx2_activity.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
 #include "common/thread.h"
@@ -303,6 +304,7 @@ Frame* PresentManager::GetRenderFrame() {
     if (present_done == VK_ERROR_DEVICE_LOST) {
         device.ReportLoss();
     }
+    Common::Nx2Activity::NoteDisplayWait(Common::Nx2Activity::DisplayWait::FreeFrame, waiting);
     vk::Check(present_done);
     ResetPresentation(*frame);
     return frame;
@@ -805,7 +807,9 @@ void PresentManager::CopyToSwapchainImpl(Frame* frame, bool& submitted) {
     }
 
     if (host_vsync) {
+        const auto waiting = std::chrono::steady_clock::now();
         WaitForDisplay();
+        Common::Nx2Activity::NoteDisplayWait(Common::Nx2Activity::DisplayWait::Acquire, waiting);
     }
     // Bounded like CopyToSwapchain: a surface that keeps going out of date (or an acquire that
     // keeps timing out) must not hold this frame for ever. The swapchain stays marked outdated,

@@ -22,6 +22,8 @@ void CollectShaderInfoPass(Environment& env, IR::Program& program);
 /// other environment). Runs before GlobalMemoryToStorageBufferPass, which biases its tracking
 /// towards the window, and again inside CollectShaderInfoPass.
 void ApplyNvnBufferWindow(Environment& env, IR::Program& program);
+/// Sets Info::storage_buffer_array, once the program's storage buffers and info are final.
+void ChooseStorageBufferArray(IR::Program& program, const HostTranslateInfo& host_info);
 void ConditionalBarrierPass(IR::Program& program, u32 max_shared_memory_size);
 void ConstantPropagationPass(Environment& env, IR::Program& program);
 void DeadCodeEliminationPass(IR::Program& program);
@@ -41,6 +43,8 @@ void SsaRewritePass(IR::Program& program);
 void PositionPass(Environment& env, IR::Program& program);
 void BlitConstantsPass(Environment& env, IR::Program& program);
 void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo& host_info);
+/// How many times this thread has run the texture pass's handle search (for tests).
+[[nodiscard]] u64 TrackCalls();
 void LimitSampledTextureArrays(IR::Program& program, const HostTranslateInfo& host_info);
 /// Shrinks the texture arrays of a pipeline's stages to fit the descriptor set limits, which count
 /// every stage; LimitSampledTextureArrays sizes a stage's arrays as if it had them to itself

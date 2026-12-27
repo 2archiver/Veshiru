@@ -4,6 +4,7 @@
 
 #include "common/cpu_features.h"
 #include "common/scope_exit.h"
+#include "common/settings.h"
 #include "core/core.h"
 #include "core/device_memory.h"
 #include "core/frontend/emu_window.h"

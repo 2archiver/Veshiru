@@ -57,6 +57,7 @@ add_library(video_core STATIC
     dirty_flags.h
     dma_pusher.cpp
     dma_pusher.h
+    dma_pusher_report.cpp
     due_composites.h
     engines/sw_blitter/blitter.cpp
     engines/sw_blitter/blitter.h
@@ -158,6 +159,7 @@ add_library(video_core STATIC
     guest_memory.h
     host_vsync.cpp
     host_vsync.h
+    inline_write_pieces.h
     invalidation_accumulator.h
     memory_manager.cpp
     memory_manager.h
@@ -208,10 +210,13 @@ add_library(video_core STATIC
     nx2_cmdpage_diag.h
     nx2_debug_control.cpp
     nx2_debug_control.h
+    nx2_refused_shaders.cpp
+    nx2_refused_shaders.h
     nx2_fast_draw.cpp
     nx2_fast_draw.h
     nx2_list_indirect.h
     nx2_list_indirect_stats.h
+    nx2_lend_stats.h
     nx2_owed_words.h
     nx2_profile.h
     nx2_render_view.cpp
@@ -274,9 +279,12 @@ add_library(video_core STATIC
     renderer_vulkan/fixed_pipeline_state.h
     renderer_vulkan/framebuffer_clear_layers.h
     renderer_vulkan/framebuffer_limits.h
+    renderer_vulkan/line_rasterization.h
     renderer_vulkan/maxwell_to_vk.cpp
     renderer_vulkan/maxwell_to_vk.h
     renderer_vulkan/present/pass_recorder.h
+    renderer_vulkan/vk_gpl_library.cpp
+    renderer_vulkan/vk_gpl_library.h
     renderer_vulkan/vk_pipeline_library.cpp
     renderer_vulkan/vk_pipeline_library.h
     renderer_vulkan/vk_raw_coverage.cpp
@@ -385,6 +393,8 @@ add_library(video_core STATIC
     renderer_vulkan/nx2_list_slots.cpp
     renderer_vulkan/nx2_list_slots.h
     renderer_vulkan/pipeline_build.h
+    renderer_vulkan/draw_params.h
+    renderer_vulkan/quad_index_table.h
     renderer_vulkan/fast_graphics_pipeline.h
     renderer_vulkan/pipeline_build_failure.cpp
     renderer_vulkan/pipeline_build_failure.h
@@ -415,6 +425,9 @@ add_library(video_core STATIC
     renderer_vulkan/vk_fsr4_upscaler.h
     vulkan_common/descriptor_limits.h
     vulkan_common/device_buffer_pool.h
+    vulkan_common/graphics_pipeline_library_policy.h
+    vulkan_common/integrated_vram_cap.h
+    vulkan_common/push_descriptor_policy.h
     vulkan_common/ffx_files.h
     vulkan_common/ffx_runtime.cpp
     vulkan_common/ffx_runtime.h
@@ -438,6 +451,8 @@ add_library(video_core STATIC
     renderer_vulkan/vk_frame_dump.h
     renderer_vulkan/vk_graphics_pipeline.cpp
     renderer_vulkan/vk_graphics_pipeline.h
+    renderer_vulkan/vk_mesh_buffers.cpp
+    renderer_vulkan/vk_mesh_buffers.h
     renderer_vulkan/vk_multi_range_buffer.cpp
     renderer_vulkan/vk_multi_range_buffer.h
     renderer_vulkan/vk_master_semaphore.cpp
@@ -560,9 +575,12 @@ add_library(video_core STATIC
     surface.h
     texture_cache/accelerated_swizzle.cpp
     texture_cache/accelerated_swizzle.h
+    texture_cache/attachmentless_render_area.h
     texture_cache/clear_targets.h
     texture_cache/decode_bc.cpp
     texture_cache/decode_bc.h
+    texture_cache/decode_etc.cpp
+    texture_cache/decode_etc.h
     texture_cache/descriptor_table.h
     texture_cache/dirty_layers.h
     texture_cache/formatter.cpp
@@ -698,65 +716,6 @@ if (ENABLE_RESHADE)
     target_compile_definitions(video_core PUBLIC HAS_RESHADE)
 endif()
 
-if (ENABLE_OPENGL)
-    target_sources(video_core PRIVATE
-        renderer_opengl/present/filters.cpp
-        renderer_opengl/present/filters.h
-        renderer_opengl/present/fsr.cpp
-        renderer_opengl/present/fsr.h
-        renderer_opengl/present/fxaa.cpp
-        renderer_opengl/present/fxaa.h
-        renderer_opengl/present/layer.cpp
-        renderer_opengl/present/layer.h
-        renderer_opengl/present/present_uniforms.h
-        renderer_opengl/present/smaa.cpp
-        renderer_opengl/present/smaa.h
-        renderer_opengl/present/util.h
-        renderer_opengl/present/window_adapt_pass.cpp
-        renderer_opengl/present/window_adapt_pass.h
-        renderer_opengl/blit_image.cpp
-        renderer_opengl/blit_image.h
-        renderer_opengl/gl_blit_screen.cpp
-        renderer_opengl/gl_blit_screen.h
-        renderer_opengl/gl_buffer_cache_base.cpp
-        renderer_opengl/gl_buffer_cache.cpp
-        renderer_opengl/gl_buffer_cache.h
-        renderer_opengl/gl_compute_pipeline.cpp
-        renderer_opengl/gl_compute_pipeline.h
-        renderer_opengl/gl_device.cpp
-        renderer_opengl/gl_device.h
-        renderer_opengl/gl_fence_manager.cpp
-        renderer_opengl/gl_fence_manager.h
-        renderer_opengl/gl_graphics_pipeline.cpp
-        renderer_opengl/gl_graphics_pipeline.h
-        renderer_opengl/gl_rasterizer.cpp
-        renderer_opengl/gl_rasterizer.h
-        renderer_opengl/gl_resource_manager.cpp
-        renderer_opengl/gl_resource_manager.h
-        renderer_opengl/gl_shader_cache.cpp
-        renderer_opengl/gl_shader_cache.h
-        renderer_opengl/gl_shader_manager.cpp
-        renderer_opengl/gl_shader_manager.h
-        renderer_opengl/gl_shader_context.h
-        renderer_opengl/gl_shader_util.cpp
-        renderer_opengl/gl_shader_util.h
-        renderer_opengl/gl_state_tracker.cpp
-        renderer_opengl/gl_state_tracker.h
-        renderer_opengl/gl_staging_buffer_pool.cpp
-        renderer_opengl/gl_staging_buffer_pool.h
-        renderer_opengl/gl_texture_cache.cpp
-        renderer_opengl/gl_texture_cache.h
-        renderer_opengl/gl_texture_cache_base.cpp
-        renderer_opengl/gl_query_cache.cpp
-        renderer_opengl/gl_query_cache.h
-        renderer_opengl/maxwell_to_gl.h
-        renderer_opengl/renderer_opengl.cpp
-        renderer_opengl/renderer_opengl.h
-        renderer_opengl/util_shaders.cpp
-        renderer_opengl/util_shaders.h
-    )
-endif()
-
 target_link_libraries(video_core PUBLIC common core)
 if(WIN32)
     target_link_libraries(video_core PRIVATE advapi32)
@@ -786,15 +745,14 @@ add_custom_command(
     VERBATIM)
 target_sources(video_core PRIVATE "${lowering_stamp}")
 # Shader precache marker: a hash of every source that shapes the SPIR-V built from guest code
-# (the lowering stamp's sources, the rest of the recompiler without its OpenGL backends, the shader
-# environment that hands it the recorded values and the Vulkan wrapper that calls the SPIR-V
-# backend), so a build that may emit other SPIR-V runs the precache once more
-# (ShaderWarm::EmissionStamp).
+# (the lowering stamp's sources, the shader recompiler, the shader environment that hands it the
+# recorded values and the Vulkan wrapper that calls the SPIR-V backend), so a build that may emit
+# other SPIR-V runs the precache once more (ShaderWarm::EmissionStamp).
 file(GLOB_RECURSE emission_sources CONFIGURE_DEPENDS RELATIVE "${lowering_source_dir}"
      "${lowering_source_dir}/shader_recompiler/*.cpp" "${lowering_source_dir}/shader_recompiler/*.h"
      "${lowering_source_dir}/shader_recompiler/*.inc")
-list(FILTER emission_sources EXCLUDE REGEX "^shader_recompiler/backend/(glasm|glsl)/")
 list(APPEND emission_sources ${lowering_sources}
+     video_core/legends_za_upscale.h video_core/renderer_vulkan/legends_za_padding.h
      video_core/renderer_vulkan/pipeline_shader_emission.h video_core/shader_environment.cpp
      video_core/shader_environment.h)
 list(REMOVE_DUPLICATES emission_sources)
@@ -818,9 +776,6 @@ add_custom_command(
 target_sources(video_core PRIVATE "${emission_stamp}")
 target_include_directories(video_core PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_link_libraries(video_core PUBLIC shader_recompiler stb bc_decoder gpu_logging)
-if (ENABLE_OPENGL)
-    target_link_libraries(video_core PUBLIC glad)
-endif()
 
 if (VESHIRU_USE_EXTERNAL_FFMPEG)
     add_dependencies(video_core ffmpeg-build)
@@ -883,10 +838,6 @@ else()
     endif()
 endif()
 
-if (ENABLE_OPENGL)
-    target_compile_definitions(video_core PUBLIC HAS_OPENGL)
-endif()
-
 if (ARCHITECTURE_x86_64)
     target_link_libraries(video_core PUBLIC xbyak::xbyak)
 endif()
@@ -928,6 +879,30 @@ if (ENABLE_NVIDIA_DLSS)
     target_link_libraries(video_core PRIVATE version wintrust crypt32)
     target_compile_definitions(video_core PUBLIC EGLANTINE_STREAMLINE)
     message(STATUS "NVIDIA DLSS through Streamline: ${STREAMLINE_INCLUDE_DIR}")
+endif()
+
+# FlyHigh frame generation (renderer_vulkan/present/flyhigh_frame_gen.cpp): a neural network in its
+# own Apache-2.0 library, flyhigh.dll, loaded at run time from beside the
+# executable. Only its C header is compiled in; the model (CC BY-NC 4.0) is not shipped.
+cmake_dependent_option(ENABLE_FLYHIGH "Enable FlyHigh frame generation" ON
+                       "ENABLE_LSFG;ARCHITECTURE_x86_64;WIN32" OFF)
+set(VESHIRU_FLYHIGH_SDK "" CACHE PATH
+    "FlyHigh engine release directory with include/, lib/, LICENSE and NOTICE (empty: download the release)")
+if (ENABLE_FLYHIGH)
+    if (VESHIRU_FLYHIGH_SDK)
+        set(FLYHIGH_DIR "${VESHIRU_FLYHIGH_SDK}")
+        cpmutil_register_package(flyhigh "https://github.com/getflyhigh/flyhigh-engine"
+                                 "local (${VESHIRU_FLYHIGH_SDK})")
+    else()
+        AddJsonPackage(NAME flyhigh-windows DOWNLOAD_ONLY)
+        set(FLYHIGH_DIR "${flyhigh-windows_SOURCE_DIR}")
+    endif()
+    set_property(TARGET video_core PROPERTY FLYHIGH_RUNTIME_DIR "${FLYHIGH_DIR}")
+    target_sources(video_core PRIVATE
+    )
+    target_include_directories(video_core PRIVATE "${FLYHIGH_DIR}/include")
+    target_compile_definitions(video_core PUBLIC HAS_FLYHIGH)
+    message(STATUS "FlyHigh frame generation: ${FLYHIGH_DIR}/lib/flyhigh.dll")
 endif()
 
 create_target_directory_groups(video_core)

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-#include "symlink.h"
+#include <filesystem>
 
 #include <boost/filesystem.hpp>
 #include <cstddef>
@@ -9,7 +9,9 @@
 #include <vector>
 
 #ifdef _WIN32
-#include <fmt/format.h>
+#include <algorithm>
+#include <array>
+#include <cstddef>
 #include <windows.h>
 #include <winioctl.h>
 

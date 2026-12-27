@@ -20,7 +20,6 @@
 #include "common/fiber.h"
 #include "common/logging.h"
 #include "common/scope_exit.h"
-#include "common/settings.h"
 #include "common/random.h"
 #include "core/core.h"
 #include "core/cpu_manager.h"
@@ -241,6 +240,7 @@ namespace Kernel {
         } else {
             ResetThreadContext64(m_thread_context, GetInteger(user_stack_top), GetInteger(func), arg);
         }
+        m_context_gen.fetch_add(1, std::memory_order_release);
 
         // Setup the stack parameters.
         StackParameters& sp = this->GetStackParameters();
@@ -753,6 +753,15 @@ namespace Kernel {
 
     KThread* KThread::GetLockOwner(KernelCore& kernel) const {
         return m_waiting_lock_info != nullptr ? m_waiting_lock_info->GetOwner() : nullptr;
+    }
+
+    std::span<KSynchronizationObject* const> KThread::GetWaitObjectsForDebugging(
+        KernelCore& kernel) const {
+        ASSERT(KScheduler::IsSchedulerLockedByCurrentThread(kernel));
+        if (this->GetState() != ThreadState::Waiting || m_wait_queue == nullptr) {
+            return {};
+        }
+        return m_wait_queue->GetObjectsForDebugging();
     }
 
     void KThread::IncreaseBasePriority(KernelCore& kernel, s32 priority) {

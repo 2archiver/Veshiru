@@ -354,6 +354,140 @@ add_executable(tests
     temp_path.h
 )
 
+# From Lichii, with the CPU, memory, sound and GPU code they cover.
+target_sources(tests PRIVATE
+    audio_core/command_generator_bounds.cpp
+    audio_core/drop_voices_bounds.cpp
+    audio_core/edge_matrix.cpp
+    audio_core/hardware_audio_codec_client.cpp
+    audio_core/memory_pool_contains.cpp
+    audio_core/mix_buffer_index.cpp
+    audio_core/mix_update_bounds.cpp
+    audio_core/renderer_revision.cpp
+    audio_core/renderer_stalled_stream.cpp
+    audio_core/resample.cpp
+    audio_core/sdl_sink_audio_ref.cpp
+    audio_core/sink_input_count.cpp
+    audio_core/sound_renderer_bounds.cpp
+    common/atomic_ref.cpp
+    common/cpu_features.cpp
+    common/crash_record.cpp
+    common/fixed_point.cpp
+    common/fixed_string_buffer.cpp
+    common/flat_allocator.cpp
+    common/fs_utf8_path.cpp
+    common/library_exceptions.cpp
+    common/resolution_scaling.cpp
+    common/restore_eden_path.cpp
+    common/restore_eden_path.h
+    common/test_log.h
+    common/thread_worker.cpp
+    common/utf_convert.cpp
+    core/address_space.cpp
+    core/cmif_out_buffer.cpp
+    core/framebuffer_layout.cpp
+    core/general_channel.cpp
+    core/guest_ns_to_host_ns.cpp
+    core/host_wait_margin.cpp
+    core/kernel_core_threads.cpp
+    core/kernel_finish_termination.cpp
+    core/kernel_starved_worker.cpp
+    core/memory_read_traps.cpp
+    core/multi_wait_bounds.cpp
+    core/nso_loader.cpp
+    core/nvdrv_file_descriptors.cpp
+    core/nvdrv_syncpoint_complete.cpp
+    core/nvhost_ctrl_escalated_wait.cpp
+    core/nx2_closed_session_mappings.cpp
+    core/nx2_decoder_image_pool.cpp
+    core/nx2_frames_ahead.cpp
+    core/nx2_hdr_notifications.cpp
+    core/nx2_queued_release_teardown.cpp
+    core/parcel_bounds.cpp
+    core/scoped_system_test_context.cpp
+    core/service_sessions.cpp
+    core/system_test_context.cpp
+    scratch_cache_dir.cpp
+    video_core/ampere_duskbloods_forms.cpp
+    video_core/ampere_guarded_bindless_cbuf.cpp
+    video_core/ampere_iadd3_carry.cpp
+    video_core/ampere_outlaws_forms.cpp
+    video_core/ampere_register_pressure.cpp
+    video_core/ampere_store_zero_wide.cpp
+    video_core/astc_decompress.cpp
+    video_core/astc_decompress_bounds.cpp
+    video_core/attachmentless_render_area.cpp
+    video_core/bad_commands_report.cpp
+    video_core/bcn_compress.cpp
+    video_core/buffer_write_waits.cpp
+    video_core/cfg_program_bound.cpp
+    video_core/compute_handle_banks.cpp
+    video_core/compute_storage_images.cpp
+    video_core/constant_buffer_binding_bound.cpp
+    video_core/decode_etc.cpp
+    video_core/detached_graphics_environment.cpp
+    video_core/disabled_color_aliases.cpp
+    video_core/dma_copy_split.cpp
+    video_core/dma_line_tail.cpp
+    video_core/frame_gen_generations.cpp
+    video_core/gpu_busy_sample.cpp
+    video_core/graphics_pipeline_library_policy.cpp
+    video_core/header_system_inputs.cpp
+    video_core/indexed_stores_direct_outputs.cpp
+    video_core/inline_upload_state.cpp
+    video_core/inline_write_pieces.cpp
+    video_core/integrated_vram_cap.cpp
+    video_core/isberd_register_index.cpp
+    video_core/isberd_unhandled_fields.cpp
+    video_core/kepler_memory_methods.cpp
+    video_core/line_rasterization.cpp
+    video_core/lower_fp64_conversion.cpp
+    video_core/maxwell_dma_const_a.cpp
+    video_core/maxwell_half_rounding.cpp
+    video_core/maxwell_shf.cpp
+    video_core/membar_cta_scope.cpp
+    video_core/minecraft_visual_fixes.cpp
+    video_core/native_route_cbuf_declared.cpp
+    video_core/null_rasterizer.h
+    video_core/nx2_lend_stats.cpp
+    video_core/nx2_list_slot_reads.cpp
+    video_core/per_pixel_image_scale.cpp
+    video_core/push_descriptor_policy.cpp
+    video_core/quad_index_table.cpp
+    video_core/rasterizer_lend_hooks.cpp
+    video_core/shader_brx_track.cpp
+    video_core/shader_call_recursion.cpp
+    video_core/shared_memory_outside_compute.cpp
+    video_core/spirv_declared_image_capabilities.cpp
+    video_core/storage_image_sampled_type.cpp
+    video_core/sw_blitter_bounds.cpp
+    video_core/syncpoint_invalid_ids.cpp
+    video_core/tcs_builtin_outputs.cpp
+    video_core/tcs_invocation_id.cpp
+    video_core/tess_indexed_attribute_load.cpp
+    video_core/texture_bound_buffer_bank.cpp
+    video_core/texture_gradient_1d.cpp
+    video_core/texture_handle_program_depth.cpp
+    video_core/texture_handle_shift_bound.cpp
+    video_core/texture_track_failure_cache.cpp
+    video_core/texture_track_loop.cpp
+    video_core/transform_feedback.cpp
+    video_core/undeclared_resource_access.cpp
+    video_core/unreachable_software_hmma.cpp
+    video_core/vk_depth_reinterpret.cpp
+    video_core/vk_depth_stencil_transfer.cpp
+    video_core/vk_mesh_buffers.cpp
+    video_core/vk_msaa_alias_copy.cpp
+    video_core/vk_msaa_storage_usage.cpp
+    video_core/vk_opaque_astc_usage.cpp
+    video_core/vk_texel_buffer_format.cpp
+    video_core/vk_upload_staging_memory.cpp
+    video_core/vulkan_physical_device_enumeration.cpp
+    video_core/vulkan_push_descriptor_limit.cpp
+    video_core/vulkan_queue_families.cpp
+    video_core/window_filters.cpp
+)
+
 create_target_directory_groups(tests)
 
 target_link_libraries(tests PRIVATE common core audio_core input_common video_core frontend_common)
@@ -363,10 +497,46 @@ if (TARGET dynarmic::dynarmic)
     target_sources(tests PRIVATE core/jit_codegen_options.cpp core/jit_ordered_loads.cpp
         core/jit_shared_cache.cpp core/window_trace.cpp)
     target_link_libraries(tests PRIVATE dynarmic::dynarmic)
+    # The shared code cache and the compiled modules are x64 only.
+    if (ARCHITECTURE_x86_64)
+        target_sources(tests PRIVATE
+            common/x64_call_reach.cpp
+            core/host_cpu_features.cpp
+            core/host_cpu_features.h
+            core/jit_and_masks.cpp
+            core/jit_block_links.cpp
+            core/jit_codegen_test_env.h
+            core/jit_fdiv_2s.cpp
+            core/jit_fp_branch.cpp
+            core/jit_fp_memory.cpp
+            core/jit_fp_to_fixed.cpp
+            core/jit_quad_addresses.cpp
+            core/jit_recip_estimate.cpp
+            core/jit_round_int.cpp
+            core/jit_rsqrt_estimate.cpp
+            core/jit_scalar_ops.cpp
+            core/jit_vector_bench.cpp
+            core/jit_vector_insert.cpp
+            core/jit_vector_min_max.cpp
+            core/jit_vector_round_int16.cpp
+            core/static_bench.cpp
+            core/static_guest.cpp
+            core/static_invalidation.cpp
+            core/static_plan.cpp
+        )
+        if (DYNARMIC_ENABLE_NO_EXECUTE_SUPPORT)
+            set_property(SOURCE core/jit_shared_cache.cpp APPEND PROPERTY
+                COMPILE_DEFINITIONS DYNARMIC_ENABLE_NO_EXECUTE_SUPPORT)
+        endif()
+    endif()
 endif()
 
 target_compile_definitions(tests PRIVATE
-    VESHIRU_NX_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/core/nx_fixtures")
+    VESHIRU_NX_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/core/nx_fixtures"
+    VESHIRU_TESTS_LOG_DIR="${CMAKE_CURRENT_BINARY_DIR}/test-log")
+# The host shaders' SPIR-V headers, which tests that check a shader's module include.
+target_include_directories(tests PRIVATE ${PROJECT_BINARY_DIR}/src/video_core/host_shaders/include)
+add_dependencies(tests host_shaders)
 
 add_test(NAME tests COMMAND tests)
 
@@ -506,6 +676,12 @@ if (NOT ANDROID)
         Catch2::Catch2WithMain ${PLATFORM_LIBRARIES})
     add_test(NAME profile_import_tests COMMAND profile_import_tests)
 endif()
+
+# Crashes on purpose for common/crash_record.cpp.
+add_executable(crash_helper common/crash_helper.cpp)
+target_link_libraries(crash_helper PRIVATE common ${PLATFORM_LIBRARIES})
+target_compile_definitions(tests PRIVATE CRASH_HELPER="$<TARGET_FILE:crash_helper>")
+add_dependencies(tests crash_helper)
 
 # needed for vma
 if (NOT MSVC)

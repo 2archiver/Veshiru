@@ -129,6 +129,13 @@ public:
     }
 
     u64 lru_touched_tick = ~u64{0};
+    u64 getWriteStamp() const noexcept {
+        return write_stamp;
+    }
+
+    void setWriteStamp(u64 write_stamp_) noexcept {
+        write_stamp = write_stamp_;
+    }
 
     [[nodiscard]] u64 getLruTick() const noexcept {
         return lru_tick;
@@ -153,6 +160,7 @@ private:
     size_t lru_id = SIZE_MAX;
     size_t size_bytes = 0;
     u64 write_tick = 0;
+    u64 write_stamp = 0; ///< The last GPU write, for the runtime's WaitForWrite
     u64 lru_tick = ~u64{0};
     u64 creation_id = 0;
 };

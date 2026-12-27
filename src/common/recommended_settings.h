@@ -46,6 +46,8 @@ void ForEachRecommendedSetting(Values& settings, Func&& func) {
     entry(settings.build_all_cached_shaders, true);
     entry(settings.use_video_framerate, true);
     entry(settings.mkw_30fps, false);
+    entry(settings.mkw_60fps, false);
+    entry(settings.mkw_60fps_fallback, true);
     entry(settings.mkw_dynamic_fps, true);
     entry(settings.hyrule_dynamic_fps, false);
     entry(settings.hyrule_30fps, false);

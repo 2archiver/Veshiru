@@ -104,6 +104,12 @@ public:
         return enabled ? &clock : nullptr;
     }
 
+    /// The host GPU completes the buffer write stamped `stamp` before what is recorded next. The
+    /// back can't submit the write while it collects for GPURender: the packet waits for it.
+    void WaitForWrite(u64 stamp);
+    /// GPURender, before it records a packet: the wait its commands ask for (TakeWriteWait).
+    void PlayWriteWait(u64 stamp);
+
     /// Plays the queued commands. Scheduler entry points call PlayPending.
     void Play();
 
@@ -288,6 +294,11 @@ private:
     const Device& device;
     Scheduler& scheduler;
     const bool enabled;
+    /// vkCmdBindVertexBuffers2 is given strides only when graphics pipelines take them from it
+    /// (VK_DYNAMIC_STATE_VERTEX_INPUT_BINDING_STRIDE). With dynamic vertex input they have
+    /// VK_DYNAMIC_STATE_VERTEX_INPUT_EXT instead and vkCmdSetVertexInputEXT sets the same strides:
+    /// strides given here too are state the pipeline has static (VUID-vkCmdDraw-None-08608).
+    const bool pass_strides;
     VideoCommon::CommandArena queued;
     VideoCommon::CommandArena play;
     VideoCommon::ArenaClock clock;

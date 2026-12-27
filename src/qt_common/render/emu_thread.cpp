@@ -5,6 +5,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <qdebug.h>
+#include "common/settings.h"
 #include "core/core.h"
 #include "core/cpu_manager.h"
 #include "emu_thread.h"

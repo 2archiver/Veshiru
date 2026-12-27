@@ -287,6 +287,20 @@ vk::Image MemoryAllocator::CreateImage(const VkImageCreateInfo &ci, bool dedicat
     return image;
 }
 
+Common::MemoryNumbers::Refused MemoryAllocator::RefusedRequest(VkResult result, u64 bytes,
+                                                               MemoryUsage usage) const {
+    static_cast<void>(device.GetDeviceMemoryUsage());
+    using enum Common::MemoryNumbers::Refused::Memory;
+    // An integrated graphics chip has no memory of its own that would be full before the PC's.
+    const bool pc = device.IsIntegrated() || usage == MemoryUsage::Upload ||
+                    usage == MemoryUsage::Download;
+    if (!pc && result == VK_ERROR_OUT_OF_HOST_MEMORY) {
+        // The driver lacked PC memory for its own use, and doesn't say how much.
+        return {};
+    }
+    return {.memory = pc ? Pc : Graphics, .bytes = bytes};
+}
+
 vk::Image MemoryAllocator::TryCreateImage(const VkImageCreateInfo &ci, bool dedicated,
                                           bool transient, AllocationKind kind) const {
     vk::Image image;
@@ -881,7 +895,11 @@ vk::Buffer MemoryAllocator::CreateBuffer(const VkBufferCreateInfo &ci, MemoryUsa
 vk::Buffer MemoryAllocator::CreateBuffer(const VkBufferCreateInfo &ci, MemoryUsage usage,
                                          AllocationKind kind) const {
     vk::Buffer buffer;
-    vk::Check(AllocateBuffer(ci, usage, kind, buffer));
+    const VkResult result = AllocateBuffer(ci, usage, kind, buffer);
+    if (vk::IsMemoryError(result)) {
+        throw vk::Exception(result, RefusedRequest(result, ci.size, usage));
+    }
+    vk::Check(result);
     return buffer;
 }
 

@@ -264,13 +264,11 @@ struct Values {
 
     // Cpu
     SwitchableSetting<CpuBackend, true> cpu_backend{linkage,
-#ifdef HAS_NCE
-                                                    CpuBackend::Nce,
-#else
                                                     CpuBackend::Dynarmic,
-#endif
                                                     CpuBackend::Dynarmic,
-#ifdef HAS_NCE
+#ifdef HAS_HYPERVISOR
+                                                    CpuBackend::Hypervisor,
+#elif defined(HAS_NCE)
                                                     CpuBackend::Nce,
 #else
                                                     CpuBackend::Dynarmic,
@@ -313,6 +311,11 @@ struct Values {
                                              Specialization::Default,
                                              true,
                                              true};
+    // Give the host core away while a guest thread spins on yields that find nothing to switch to.
+    SwitchableSetting<bool> yield_backoff{linkage, false, "yield_backoff", Category::Cpu};
+#ifdef ARCHITECTURE_x86_64
+    SwitchableSetting<bool> static_cpu{linkage, false, "static_cpu", Category::Cpu};
+#endif
 
     Setting<bool> cpuopt_page_tables{linkage, true, "cpuopt_page_tables", Category::CpuDebug};
     Setting<bool> cpuopt_block_linking{linkage, true, "cpuopt_block_linking", Category::CpuDebug};
@@ -368,13 +371,8 @@ struct Values {
                                                   Category::Renderer, Specialization::Scalar};
     SwitchableSetting<u16, true> hdr_peak_luminance{linkage, 0, 0, 10000, "hdr_peak_luminance",
                                                  Category::Renderer, Specialization::Scalar};
-    SwitchableSetting<RendererBackend, true> renderer_backend{linkage,
-#if defined(__sun__) || defined(__managarm__)
-        RendererBackend::OpenGL_GLSL,
-#else
-        RendererBackend::Vulkan,
-#endif
-        "backend", Category::Renderer};
+    SwitchableSetting<RendererBackend, true> renderer_backend{linkage, RendererBackend::Vulkan,
+                                                              "backend", Category::Renderer};
     SwitchableSetting<u32> vulkan_device{linkage, 0, "vulkan_device", Category::Renderer, Specialization::RuntimeList};
     // Which GPU path runs a Switch 2 game's NVN graphics: the emulated GPU (SPLIT=2 dual-thread
     // front/back with texture-cache VRAM GC, sparse ASTC mip trimming, 512 MiB buffer GC, and
@@ -430,6 +428,7 @@ struct Values {
         true,    false};
 
     // Graphics Settings
+    void UpdateRescalingInfo(u64 program_id);
     ResolutionScalingInfo resolution_info{};
     SwitchableSetting<ResolutionSetup> resolution_setup{linkage, ResolutionSetup::Res1X,
                                                         "resolution_setup", Category::Renderer};
@@ -618,6 +617,33 @@ struct Values {
                                                         true,
                                                         false,
                                                         &frame_gen};
+
+    SwitchableSetting<bool> frame_gen_flyhigh_protect_hud{linkage,
+                                                          true,
+                                                          "frame_gen_flyhigh_protect_hud",
+                                                          Category::Renderer,
+                                                          Specialization::Default,
+                                                          true,
+                                                          false,
+                                                          &frame_gen};
+
+    SwitchableSetting<bool> frame_gen_flyhigh_precise_motion{linkage,
+                                                             false,
+                                                             "frame_gen_flyhigh_precise_motion",
+                                                             Category::Renderer,
+                                                             Specialization::Default,
+                                                             true,
+                                                             false,
+                                                             &frame_gen};
+
+    SwitchableSetting<bool> frame_gen_flyhigh_gpu_priority{linkage,
+                                                           false,
+                                                           "frame_gen_flyhigh_gpu_priority",
+                                                           Category::Renderer,
+                                                           Specialization::Default,
+                                                           true,
+                                                           false,
+                                                           &frame_gen};
 
     SwitchableSetting<bool> frame_gen_dump_flow{linkage, false, "frame_gen_dump_flow",
                                                 Category::Renderer};
@@ -824,6 +850,9 @@ struct Values {
                                                          true,
                                                          true};
 
+    SwitchableSetting<bool> skip_unbuilt_mesh_draws{linkage, false, "skip_unbuilt_mesh_draws",
+                                                    Category::RendererAdvanced};
+
     // Precache shaders before the game starts: the compute programs in the game files are built on
     // the loading screen, so the driver's cache holds them before the game first uses them.
     // The legacy Ask value is treated as Off by the desktop frontend.
@@ -849,6 +878,9 @@ struct Values {
 
     // Mario Kart World: select a fixed or dynamic in-game frame-rate mode (loader/nso.cpp).
     SwitchableSetting<bool> mkw_30fps{linkage, false, "mkw_30fps", Category::RendererAdvanced};
+    SwitchableSetting<bool> mkw_60fps{linkage, false, "mkw_60fps", Category::RendererAdvanced};
+    SwitchableSetting<bool> mkw_60fps_fallback{linkage, true, "mkw_60fps_fallback",
+                                               Category::RendererAdvanced};
     SwitchableSetting<bool> mkw_dynamic_fps{linkage, true, "mkw_dynamic_fps",
                                             Category::RendererAdvanced};
     // Hyrule Warriors: Age of Imprisonment: 30 FPS at normal game speed while 60 can't be held,
@@ -980,9 +1012,14 @@ struct Values {
 #endif
                                                        "vertex_input_dynamic_state", Category::RendererExtensions};
 
+    SwitchableSetting<MeshShaderMode> mesh_shaders{linkage, MeshShaderMode::Automatic,
+                                                   "mesh_shaders", Category::RendererExtensions};
+
     Setting<bool> renderer_debug{linkage, false, "debug", Category::RendererDebug};
     Setting<bool> renderer_shader_feedback{linkage, false, "shader_feedback",
                                            Category::RendererDebug};
+    Setting<bool> use_graphics_pipeline_library{linkage, true, "use_graphics_pipeline_library",
+                                               Category::RendererDebug};
     Setting<bool> enable_nsight_aftermath{linkage, false, "nsight_aftermath",
                                           Category::RendererDebug};
     Setting<bool> disable_shader_loop_safety_checks{
@@ -1063,6 +1100,8 @@ struct Values {
     };
     Setting<bool> controller_navigation{linkage, true, "controller_navigation", Category::Controls};
     Setting<bool> enable_joycon_driver{linkage, true, "enable_joycon_driver", Category::Controls};
+    Setting<bool> enable_joycon2link_direct{linkage, false, "enable_joycon2link_direct",
+                                          Category::Controls};
     Setting<bool> enable_procon_driver{linkage, false, "enable_procon_driver", Category::Controls};
     // Wii Remote over Bluetooth HID (SDL's hidapi). Off by default: a paired remote is then left
     // to SDL, as before.
@@ -1076,6 +1115,7 @@ struct Values {
                                               Category::Controls};
     SwitchableSetting<bool> enable_accurate_vibrations{linkage, false, "enable_accurate_vibrations",
                                                        Category::Controls};
+    Setting<bool> enable_renhdrum{linkage, false, "enable_renhdrum", Category::Controls};
     // Only tested on Windows so far; on Linux (PipeWire) the haptics play through the speaker
     Setting<bool> enable_dualsense_haptics{linkage,
 #ifdef _WIN32
@@ -1086,6 +1126,10 @@ struct Values {
                                            "enable_dualsense_haptics", Category::Controls};
     Setting<bool> rumble_frequency_mapping{linkage, false, "rumble_frequency_mapping",
                                            Category::Controls};
+    // Percent of each side's light rumble also played on the trigger motors, where a controller
+    // has them; 0 is off
+    Setting<u8, true> trigger_rumble_strength{linkage, 0, 0, 100, "trigger_rumble_strength",
+                                              Category::Controls};
 
     // HD rumble through RenHDrum (https://github.com/trzz1214/RenHDrum), ported from the
     // Eglantine hdrumble-mvp branch. Off by default: with the master switch off, or without
@@ -1170,6 +1214,10 @@ struct Values {
     // Also drive the right stick from mouse motion for games that only expose a stick.
     Setting<bool> joycon2_mouse_stick_fallback{linkage, true, "joycon2_mouse_stick_fallback",
                                                Category::Controls};
+    Setting<bool> joycon2_mouse_left{linkage, false, "joycon2_mouse_left", Category::Controls};
+    // 0: mouse back button, 1: mouse forward button, 2: right mouse button.
+    Setting<u8, true> joycon2_mouse_both_hands_button{
+        linkage, 0, 0, 2, "joycon2_mouse_both_hands_button", Category::Controls};
 
     Setting<u8, true> mouse_panning_x_sensitivity{
                                                   linkage, 50, 1, 100, "mouse_panning_x_sensitivity", Category::Controls};
@@ -1222,6 +1270,8 @@ struct Values {
     bool record_frame_times;
     Setting<bool> use_gdbstub{linkage, false, "use_gdbstub", Category::Debugging};
     Setting<u16> gdbstub_port{linkage, 6543, "gdbstub_port", Category::Debugging};
+    Setting<bool> gdbstub_allow_network{linkage, false, "gdbstub_allow_network",
+                                        Category::Debugging};
     SwitchableSetting<std::string> program_args{linkage,
                                                 std::string(),
                                                 "program_args",
@@ -1288,15 +1338,21 @@ struct Values {
     // Network
     Setting<std::string> network_interface{linkage, std::string(), "network_interface",
                                            Category::Network};
-    SwitchableSetting<bool> airplane_mode{linkage, true, "airplane_mode", Category::Network};
+    SwitchableSetting<bool> airplane_mode{
+        linkage, true, "airplane_mode", Category::Network, Specialization::Default, true, true};
     Setting<bool> lan_play{linkage, false, "lan_play", Category::Network};
     Setting<bool> nextendo_enabled{linkage, false, "nextendo_enabled", Category::Network};
+    // Replaces the current user's nickname and icon with the Nextendo account's.
+    Setting<bool> nextendo_sync_profile{linkage, false, "nextendo_sync_profile", Category::Network};
     Setting<std::string> nextendo_server_ip{linkage, "51.178.29.194", "nextendo_server_ip",
                                            Category::Network};
     Setting<std::string> nextendo_nat_ip{linkage, "164.132.111.120", "nextendo_nat_ip",
                                         Category::Network};
     Setting<std::string> nextendo_client_id{linkage, "nxc_eHeSgpYwMkFV", "nextendo_client_id",
                                            Category::Network};
+    // Profiles missing from the NAND whose Nextendo sign-ins the user chose to keep, comma-separated.
+    Setting<std::string> nextendo_kept_accounts{linkage, std::string(), "nextendo_kept_accounts",
+                                                Category::Network};
     // Host redirect to a server the user runs (core/internal_network/local_redirect.h). Off: the
     // online_redirect_* values are ignored.
     Setting<bool> online_service_redirect{linkage, false, "online_service_redirect",
@@ -1375,8 +1431,14 @@ bool IsGPUFenceBehaviorBalanced();
 bool IsGPUFenceBehaviorAccurate();
 
 bool IsFastmemEnabled();
-void SetNceEnabled(bool is_64bit);
+void SetNceEnabled(bool enabled);
 bool IsNceEnabled();
+
+// A GDB stub port given on the command line: enables the stub for this run without changing
+// the saved use_gdbstub and gdbstub_port. No port takes that back.
+void SetGdbStubLaunchPort(std::optional<u16> port);
+bool IsGdbStubEnabled();
+u16 GdbStubPort();
 
 void SetCurrentProgramID(u64 program_id);
 u64 GetCurrentProgramID();
@@ -1424,13 +1486,12 @@ void SetAstcRecompressionOverride(std::optional<AstcRecompression> recompression
 /// the budget, at most 1 GiB. Never more than the budget.
 u64 GetVramReserve(u64 budget);
 
-bool IsOpenGL();
-
 bool IsDockedMode();
 
 float Volume();
 
 // speed limit ops
+constexpr u32 OnlineFrameRate = 60;
 /// Lichii's online play speed lock. Veshiru has no online lock, so it is never set.
 [[nodiscard]] constexpr bool OnlineSpeedLocked() {
     return false;
@@ -1440,17 +1501,24 @@ bool SpeedLimitEnabled();
 u16 SpeedLimit();
 // The frame rate frame_pacing_mode caps the game at (0: none). VTX-HLE paces its presents with it.
 u32 FrameRateCap();
+void SetSpeedLimitEnabled(bool enabled);
 void SetSpeedMode(const SpeedMode &mode);
 void ToggleStandardMode();
 void ToggleTurboMode();
 void ToggleSlowMode();
+CpuClock GuestCpuClock();
+bool SyncCoreSpeedEnabled();
+FramePacingMode HostFramePacingMode();
+// Frames per second the Vulkan presenter holds, 0 for none: frame_pacing_mode when it isn't Auto,
+// else fps_limit for a Switch 1 game (a Switch 2 game's present is held to it in nx2:vi2).
+u32 HostFrameRateCap(bool switch_2);
 
 std::string GetTimeZoneString(TimeZone time_zone);
 
 void LogSettings();
 
 void TranslateResolutionInfo(ResolutionSetup setup, ResolutionScalingInfo& info);
-void UpdateRescalingInfo();
+bool ResolutionScaleLockedTo1X(u64 program_id);
 
 // Restore the global state of all applicable settings in the Values struct
 void RestoreGlobalState(bool is_powered_on);

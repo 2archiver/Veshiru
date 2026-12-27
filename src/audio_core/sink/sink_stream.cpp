@@ -107,7 +107,8 @@ u32 SinkStream::SysmixQueueLimit() const {
 
 bool SinkStream::TryAppendOutputBlock(SinkBuffer& buffer, std::span<s16> samples) {
     if (type != StreamType::Sysmix || !IsReady() || buffer.frames != TargetSampleCount ||
-        buffer.frames_played != 0 || buffer.consumed || system_channels != 2 ||
+        buffer.frames_played != 0 || buffer.consumed ||
+        (system_channels != 2 && system_channels != 6) ||
         (device_channels != 2 && device_channels != 6) ||
         samples.size() != TargetSampleCount * system_channels ||
         queued_buffers.load() >= SysmixQueueLimit()) {
@@ -207,6 +208,7 @@ void SinkStream::ProcessAudioIn(std::span<const s16> input_buffer, std::size_t n
     }
 }
 
+/// Render queued PCM with the stream's underrun policy and optional two-second diagnostics.
 void SinkStream::ProcessAudioOutAndRender(std::span<s16> output_buffer, std::size_t num_frames) {
     if (num_frames == 0) {
         return;
@@ -283,6 +285,11 @@ void SinkStream::ProcessAudioOutAndRender(std::span<s16> output_buffer, std::siz
     }
 
     std::memcpy(last_frame.data(), &output_buffer[(frames_written - 1) * frame_size], frame_size_bytes);
+    activity.Add(Callbacks);
+    activity.Add(Frames, num_frames);
+    activity.Add(MissingFrames, num_frames - actual_frames_written);
+    activity.Set(Queued, queued_buffers.load(std::memory_order_relaxed));
+    activity.Touch();
 
     // EDEN_NX2_AUDIO_LEVEL: log the output peak about every two seconds (is a game audible?).
     if (static const bool meter = std::getenv("EDEN_NX2_AUDIO_LEVEL") != nullptr;
@@ -291,8 +298,27 @@ void SinkStream::ProcessAudioOutAndRender(std::span<s16> output_buffer, std::siz
             level_peak = std::max<s32>(level_peak, std::abs(static_cast<s32>(output_buffer[i])));
         }
         level_frames += num_frames;
+        if (meter) {
+            const u64 missing = num_frames - actual_frames_written;
+            level_rendered_frames += actual_frames_written;
+            ++level_callbacks;
+            level_underrun_callbacks += missing != 0;
+            level_max_missing_frames = std::max(level_max_missing_frames, missing);
+        }
         if (level_frames >= TargetSampleRate * 2) {
             LOG_INFO(Audio, "Audio output peak over {} frames: {} of 32767", level_frames, level_peak);
+            if (meter) {
+                LOG_INFO(Audio,
+                         "Audio sink {}: callbacks={} requested_frames={} rendered_frames={} "
+                         "missing_frames={} underrun_callbacks={} max_missing_frames={}",
+                         name, level_callbacks, level_frames, level_rendered_frames,
+                         level_frames - level_rendered_frames, level_underrun_callbacks,
+                         level_max_missing_frames);
+                level_rendered_frames = 0;
+                level_callbacks = 0;
+                level_underrun_callbacks = 0;
+                level_max_missing_frames = 0;
+            }
             level_frames = 0;
             level_peak = 0;
         }
@@ -316,7 +342,7 @@ u64 SinkStream::GetExpectedPlayedSampleCount() {
     return std::min<u64>(exp_played_sample_count, max_played_sample_count) + TargetSampleCount * 5;
 }
 
-void SinkStream::WaitFreeSpace(std::stop_token stop_token) {
+void SinkStream::WaitFreeSpace(std::stop_token stop_token, bool pace_bursts) {
     constexpr u32 extra_blocks = 4;
     const u32 limit = PlaybackQueueLimit(max_queue_size, extra_blocks);
     std::unique_lock lk{release_mutex};
@@ -328,8 +354,27 @@ void SinkStream::WaitFreeSpace(std::stop_token stop_token) {
     release_cv.wait_for(lk, std::chrono::milliseconds(7), can_continue);
 
     if (queued_buffers >= limit + extra_blocks) {
+        if (!can_continue()) {
+            WaitingForSpace();
+        }
         release_cv.wait(lk, stop_token, can_continue);
     }
+
+    if (!pace_bursts || paused ||
+        largest_request_frames.load(std::memory_order_relaxed) <= TargetSampleCount) {
+        return;
+    }
+
+    using Clock = std::chrono::steady_clock;
+    constexpr auto render_spacing = std::chrono::microseconds{4500};
+    const auto now = Clock::now();
+    if (now >= next_render || queued_buffers == 0) {
+        next_render = now;
+    } else if (release_cv.wait_until(lk, stop_token, next_render,
+                                     [this] { return paused || queued_buffers == 0; })) {
+        next_render = Clock::now();
+    }
+    next_render += render_spacing;
 }
 
 void SinkStream::SignalPause() {

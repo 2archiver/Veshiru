@@ -4,7 +4,9 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include "common/nx2_module_table.h"
 #include "common/nx2_sampler.h"
+#include "common/jit_symbols.h"
 
 #ifdef _WIN32
 
@@ -36,19 +38,34 @@ namespace {
 
 constexpr size_t MaxDepth = 40;
 
+// DbgHelp is single-threaded: the debug server's `sample`, EDEN_NX2_SAMPLE and StackSnapshot can
+// report at the same time.
+std::mutex g_dbghelp_mutex;
+
+// Held while threads are paused: two samplers that pause each other would never run again.
+std::mutex g_suspend_mutex;
+
 struct Sample {
     unsigned thread;
     unsigned depth;
+    bool faulted; ///< the walk stopped at an access violation
     std::array<DWORD64, MaxDepth> frames;
 };
 
 struct Target {
     HANDLE handle;
+    DWORD id;
     std::string name;
     const NT_TIB* tib; ///< the thread's stack bounds, null if unknown
+    LONG base_priority;
 };
 
-const NT_TIB* ThreadTib(HANDLE handle) {
+struct ThreadBasics {
+    const NT_TIB* tib;
+    LONG base_priority;
+};
+
+ThreadBasics ReadThreadBasics(HANDLE handle) {
     struct BasicInformation {
         LONG exit_status;
         PVOID teb;
@@ -62,10 +79,10 @@ const NT_TIB* ThreadTib(HANDLE handle) {
         GetProcAddress(GetModuleHandleA("ntdll.dll"), "NtQueryInformationThread"));
     BasicInformation info{};
     if (query == nullptr || query(handle, 0, &info, sizeof(info), nullptr) < 0) {
-        return nullptr;
+        return {nullptr, THREAD_BASE_PRIORITY_LOWRT};
     }
     // The TEB starts with the NT_TIB.
-    return static_cast<const NT_TIB*>(info.teb);
+    return {static_cast<const NT_TIB*>(info.teb), info.base_priority};
 }
 
 double EnvSeconds(const char* name, double fallback) {
@@ -123,7 +140,8 @@ std::vector<Target> FindThreads(const std::vector<std::string>& patterns) {
             continue;
         }
         const HANDLE handle = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT |
-                                             THREAD_QUERY_INFORMATION | THREAD_QUERY_LIMITED_INFORMATION,
+                                             THREAD_QUERY_INFORMATION | THREAD_QUERY_LIMITED_INFORMATION |
+                                             THREAD_SET_LIMITED_INFORMATION,
                                          FALSE, entry.th32ThreadID);
         if (handle == nullptr) {
             continue;
@@ -137,7 +155,8 @@ std::vector<Target> FindThreads(const std::vector<std::string>& patterns) {
             LocalFree(wide);
         }
         if (Matches(name, patterns)) {
-            targets.push_back({handle, name, ThreadTib(handle)});
+            const auto [tib, base_priority] = ReadThreadBasics(handle);
+            targets.push_back({handle, entry.th32ThreadID, name, tib, base_priority});
         } else {
             CloseHandle(handle);
         }
@@ -176,16 +195,15 @@ bool InModule(const Modules& modules, DWORD64 address) {
 // could be paused holding the heap lock. A wrong unwind step (code with missing or wrong unwind
 // data) leaves a garbage stack pointer: reading through it crashed the process, so the walk
 // stops once the stack pointer leaves the thread's stack.
-unsigned Walk(CONTEXT context, std::array<DWORD64, MaxDepth>& frames, const NT_TIB* tib,
-              const Modules& modules) {
+void Walk(CONTEXT context, std::array<DWORD64, MaxDepth>& frames, const NT_TIB* tib,
+          const Modules& modules, unsigned& depth) {
     if (tib == nullptr) {
-        return 0;
+        return;
     }
     const auto on_stack = [tib](DWORD64 rsp) {
         return rsp >= reinterpret_cast<DWORD64>(tib->StackLimit) &&
                rsp + 8 <= reinterpret_cast<DWORD64>(tib->StackBase) && (rsp & 7) == 0;
     };
-    unsigned depth = 0;
     while (depth < MaxDepth && context.Rip != 0 && on_stack(context.Rsp)) {
         frames[depth++] = context.Rip;
         // Generated code ends the walk. The JIT's unwind data describes its entry prologue only,
@@ -211,6 +229,29 @@ unsigned Walk(CONTEXT context, std::array<DWORD64, MaxDepth>& frames, const NT_T
         RtlVirtualUnwind(UNW_FLAG_NHANDLER, image_base, context.Rip, function, &context,
                          &handler_data, &establisher_frame, nullptr);
     }
+}
+
+// RtlVirtualUnwind also reads through the frame register, which the stack check above doesn't
+// cover: a thread paused in a fiber switch with Rbp 0 made it read address 0, and the access
+// violation took the process down (EDEN_NX2_SAMPLE=CPUCore_*). Such a walk keeps the frames it
+// found.
+unsigned GuardedWalk(const CONTEXT& context, std::array<DWORD64, MaxDepth>& frames,
+                     const NT_TIB* tib, const Modules& modules, bool& faulted) {
+    unsigned depth = 0;
+    faulted = false;
+#ifdef _MSC_VER
+    __try {
+        Walk(context, frames, tib, modules, depth);
+    } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ||
+                        GetExceptionCode() == EXCEPTION_GUARD_PAGE ||
+                        GetExceptionCode() == EXCEPTION_IN_PAGE_ERROR
+                    ? EXCEPTION_EXECUTE_HANDLER
+                    : EXCEPTION_CONTINUE_SEARCH) {
+        faulted = true;
+    }
+#else
+    Walk(context, frames, tib, modules, depth);
+#endif
     return depth;
 }
 
@@ -246,12 +287,20 @@ struct Symbolizer {
             return result;
         }();
         from_address = functions.first;
-        if (functions.second != nullptr) {
-            functions.second(GetCurrentProcess());
-        }
+        refresh_modules = functions.second;
     }
 
-    const std::string& Name(DWORD64 address) {
+    /// Picks up modules loaded since the last report; names that fell back to "module!?" get
+    /// another try.
+    void Refresh() {
+        if (refresh_modules != nullptr) {
+            refresh_modules(GetCurrentProcess());
+        }
+        std::erase_if(cache, [](const auto& entry) { return entry.second.ends_with("!?"); });
+    }
+
+    // By value: a JIT name is not cached, and two names may be looked up in one expression.
+    std::string Name(DWORD64 address) {
         const auto [it, is_new] = cache.try_emplace(address);
         if (!is_new) {
             return it->second;
@@ -276,26 +325,42 @@ struct Symbolizer {
             const char* base = std::strrchr(path, '\\');
             it->second = std::string{base != nullptr ? base + 1 : path} + "!?";
         } else {
-            it->second = "(jit)";
+            // JIT code is reused for other blocks after a cache clear, and a block may be
+            // registered after this report: don't keep a JIT name or the "(jit)" fallback.
+            cache.erase(it);
+            if (auto block = Common::JitSymbols::Lookup(reinterpret_cast<const void*>(address))) {
+                return std::move(*block);
+            }
+            return "(jit)";
         }
         return it->second;
     }
 
     SymFromAddrFn from_address{};
+    SymRefreshModuleListFn refresh_modules{};
     std::unordered_map<DWORD64, std::string> cache;
 };
 
 std::string Report(const std::vector<Target>& targets, const std::vector<Sample>& samples,
                    const char* path) {
-    Symbolizer symbolizer;
+    // SymInitialize fails on a second call without SymCleanup, so keep one symbolizer.
+    static Symbolizer symbolizer;
+    symbolizer.Refresh();
     std::string text;
     for (unsigned thread = 0; thread < targets.size(); ++thread) {
         std::map<std::string, unsigned> self;
         std::map<std::string, unsigned> inclusive;
         std::map<std::string, unsigned> self_caller;
         unsigned total = 0;
+        unsigned faulted = 0;
+        unsigned empty = 0;
         for (const Sample& sample : samples) {
-            if (sample.thread != thread || sample.depth == 0) {
+            if (sample.thread != thread) {
+                continue;
+            }
+            faulted += sample.faulted ? 1 : 0;
+            if (sample.depth == 0) {
+                ++empty;
                 continue;
             }
             ++total;
@@ -326,7 +391,9 @@ std::string Report(const std::vector<Target>& targets, const std::vector<Sample>
                              sorted[i].second.c_str());
             }
         };
-        text += fmt::format("=== thread \"{}\": {} samples\n", targets[thread].name, total);
+        text += fmt::format("=== thread \"{}\": {} samples ({} without a stack, {} walks stopped "
+                            "by a fault)\n",
+                            targets[thread].name, total + empty, empty, faulted);
         print("self (where the thread is)", self, 60);
         // The hottest instructions as module offsets, for llvm-symbolizer --relative-address
         // (which line of a function, inlined code included).
@@ -399,6 +466,7 @@ std::string SampleThreads(const std::vector<std::string>& patterns, double secon
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::duration<double>(seconds);
     while (std::chrono::steady_clock::now() < deadline &&
            samples.size() + targets.size() <= samples.capacity()) {
+        std::unique_lock suspend_lock{g_suspend_mutex};
         for (unsigned i = 0; i < targets.size(); ++i) {
             const HANDLE handle = targets[i].handle;
             if (SuspendThread(handle) == static_cast<DWORD>(-1)) {
@@ -409,16 +477,15 @@ std::string SampleThreads(const std::vector<std::string>& patterns, double secon
             if (GetThreadContext(handle, &context)) {
                 Sample& sample = samples.emplace_back();
                 sample.thread = i;
-                sample.depth = Walk(context, sample.frames, targets[i].tib, modules);
+                sample.depth = GuardedWalk(context, sample.frames, targets[i].tib, modules,
+                                           sample.faulted);
             }
             ResumeThread(handle);
         }
+        suspend_lock.unlock();
         Sleep(1);
     }
-    // DbgHelp is single-threaded: direct Sample calls and EDEN_NX2_SAMPLE can report at the same
-    // time.
-    static std::mutex report_mutex;
-    std::unique_lock report_lock{report_mutex};
+    std::unique_lock report_lock{g_dbghelp_mutex};
     std::string text = Report(targets, samples, out.c_str());
     report_lock.unlock();
     std::fprintf(stderr, "nx2 sampler: %zu samples written to %s\n", samples.size(), out.c_str());
@@ -428,10 +495,151 @@ std::string SampleThreads(const std::vector<std::string>& patterns, double secon
     return text;
 }
 
+/// A code address as module+offset, for llvm-symbolizer, and its name when one is wanted.
+std::string DescribeFrame(DWORD64 address, Symbolizer* symbolizer, ModuleTable& modules) {
+    std::string text = modules.Describe(address);
+    if (symbolizer != nullptr) {
+        if (const std::string name = symbolizer->Name(address); !name.ends_with("!?")) {
+            text += ' ' + name;
+        }
+    }
+    return text;
+}
+
+double ThreadCpuMs(HANDLE handle) {
+    FILETIME created{};
+    FILETIME exited{};
+    FILETIME kernel{};
+    FILETIME user{};
+    if (!GetThreadTimes(handle, &created, &exited, &kernel, &user)) {
+        return 0.0;
+    }
+    const auto ms = [](const FILETIME& time) {
+        return static_cast<double>((ULONGLONG{time.dwHighDateTime} << 32) | time.dwLowDateTime) /
+               10'000.0;
+    };
+    return ms(kernel) + ms(user);
+}
+
+std::string SnapshotThreads(unsigned samples, unsigned interval_ms,
+                            const std::function<void(const std::string&)>& unnamed,
+                            unsigned pause_limit_ms) {
+    const HANDLE self = GetCurrentThread();
+    const std::vector<Target> targets = FindThreads({"*"});
+    const Modules modules = LoadedModules();
+    std::vector<Sample> taken;
+    taken.reserve(static_cast<size_t>(samples) * targets.size());
+    std::vector<double> cpu_ms;
+    for (const Target& target : targets) {
+        cpu_ms.push_back(ThreadCpuMs(target.handle));
+    }
+    const ULONGLONG window_begin = GetTickCount64();
+    bool stopped = false;
+    for (unsigned round = 0; round < samples && !stopped; ++round) {
+        if (round != 0) {
+            Sleep(interval_ms);
+        }
+        std::scoped_lock suspend_lock{g_suspend_mutex};
+        // A thread only stops once it gets a CPU. With every CPU busy that took over a second, and
+        // this thread could lose its own while the other was paused. So both go first until the
+        // registers are read. Threads above the normal range, as for sound, get one at once.
+        // Read under the lock: another sampler may have raised this thread for a moment.
+        const int own_priority = GetThreadPriority(self);
+        if (own_priority != THREAD_PRIORITY_ERROR_RETURN) {
+            SetThreadPriority(self, THREAD_PRIORITY_TIME_CRITICAL);
+        }
+        const ULONGLONG round_begin = GetTickCount64();
+        for (unsigned i = 0; i < targets.size(); ++i) {
+            // Threads that never wait and outrank or equal this one can hold every CPU.
+            if (pause_limit_ms != 0 && GetTickCount64() - round_begin > pause_limit_ms) {
+                stopped = true;
+                break;
+            }
+            const HANDLE handle = targets[i].handle;
+            const int priority = GetThreadPriority(handle);
+            const bool raise = targets[i].base_priority < THREAD_BASE_PRIORITY_LOWRT &&
+                               priority != THREAD_PRIORITY_ERROR_RETURN &&
+                               SetThreadPriority(handle, THREAD_PRIORITY_TIME_CRITICAL);
+            const bool paused = SuspendThread(handle) != static_cast<DWORD>(-1);
+            CONTEXT context{};
+            context.ContextFlags = CONTEXT_FULL;
+            const bool read = paused && GetThreadContext(handle, &context) != 0;
+            if (raise) {
+                SetThreadPriority(handle, priority);
+            }
+            if (!paused) {
+                continue;
+            }
+            Sample& sample = taken.emplace_back();
+            sample.thread = i;
+#ifdef _MSC_VER
+            // Walked once it runs again: unwinding takes the module list's lock, which the paused
+            // thread could hold. A blocked thread's stack stays put, and a fault in a moving one's
+            // ends that walk.
+            ResumeThread(handle);
+#endif
+            sample.depth = read ? GuardedWalk(context, sample.frames, targets[i].tib, modules,
+                                              sample.faulted)
+                                : 0;
+#ifndef _MSC_VER
+            ResumeThread(handle);
+#endif
+        }
+        if (own_priority != THREAD_PRIORITY_ERROR_RETURN) {
+            SetThreadPriority(self, own_priority);
+        }
+    }
+    const double window_ms = static_cast<double>(GetTickCount64() - window_begin);
+    for (size_t i = 0; i < targets.size(); ++i) {
+        cpu_ms[i] = ThreadCpuMs(targets[i].handle) - cpu_ms[i];
+        CloseHandle(targets[i].handle);
+    }
+    const auto print = [&](Symbolizer* symbolizer) {
+        std::string text = "Host threads. The stack of a thread that was running can be wrong.\n";
+        if (stopped) {
+            text += fmt::format("Stopped early: with every CPU busy, one look took over {} ms.\n",
+                                pause_limit_ms);
+        }
+        ModuleTable table;
+        for (unsigned thread = 0; thread < targets.size(); ++thread) {
+            std::map<std::vector<DWORD64>, unsigned> stacks;
+            for (const Sample& sample : taken) {
+                if (sample.thread == thread) {
+                    ++stacks[{sample.frames.begin(), sample.frames.begin() + sample.depth}];
+                }
+            }
+            text += fmt::format("\nthread \"{}\" id {}: {:.0f}% of a CPU\n", targets[thread].name,
+                                targets[thread].id,
+                                window_ms > 0 ? 100.0 * cpu_ms[thread] / window_ms : 0.0);
+            for (const auto& [frames, count] : stacks) {
+                text += fmt::format("  {} of {} samples:\n", count, samples);
+                for (size_t i = 0; i < frames.size(); ++i) {
+                    text += fmt::format("    #{} {}\n", i, DescribeFrame(frames[i], symbolizer, table));
+                }
+            }
+        }
+        text += table.List();
+        return text;
+    };
+    if (unnamed) {
+        unnamed(print(nullptr));
+    }
+    std::scoped_lock report_lock{g_dbghelp_mutex};
+    static Symbolizer symbolizer;
+    symbolizer.Refresh();
+    return print(&symbolizer);
+}
+
 } // Anonymous namespace
 
 std::string Sample(const char* names, double seconds, const std::string& out) {
     return SampleThreads(SplitNames(names), seconds, out);
+}
+
+std::string StackSnapshot(unsigned samples, unsigned interval_ms,
+                          const std::function<void(const std::string&)>& unnamed,
+                          unsigned pause_limit_ms) {
+    return SnapshotThreads(samples, interval_ms, unnamed, pause_limit_ms);
 }
 
 void StartFromEnvironment() {

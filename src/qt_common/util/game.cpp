@@ -252,10 +252,6 @@ void RemoveTransferableShaderCache(u64 program_id, GameListRemoveTarget target) 
     using VideoCommon::PipelineCacheClear;
     const auto result = [&] {
         switch (target) {
-        case GameListRemoveTarget::GlShaderCache:
-            return VideoCommon::ClearPipelineCache(shader_cache_folder_path, "opengl",
-                                                   VideoCommon::PipelineCacheMagic, {},
-                                                   VideoCommon::OpenGLPipelineCacheVersion);
         case GameListRemoveTarget::VkShaderCache: {
             const auto log = shader_cache_folder_path / VideoCommon::ShaderCacheV2::FileName;
             const bool had_log = Common::FS::Exists(log);

@@ -11,6 +11,7 @@
 #include <utility>
 #include "common/common_funcs.h"
 #include "common/common_types.h"
+#include "common/memory_detect.h"
 
 namespace Common {
 
@@ -97,8 +98,33 @@ public:
     /// Bytes Map, Unmap and Protect have covered since start.
     static u64 MappedBytes() noexcept;
 
-    /// Pages the kernel hands out (cleared or not).
-    void MarkUsed(size_t physical_offset, size_t length);
+    /// Pages the kernel hands out (cleared or not). Always true: Veshiru's guest memory section is
+    /// committed whole, so none of the commit calls below can run out (Lichii #3962 commits it as
+    /// games use it, which needs the backing to be a single view; see BackingViewSize).
+    bool MarkUsed(size_t physical_offset, size_t length);
+
+    [[nodiscard]] bool CommitBacking(size_t physical_offset, size_t length) const noexcept {
+        return length <= backing_size && physical_offset <= backing_size - length;
+    }
+    [[nodiscard]] size_t UncommittedBytes(size_t, size_t) const noexcept {
+        return 0;
+    }
+    [[nodiscard]] bool HasCommitRoom(size_t) const noexcept {
+        return true;
+    }
+    [[nodiscard]] u64 CommittedBytes() const noexcept {
+        return backing_size;
+    }
+    /// The commit this process can still take: guest memory has all of its own already.
+    [[nodiscard]] static std::optional<u64> SpareCommitRoom() {
+        return GetProcessCommitRoom();
+    }
+    [[nodiscard]] static u64 SharedGuestBytes() noexcept {
+        return 0;
+    }
+
+    /// Unmaps everything mapped into the virtual range, for the next game's mappings.
+    void ResetVirtualMappings();
 
     /// Pages given back to the kernel: their contents are no longer known to be zero.
     void MarkDirty(size_t physical_offset, size_t length);

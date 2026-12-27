@@ -9,6 +9,7 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <functional>
 #include <mutex>
@@ -80,6 +81,8 @@ public:
                     } else {
                         task();
                     }
+                    // Draining an executed task includes releasing its captured resources.
+                    task = {};
                     ++work_done;
                 }
             }
@@ -131,6 +134,14 @@ public:
         });
         std::unique_lock lock{queue_mutex};
         wait_condition.wait(lock, [this] {
+            return workers_stopped >= workers_queued || work_done >= work_scheduled;
+        });
+    }
+
+    /// Waits for at most `limit`. Returns whether the requests are done.
+    bool WaitForRequestsFor(std::chrono::nanoseconds limit) {
+        std::unique_lock lock{queue_mutex};
+        return wait_condition.wait_for(lock, limit, [this] {
             return workers_stopped >= workers_queued || work_done >= work_scheduled;
         });
     }

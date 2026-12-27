@@ -6,6 +6,8 @@
 
 #pragma once
 
+#include <chrono>
+#include <filesystem>
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -170,6 +172,12 @@ void UpdateFileLoggingOptions();
 
 /// Returns the active session log file path (or an empty path if file logging is inactive).
 [[nodiscard]] std::filesystem::path GetActiveLogFilePath();
+/// Writes buffered lines to the log file, so a copy of it is complete.
+void Flush();
+
+/// The file this session logs to (eden_log.txt, or eden_log_2.txt when that one was busy); empty
+/// without a file log. The previous session's log is this path plus ".old.txt".
+[[nodiscard]] std::filesystem::path FilePath();
 
 /// The global filter will prevent any messages from even being processed if they are filtered.
 void SetGlobalFilter(const Filter& filter);

@@ -60,7 +60,9 @@ nvhost_nvdec_common::nvhost_nvdec_common(Core::System& system_, NvCore::Containe
     : nvdevice{system_}, host1x{system_.Host1x()}, core{core_},
       syncpoint_manager{core.GetSyncpointManager()}, nvmap{core.GetNvMapFile()},
       channel_type{channel_type_} {
-    auto& syncpts_accumulated = core.Host1xDeviceFile().syncpts_accumulated;
+    auto& device_file = core.Host1xDeviceFile();
+    std::scoped_lock lock{device_file.syncpts_mutex};
+    auto& syncpts_accumulated = device_file.syncpts_accumulated;
     if (syncpts_accumulated.empty()) {
         channel_syncpoint = syncpoint_manager.AllocateSyncpoint(false);
     } else {
@@ -70,7 +72,9 @@ nvhost_nvdec_common::nvhost_nvdec_common(Core::System& system_, NvCore::Containe
 }
 
 nvhost_nvdec_common::~nvhost_nvdec_common() {
-    core.Host1xDeviceFile().syncpts_accumulated.push_back(channel_syncpoint);
+    auto& device_file = core.Host1xDeviceFile();
+    std::scoped_lock lock{device_file.syncpts_mutex};
+    device_file.syncpts_accumulated.push_back(channel_syncpoint);
 }
 
 NvResult nvhost_nvdec_common::SetNVMAPfd(IoctlSetNvmapFD& params) {
@@ -82,6 +86,14 @@ NvResult nvhost_nvdec_common::SetNVMAPfd(IoctlSetNvmapFD& params) {
 
 NvResult nvhost_nvdec_common::Submit(IoctlSubmit& params, std::span<u8> data, DeviceFD fd) {
     LOG_DEBUG(Service_NVDRV, "called NVDEC Submit, cmd_buffer_count={}", params.cmd_buffer_count);
+    std::scoped_lock lock{submit_mutex};
+    // A channel without a device, as one that is being closed, has nothing to run its lists: fail
+    // the submit before it raises the syncpoints' maximum, so the guest gets an error instead of
+    // waiting on a threshold nothing will reach.
+    if (!host1x.HasDevice(fd)) {
+        LOG_ERROR(Service_NVDRV, "No host1x device for fd {}: submit refused", fd);
+        return NvResult::BadParameter;
+    }
 
     // Instantiate param buffers
     std::vector<CommandBuffer> command_buffers(params.cmd_buffer_count);
@@ -100,10 +112,26 @@ NvResult nvhost_nvdec_common::Submit(IoctlSubmit& params, std::span<u8> data, De
 
     auto* session = core.GetSession(sessions[fd]);
 
+    // Each increment names a syncpoint by a guest id. One past the syncpoints made
+    // IncrementSyncpointMaxExt throw std::out_of_range, which nothing catches: refuse the submit
+    // before any syncpoint's maximum is raised.
+    for (const SyncptIncr& syncpt_incr : syncpt_increments) {
+        if (syncpt_incr.id >= MaxSyncPoints) {
+            LOG_ERROR(Service_NVDRV, "Submit refused: syncpoint {} past the syncpoints",
+                      syncpt_incr.id);
+            return NvResult::BadParameter;
+        }
+    }
+
+    // The guest gives the two counts separately: each increment raises its syncpoint's max, and
+    // its threshold is returned only where the guest made room for one.
     for (std::size_t i = 0; i < syncpt_increments.size(); i++) {
         const SyncptIncr& syncpt_incr = syncpt_increments[i];
-        fence_thresholds[i] =
+        const u32 threshold =
             syncpoint_manager.IncrementSyncpointMaxExt(syncpt_incr.id, syncpt_incr.increments);
+        if (i < fence_thresholds.size()) {
+            fence_thresholds[i] = threshold;
+        }
     }
 
     for (const auto& cmd_buffer : command_buffers) {

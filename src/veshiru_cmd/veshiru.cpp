@@ -63,9 +63,6 @@
 #include "video_core/shader_warm/shader_warm_builder.h"
 #include "veshiru/nx2_switches.h"
 #include "veshiru_cmd/emu_window/emu_window_sdl3.h"
-#ifdef HAS_OPENGL
-#include "veshiru_cmd/emu_window/emu_window_sdl3_gl.h"
-#endif
 #include "veshiru_cmd/emu_window/emu_window_sdl3_null.h"
 #include "veshiru_cmd/emu_window/emu_window_sdl3_vk.h"
 
@@ -582,13 +579,6 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
     state->system.ApplySettings();
 
     switch (Settings::values.renderer_backend.GetValue()) {
-#ifdef HAS_OPENGL
-    case Settings::RendererBackend::OpenGL_GLSL:
-    case Settings::RendererBackend::OpenGL_GLASM:
-    case Settings::RendererBackend::OpenGL_SPIRV:
-        state->emu_window = std::make_unique<EmuWindow_SDL3_GL>(&state->input_subsystem, state->system, lp.fullscreen);
-        break;
-#endif
     case Settings::RendererBackend::Vulkan:
         state->emu_window = std::make_unique<EmuWindow_SDL3_VK>(&state->input_subsystem, state->system, lp.fullscreen);
         break;

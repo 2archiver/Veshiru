@@ -13,10 +13,19 @@
 #include <intrin.h>
 #include <windows.h>
 
+#include "common/crash_record.h"
 #include "common/logging.h"
 #include "common/windows/crash_handler.h"
 
 #define LOG_CRASH(...) ::Common::Log::FmtCrashMessage(__FILE__, __LINE__, __func__, __VA_ARGS__)
+
+// MinGW's intrin.h declares _ReturnAddress but no library defines it (undefined symbol at link);
+// GCC and Clang have the builtin.
+#if defined(__MINGW32__)
+#define CRASH_RETURN_ADDRESS() __builtin_return_address(0)
+#else
+#define CRASH_RETURN_ADDRESS() _ReturnAddress()
+#endif
 
 namespace Common::Windows {
 namespace {
@@ -94,6 +103,13 @@ void Report(EXCEPTION_POINTERS* pointers, const char* fail_fast) {
                   thread_name, stack);
     }
 
+    char code[16];
+    std::snprintf(code, sizeof(code), "0x%08lx", pointers->ExceptionRecord->ExceptionCode);
+    const USHORT from = first < count ? first : 0;
+    CrashRecord::Write({.kind = CrashRecord::Kind::Crash,
+                        .code = fail_fast ? fail_fast : code,
+                        .thread = thread_name,
+                        .frames = {frames + from, static_cast<std::size_t>(count - from)}});
     // FmtCrashMessage writes this line straight to the log file and flushes it, so the crash
     // report survives without a dump file or a second log flush here.
 }
@@ -137,7 +153,7 @@ LONG WINAPI OnUnhandledException(EXCEPTION_POINTERS* pointers) {
 // asserts end in abort(), which the C runtime turns into a fail-fast that skips the filter above.
 void OnAbort(int) {
     if (BeginReport()) {
-        ReportFailFast("abort()", _ReturnAddress());
+        ReportFailFast("abort()", CRASH_RETURN_ADDRESS());
     }
 }
 
@@ -146,7 +162,7 @@ void OnAbort(int) {
 void OnInvalidParameter(const wchar_t* expression, const wchar_t* function, const wchar_t* file,
                         unsigned int line, std::uintptr_t reserved) {
     if (BeginReport()) {
-        ReportFailFast("CRT invalid-parameter failure", _ReturnAddress());
+        ReportFailFast("CRT invalid-parameter failure", CRASH_RETURN_ADDRESS());
     }
     // What the C runtime does without a handler.
     _invoke_watson(expression, function, file, line, reserved);

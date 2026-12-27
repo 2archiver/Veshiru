@@ -88,6 +88,14 @@ void DeviceMemory::TrimZeroPages(std::stop_token stop) {
         if (stop.stop_requested()) {
             return;
         }
+        // Only trim the working set when physical RAM headroom is below 6 GiB: VirtualUnlock
+        // acquires the Windows working-set lock and issues cross-CPU TLB shootdowns that cause
+        // visible frame-pacing stutters when the host already has abundant free RAM (Lichii #3166).
+        constexpr u64 TrimSkipAvailPhys = u64{6} << 30;
+        if (Common::GetAvailablePhysicalMemory().value_or(0) >= TrimSkipAvailPhys) {
+            interval = 30000ms;
+            continue;
+        }
         // Check whether bulk mapping/unmapping/protection (course loads, boots, spawns) is active.
         // Never force a 1-second zero-page scan in the middle of an active load on ample-RAM hosts.
         const u64 presents_before = Core::g_nx2_present_count.load(std::memory_order_relaxed);

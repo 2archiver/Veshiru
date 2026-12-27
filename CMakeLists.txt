@@ -227,6 +227,19 @@ if (CXX_CLANG_CL)
             $<$<COMPILE_LANGUAGE:C,CXX>:-mcx16>
         )
     endif()
+
+    # LLVM 21 to 23 turn a string length loop in a catch block into a call without the funclet it
+    # belongs to. WinEHPrepare then drops the call and the rest of the block, so handling the
+    # exception crashes. LLVM 24 fixes it and has no such options. ThinLTO runs the pass again when
+    # it links.
+    if (CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 21 AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 24)
+        foreach (option IN ITEMS -disable-loop-idiom-strlen -disable-loop-idiom-wcslen)
+            add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:SHELL:-mllvm ${option}>")
+            if (CMAKE_LINKER MATCHES "lld-link")
+                add_link_options(/mllvm:${option})
+            endif()
+        endforeach()
+    endif()
 endif()
 
 set(VESHIRU_PGO_GENERATE "" CACHE PATH
@@ -345,8 +358,6 @@ option(VESHIRU_USE_BUNDLED_SIRIT "Download bundled sirit" ${BUNDLED_SIRIT_DEFAUL
 # FreeBSD 15+ has libusb, versions below should disable it
 cmake_dependent_option(ENABLE_LIBUSB "Enable the use of LibUSB" ON "WIN32 OR LINUX OR FREEBSD OR APPLE" OFF)
 
-cmake_dependent_option(ENABLE_OPENGL "Enable OpenGL" ON "NOT (WIN32 AND ARCHITECTURE_arm64) AND NOT APPLE AND NOT ANDROID" OFF)
-mark_as_advanced(FORCE ENABLE_OPENGL)
 
 option(ENABLE_WEB_SERVICE "Enable web services (telemetry, etc.)" ON)
 option(ENABLE_WIFI_SCAN "Enable WiFi scanning" OFF)

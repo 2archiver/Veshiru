@@ -2,13 +2,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <chrono>
-#include <cstring>
+#include <exception>
+#include <new>
 #include <type_traits>
 
+#include "common/memory_detect.h"
 #include "common/cityhash.h"
 #include "common/logging.h"
 #include "common/settings.h"
-#include "common/zstd_compression.h"
 #include "shader_recompiler/exception.h"
 #include "video_core/stage_cache.h"
 
@@ -26,6 +27,14 @@ enum ReadKind : u8 {
     Replacement,
 };
 
+// Past this, the cache starts over (translations hold program metadata, emitted stages SPIR-V).
+const size_t MaxBytes = [] {
+    const u64 ram = Common::GetMemInfo().TotalPhysicalMemory;
+    return ram >= (u64{24} << 30)   ? size_t{256} << 20
+           : ram >= (u64{12} << 30) ? size_t{128} << 20
+                                    : size_t{32} << 20;
+}();
+
 class Writer {
 public:
     template <typename T>
@@ -42,6 +51,18 @@ u64 EncodeReplacement(const std::optional<Shader::ReplaceConstant>& value) {
     return value ? (u64{1} << 32) | static_cast<u32>(*value) : 0;
 }
 
+u8 EncodeOptionalBool(const std::optional<bool>& value) {
+    return !value ? u8{0} : (*value ? u8{2} : u8{1});
+}
+
+u64 SignatureHash(const std::vector<u8>& signature) {
+    return Common::CityHash64(reinterpret_cast<const char*>(signature.data()), signature.size());
+}
+
+size_t EmittedBytes(const StageCache::Emitted& emitted) {
+    return sizeof(StageCache::Emitted) + emitted.spirv.size() * sizeof(u32);
+}
+
 } // Anonymous namespace
 
 StageCache::Recorder::Recorder(Shader::Environment& inner_) : inner{inner_} {
@@ -56,9 +77,7 @@ StageCache::Recorder::Recorder(Shader::Environment& inner_) : inner{inner_} {
 
 u64 StageCache::Recorder::Log(u8 kind, u32 a, u32 b, u32 c, u64 value) {
     // Only first reads: within one translation a repeated read gives the same answer.
-    const u64 id = Common::CityHash64(reinterpret_cast<const char*>(std::array<u32, 4>{kind, a, b, c}.data()),
-                                      sizeof(u32) * 4);
-    if (logged.insert(id).second) {
+    if (logged.insert({kind, a, b, c}).second) {
         reads.push_back({kind, a, b, c, value});
     }
     return value;
@@ -70,6 +89,10 @@ u64 StageCache::Recorder::ReadInstruction(u32 address) {
 
 u32 StageCache::Recorder::TranslateProgramAddress(u32 address) const {
     return inner.TranslateProgramAddress(address);
+}
+
+u32 StageCache::Recorder::ProgramSizeLimit() const {
+    return inner.ProgramSizeLimit();
 }
 
 bool StageCache::Recorder::IsNativeProgram() const {
@@ -91,10 +114,6 @@ std::vector<std::pair<u32, u32>> StageCache::Recorder::NullStoragePointerSlots()
 
 std::vector<u64> StageCache::Recorder::MappedStoragePointerKeys() const {
     return inner.MappedStoragePointerKeys();
-}
-
-bool StageCache::Recorder::HasNativeInstructions() const {
-    return inner.HasNativeInstructions();
 }
 
 u32 StageCache::Recorder::ReadCbufValue(u32 index, u32 offset) {
@@ -123,8 +142,16 @@ u32 StageCache::Recorder::TextureBoundBuffer() const {
     return inner.TextureBoundBuffer();
 }
 
+std::optional<bool> StageCache::Recorder::TextureBoundBufferIsRegister() const {
+    return inner.TextureBoundBufferIsRegister();
+}
+
 u32 StageCache::Recorder::LocalMemorySize() const {
     return inner.LocalMemorySize();
+}
+
+u32 StageCache::Recorder::LocalMemoryHighSize() {
+    return inner.LocalMemoryHighSize();
 }
 
 u32 StageCache::Recorder::SharedMemorySize() const {
@@ -139,6 +166,10 @@ bool StageCache::Recorder::HasHLEMacroState() const {
     return inner.HasHLEMacroState();
 }
 
+bool StageCache::Recorder::HasNativeInstructions() const {
+    return inner.HasNativeInstructions();
+}
+
 std::optional<Shader::ReplaceConstant> StageCache::Recorder::GetReplaceConstBuffer(u32 bank,
                                                                                    u32 offset) {
     const auto value = inner.GetReplaceConstBuffer(bank, offset);
@@ -150,11 +181,6 @@ void StageCache::Recorder::Dump(u64 pipeline_hash, u64 shader_hash) {
     inner.Dump(pipeline_hash, shader_hash);
 }
 
-StageCache::StageCache() {
-    enabled = true;
-    verify = false;
-}
-
 std::vector<u8> StageCache::Signature(Shader::Environment& env, u64 unique_hash, size_t slot) {
     Writer writer;
     writer.Put(unique_hash);
@@ -163,12 +189,17 @@ std::vector<u8> StageCache::Signature(Shader::Environment& env, u64 unique_hash,
     writer.Put(env.StartAddress());
     writer.Put(env.IsProprietaryDriver());
     writer.Put(env.IsNativeProgram());
+    writer.Put(env.HasNativeInstructions());
     writer.Put(env.SPH());
     writer.Put(env.GpPassthroughMask());
     writer.Put(env.MeshRegisters());
     writer.Put(env.MeshPrimitiveHeader());
     writer.Put(env.TextureBoundBuffer());
+    writer.Put(EncodeOptionalBool(env.TextureBoundBufferIsRegister()));
     writer.Put(env.LocalMemorySize());
+    if (env.ShaderStage() == Shader::Stage::Compute) {
+        writer.Put(env.LocalMemoryHighSize());
+    }
     writer.Put(env.SharedMemorySize());
     writer.Put(env.WorkgroupSize());
     writer.Put(env.HasHLEMacroState());
@@ -187,12 +218,10 @@ std::vector<u8> StageCache::Signature(Shader::Environment& env, u64 unique_hash,
 
 std::shared_ptr<const StageCache::Translation> StageCache::Find(const std::vector<u8>& signature,
                                                                 Shader::Environment& env) {
-    const u64 hash = Common::CityHash64(reinterpret_cast<const char*>(signature.data()),
-                                        signature.size());
     std::vector<std::shared_ptr<const Translation>> candidates;
     {
         std::scoped_lock lock{mutex};
-        const auto it = translations.find(hash);
+        const auto it = translations.find(SignatureHash(signature));
         if (it == translations.end()) {
             return nullptr;
         }
@@ -240,7 +269,12 @@ std::shared_ptr<const StageCache::Translation> StageCache::Find(const std::vecto
                 }
             }
         } catch (const Shader::Exception&) {
-            // A disk cache environment that never recorded this read.
+            // A disk cache environment without this read: translating it would throw here too.
+            same = false;
+        } catch (const std::bad_alloc&) {
+            throw;
+        } catch (const std::exception&) {
+            // A detached environment lacking uncaptured state for this candidate's read path.
             same = false;
         }
         if (same) {
@@ -251,153 +285,85 @@ std::shared_ptr<const StageCache::Translation> StageCache::Find(const std::vecto
 }
 
 std::shared_ptr<const StageCache::Emitted> StageCache::FindEmitted(
-    const Translation& translation, const std::vector<u8>& runtime_key) {
-    std::scoped_lock lock{translation.emitted_mutex};
+    const Translation& translation, const Shader::RuntimeInfo& runtime_info,
+    const Shader::Backend::Bindings& bindings_in, bool separate_stage_bindings) {
+    std::scoped_lock lock{mutex};
     for (const auto& emitted : translation.emitted) {
-        if (emitted->runtime_key == runtime_key) {
+        if (emitted->separate_stage_bindings == separate_stage_bindings &&
+            emitted->bindings_in == bindings_in && emitted->runtime_info == runtime_info) {
             return emitted;
         }
     }
     return nullptr;
 }
 
-void StageCache::Insert(std::shared_ptr<Translation> translation,
-                        std::shared_ptr<const Emitted> emitted) {
-    const u64 hash = Common::CityHash64(reinterpret_cast<const char*>(translation->signature.data()),
-                                        translation->signature.size());
-    const size_t size = translation->reads.size() * sizeof(Translation::Read) +
-                        translation->signature.size() + sizeof(Translation) +
-                        emitted->spirv_zstd.size() + sizeof(Emitted);
-    translation->emitted.push_back(std::move(emitted));
+void StageCache::Add(const std::shared_ptr<const Translation>& translation,
+                     std::shared_ptr<const Emitted> emitted) {
     {
         std::scoped_lock lock{mutex};
-        translations[hash].push_back(std::move(translation));
-    }
-    Account(size);
-    CountTranslated();
-}
-
-void StageCache::AddEmitted(const Translation& translation, std::shared_ptr<const Emitted> emitted) {
-    const size_t size = emitted->spirv_zstd.size() + sizeof(Emitted);
-    {
-        std::scoped_lock lock{translation.emitted_mutex};
-        translation.emitted.push_back(std::move(emitted));
-    }
-    Account(size);
-}
-
-void StageCache::Account(size_t added) {
-    std::scoped_lock lock{mutex};
-    bytes += added;
-    if (bytes > max_bytes) {
-        // Translations in use elsewhere stay alive through their shared pointers.
-        translations.clear();
-        ++clears;
-        cleared_bytes += bytes;
-        bytes = 0;
-    }
-}
-
-std::vector<u8> StageCache::RuntimeKey(const Shader::RuntimeInfo& info,
-                                       const Shader::Backend::Bindings& bindings) {
-    // Every field of RuntimeInfo: one left out would let different SPIR-V share a key.
-    Writer writer;
-    writer.Put(bindings);
-    writer.Put(info.generic_input_types);
-    for (size_t index = 0; index < info.previous_stage_stores.mask.size(); index += 64) {
-        u64 word{};
-        for (size_t bit = 0; bit < 64; ++bit) {
-            word |= u64{info.previous_stage_stores.mask[index + bit]} << bit;
+        auto& candidates = translations[SignatureHash(translation->signature)];
+        const Translation* target{};
+        for (const auto& candidate : candidates) {
+            if (candidate == translation || (candidate->signature == translation->signature &&
+                                             candidate->reads == translation->reads)) {
+                target = candidate.get();
+                break;
+            }
         }
-        writer.Put(word);
+        if (!target) {
+            // New, or added again after the cache started over
+            candidates.push_back(translation);
+            target = translation.get();
+            bytes += sizeof(Translation) + translation->signature.size() +
+                     translation->reads.size() * sizeof(Translation::Read);
+            for (const auto& existing : target->emitted) {
+                bytes += EmittedBytes(*existing);
+            }
+            recorded_translations.fetch_add(1, std::memory_order_relaxed);
+        }
+        for (const auto& existing : target->emitted) {
+            if (existing->separate_stage_bindings == emitted->separate_stage_bindings &&
+                existing->bindings_in == emitted->bindings_in &&
+                existing->runtime_info == emitted->runtime_info) {
+                return;
+            }
+        }
+        bytes += EmittedBytes(*emitted);
+        target->emitted.push_back(std::move(emitted));
+        recorded_spirv.fetch_add(1, std::memory_order_relaxed);
+        if (bytes > MaxBytes) {
+            // Translations in use elsewhere stay alive through their shared pointers.
+            translations.clear();
+            bytes = 0;
+        }
     }
-    writer.Put(static_cast<u32>(info.per_primitive_generics.to_ulong()));
-    writer.Put(info.per_primitive_flat);
-    writer.Put(info.primitive_id_location);
-    writer.Put(info.mesh_primitive_id_base);
-    writer.Put(info.mesh_as_compute);
-    writer.Put(static_cast<u32>(info.noperspective_outputs.to_ulong()));
-    writer.Put(info.scaled_noperspective_inputs);
-    writer.Put(static_cast<u32>(info.previous_stage_legacy_stores_mapping.size()));
-    for (const auto& [from, to] : info.previous_stage_legacy_stores_mapping) {
-        writer.Put(from);
-        writer.Put(to);
-    }
-    writer.Put(info.convert_depth_mode);
-    writer.Put(info.force_early_z);
-    writer.Put(info.tess_primitive);
-    writer.Put(info.tess_spacing);
-    writer.Put(info.tess_clockwise);
-    writer.Put(info.input_topology);
-    writer.Put(info.fixed_state_point_size.has_value());
-    writer.Put(info.fixed_state_point_size.value_or(0.0f));
-    writer.Put(info.alpha_test_func.has_value());
-    writer.Put(info.alpha_test_func.value_or(Shader::CompareFunction{}));
-    writer.Put(info.alpha_test_reference);
-    writer.Put(info.y_negate);
-    writer.Put(info.glasm_use_storage_buffers);
-    writer.Put(info.xfb_count);
-    for (u32 index = 0; index < info.xfb_count && index < info.xfb_varyings.size(); ++index) {
-        const auto& varying = info.xfb_varyings[index];
-        writer.Put(varying.buffer);
-        writer.Put(varying.stream);
-        writer.Put(varying.stride);
-        writer.Put(varying.offset);
-        writer.Put(varying.components);
-    }
-    writer.Put(info.color_output_types);
-    writer.Put(info.dual_source_blend);
-    writer.Put(info.quantize_frag_depth_d24);
-    writer.Put(info.mesh_as_compute);
-    writer.Put(info.mesh_output_binding);
-    writer.Put(info.mesh_task_payload_binding);
-    writer.Put(info.mesh_task_offsets_binding);
-    writer.Put(info.mesh_task_args_binding);
-    writer.Put(info.mesh_task_payload_stride);
-    return std::move(writer.bytes);
-}
-
-std::vector<u32> StageCache::Emitted::Spirv() const {
-    const std::vector<u8> bytes = Common::Compression::DecompressDataZSTD(spirv_zstd);
-    std::vector<u32> code(bytes.size() / sizeof(u32));
-    std::memcpy(code.data(), bytes.data(), code.size() * sizeof(u32));
-    return code;
-}
-
-std::shared_ptr<const StageCache::Emitted> StageCache::MakeEmitted(
-    std::vector<u8> runtime_key, std::span<const u32> spirv, const Shader::IR::Program& program,
-    const Shader::Backend::Bindings& bindings_out) {
-    auto entry = std::make_shared<Emitted>();
-    entry->runtime_key = std::move(runtime_key);
-    entry->spirv_zstd = Common::Compression::CompressDataZSTD(
-        reinterpret_cast<const u8*>(spirv.data()), spirv.size_bytes(), 1);
-    entry->program = Summary(program);
-    entry->bindings_out = bindings_out;
-    return entry;
-}
-
-Shader::IR::Program StageCache::Summary(const Shader::IR::Program& program) {
-    Shader::IR::Program summary;
-    summary.info = program.info;
-    summary.stage = program.stage;
-    summary.workgroup_size = program.workgroup_size;
-    summary.output_topology = program.output_topology;
-    summary.output_vertices = program.output_vertices;
-    summary.invocations = program.invocations;
-    summary.local_memory_size = program.local_memory_size;
-    summary.shared_memory_size = program.shared_memory_size;
-    summary.is_geometry_passthrough = program.is_geometry_passthrough;
-    summary.mesh = program.mesh;
-    return summary;
-}
-
-void StageCache::CountReuse(bool emitted) {
-    (emitted ? reused_emitted : reused_translation).fetch_add(1, std::memory_order_relaxed);
     Log();
 }
 
-void StageCache::CountTranslated() {
-    translated.fetch_add(1, std::memory_order_relaxed);
+Shader::IR::Program StageCache::Summary(const Shader::IR::Program& program) {
+    Shader::IR::Program summary{program};
+    summary.syntax_list.clear();
+    summary.blocks.clear();
+    summary.post_order_blocks.clear();
+    return summary;
+}
+
+bool StageCache::SameSummary(const Shader::IR::Program& a, const Shader::IR::Program& b) {
+    return a.info == b.info && a.stage == b.stage && a.workgroup_size == b.workgroup_size &&
+           a.output_topology == b.output_topology && a.output_vertices == b.output_vertices &&
+           a.invocations == b.invocations && a.local_memory_size == b.local_memory_size &&
+           a.shared_memory_size == b.shared_memory_size &&
+           a.is_geometry_passthrough == b.is_geometry_passthrough && a.mesh == b.mesh;
+}
+
+void StageCache::CountReusedPipeline(size_t stages) {
+    reused_pipelines.fetch_add(1, std::memory_order_relaxed);
+    reused_stages.fetch_add(stages, std::memory_order_relaxed);
+    Log();
+}
+
+void StageCache::CountReusedStages(size_t stages) {
+    reused_stages.fetch_add(stages, std::memory_order_relaxed);
     Log();
 }
 
@@ -415,25 +381,11 @@ void StageCache::Log() {
     if (now - last < 10 || !last_log.compare_exchange_strong(last, now)) {
         return;
     }
-    if (last == 0) {
-        return;
-    }
-    size_t kept_bytes{};
-    u64 clear_count{};
-    u64 clear_bytes{};
-    {
-        std::scoped_lock lock{mutex};
-        kept_bytes = bytes;
-        clear_count = clears;
-        clear_bytes = cleared_bytes;
-    }
     LOG_INFO(Render_Vulkan,
-             "Stage cache: {} stages reused whole, {} translations reused, {} translated, {} MiB "
-             "kept of {} MiB, {} clears ({} MiB dropped){}",
-             reused_emitted.load(), reused_translation.load(), translated.load(), kept_bytes >> 20,
-             max_bytes >> 20, clear_count, clear_bytes >> 20,
-             verify ? fmt::format(", {} verify mismatches", verify_mismatches.load())
-                    : std::string{});
+             "Stage cache: {} pipelines built from reused stages ({} stages), {} translations and "
+             "{} SPIR-V recorded, {} verify mismatches",
+             reused_pipelines.load(), reused_stages.load(), recorded_translations.load(),
+             recorded_spirv.load(), verify_mismatches.load());
 }
 
 } // namespace VideoCommon

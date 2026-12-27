@@ -339,7 +339,6 @@ private:
         rasterizer.SyncOperation(std::move(operation));
     }
 
-    static constexpr std::uintptr_t VESHIRU_PAGESIZE = 4096;
     static constexpr unsigned VESHIRU_PAGEBITS = 12;
 
     Common::SlotVector<AsyncJob> slot_async_jobs;

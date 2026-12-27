@@ -18,6 +18,16 @@ enum class Nx2NativeImageFormat : u32 {
     Rgba16Float = 5,
 };
 
+// Whether an image holds 8-bit RGBA. nn::vi2's preferences leave word 6 empty and have their own
+// format in word 1: 1 RGBA8, 2 RGBA8 with an alpha mode, 3 RGBX8, 0x11 HDR.
+inline bool Nx2IsRgba8Image(std::span<const u32, 16> preference) {
+    if (preference[6] == 0) {
+        return preference[1] >= 1 && preference[1] <= 3;
+    }
+    return preference[1] == 2 &&
+           static_cast<Nx2NativeImageFormat>(preference[6]) == Nx2NativeImageFormat::Rgba8;
+}
+
 // The colour space of a presented native image. FP16 is linear scRGB by its format. RGB10A2 holds
 // PQ BT.2020 only while the game was told the display is HDR: Fire Emblem: Fortune's Weave
 // presents SDR in RGB10A2.
@@ -67,11 +77,15 @@ inline Nx2ImageLayout Nx2CalculateNativeImageRequirements(std::span<const u32, 1
                                                          u32 count) {
     auto layout = Nx2CalculateImageLayout(preference.data());
     if (count != 1 || preference[0] != 0 || preference[1] != 2 || preference[3] != 0 ||
-        preference[4] < 3 || preference[4] > 8 || preference[6] != 1 || preference[7] != 1 ||
+        preference[4] < 3 || preference[4] > 8 ||
+        (preference[6] != 1 && preference[6] != 4) ||
+        (preference[7] != 1 && preference[7] != 2) ||
         layout.pitch != u64{preference[5]} * 64 ||
         std::any_of(preference.begin() + 8, preference.end(), [](u32 value) { return value != 0; })) {
         return layout;
     }
+    // Both observed block-format variants allow page-aligned image base offsets, in RGBA8 and in
+    // RGB10A2 (Star Fox's HDR window places its first image at offset 0x1000 of its pool).
     layout.alignment = 0x1000;
     return layout;
 }
