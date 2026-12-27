@@ -24,6 +24,7 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 150
     strategy:
+      fail-fast: false
       matrix:
         profile: [old, new]
     env:
@@ -32,17 +33,22 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
-          fetch-depth: 0
-          filter: blob:none
           persist-credentials: false
-      - name: Take the other branch's profile
+      - name: Get the other branch's profile
+        if: matrix.profile == 'old'
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ inputs.base || 'main' }}
+          path: other
+          sparse-checkout: veshiru-windows.profdata
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Use the other branch's profile
         if: matrix.profile == 'old'
         shell: bash
-        env:
-          BASE: ${{ inputs.base || 'main' }}
         run: |
-          commit=$(git rev-parse --verify "origin/$BASE^{commit}" 2>/dev/null || git rev-parse --verify "$BASE^{commit}")
-          git checkout "$commit" -- veshiru-windows.profdata
+          mv other/veshiru-windows.profdata veshiru-windows.profdata
+          rm -r other
       - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
       - name: Install LLVM
         shell: pwsh
