@@ -472,6 +472,7 @@ target_sources(tests PRIVATE
     video_core/texture_track_failure_cache.cpp
     video_core/texture_track_loop.cpp
     video_core/transform_feedback.cpp
+    video_core/turbo_pacer.cpp
     video_core/undeclared_resource_access.cpp
     video_core/unreachable_software_hmma.cpp
     video_core/vk_depth_reinterpret.cpp

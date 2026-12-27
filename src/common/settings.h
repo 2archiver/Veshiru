@@ -808,9 +808,9 @@ struct Values {
                                                    true,
                                                    true};
 
-    // 2.9 default: a downclocked GPU between frames shows up as hitches; keeping the clocks up
-    // is what the measured runs want. Battery-powered hosts can still turn it off.
-    SwitchableSetting<bool> renderer_force_max_clock{linkage, true, "force_max_clock",
+    // Off as in Lichii and Satsuma: a laptop's CPU and graphics card share their cooling. While it
+    // is on, its filler work steps aside for the game's (TurboPacer).
+    SwitchableSetting<bool> renderer_force_max_clock{linkage, false, "force_max_clock",
                                                      Category::RendererAdvanced};
 
     SwitchableSetting<bool> use_disk_shader_cache{linkage, true, "use_disk_shader_cache",

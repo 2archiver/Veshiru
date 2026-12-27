@@ -275,8 +275,7 @@ void Config::SetUpIni() {
         seed(Settings::values.use_vulkan_driver_pipeline_cache, ToString(true));
         seed(Settings::values.async_presentation, ToString(true));
         seed(Settings::values.use_asynchronous_shaders, ToString(true));
-        // 2.9: keep the GPU at its clocks; a downclock between frames is a hitch (docs/perf).
-        seed(Settings::values.renderer_force_max_clock, ToString(true));
+        seed(Settings::values.renderer_force_max_clock, ToString(false));
         seed(Settings::values.texture_cache_memory_limit, ToString(u32(0)));
         // 3.1: Emulated GPU (SPLIT=2), Mailbox VSync, video-framerate pacing, and MKW dynamic FPS.
         seed(Settings::values.graphics_path, ToString(u32(Settings::GraphicsPath::Emulated)));

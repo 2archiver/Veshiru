@@ -108,8 +108,11 @@ static_assert(std::atomic<u64>::is_always_lock_free && sizeof(std::atomic<u64>) 
 static_assert(static_cast<u32>(Settings::CpuClock::Normal) == 0);
 
 static u32 ReadCntpctMode() {
-    return (static_cast<u32>(CounterClock()) << 1) |
-           (Settings::SyncCoreSpeedEnabled() ? CntpctSyncSpeed : 0);
+    // At 100% the sync divides by one: leave it out, so the JIT can read the counter inline.
+    // Otherwise every read left the JIT for a value that was the same (Ocarina of Time's main
+    // thread reads the counter up to 17 million times a second).
+    const bool sync = Settings::SyncCoreSpeedEnabled() && Settings::SpeedLimit() != 100;
+    return (static_cast<u32>(CounterClock()) << 1) | (sync ? CntpctSyncSpeed : 0);
 }
 
 void CoreTiming::ConfigureInlineCntpct(bool supported) {
@@ -119,7 +122,7 @@ void CoreTiming::ConfigureInlineCntpct(bool supported) {
     inline_cntpct_mode.store(enabled ? ReadCntpctMode() : InlineCntpctDisabled,
                              std::memory_order_relaxed);
     if (enabled) {
-        LOG_INFO(Core_Timing, "Inline JIT guest counter enabled for Normal CPU clock without core speed sync");
+        LOG_INFO(Core_Timing, "Inline JIT guest counter enabled for Normal CPU clock at 100% speed");
     }
 }
 
@@ -530,6 +533,11 @@ std::optional<s64> CoreTiming::Advance() {
 }
 
 CoreTiming::NextEvents CoreTiming::AdvanceEvents() {
+#if defined(ARCHITECTURE_x86_64)
+    // The speed limit changes with a hotkey: the counter follows within an event, at least one a
+    // vertical blank.
+    RefreshInlineCntpct();
+#endif
     std::scoped_lock lock{advance_lock, basic_lock};
     global_timer = GetGlobalTimeNs().count();
 

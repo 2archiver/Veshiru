@@ -11,6 +11,7 @@
 #include "video_core/host_shaders/vulkan_turbo_mode_comp_spv.h"
 #include "video_core/renderer_vulkan/renderer_vulkan.h"
 #include "video_core/renderer_vulkan/vk_shader_util.h"
+#include "video_core/renderer_vulkan/turbo_pacer.h"
 #include "video_core/renderer_vulkan/vk_turbo_mode.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 
@@ -152,6 +153,9 @@ void TurboMode::Run(std::stop_token stop_token) {
     auto cmdbuf = vk::CommandBuffer{cmdbufs[0], m_device.GetDispatchLoader()};
 #endif
 
+#ifndef __ANDROID__
+    TurboPacer pacer;
+#endif
     while (!stop_token.stop_requested()) {
 #ifdef __ANDROID__
 #ifdef ARCHITECTURE_arm64
@@ -219,10 +223,17 @@ void TurboMode::Run(std::stop_token stop_token) {
             .pSignalSemaphores = nullptr,
         };
 
+        const auto submitted = std::chrono::steady_clock::now();
         m_device.GetGraphicsQueue().Submit(std::array{submit_info}, *fence);
 
         // Wait for completion.
         fence.Wait();
+
+        const auto pause = pacer.Next(std::chrono::steady_clock::now() - submitted);
+        {
+            std::unique_lock lk{m_submission_lock};
+            m_submission_cv.wait_for(lk, stop_token, pause, [] { return false; });
+        }
 #endif
         // Wait for the next graphics queue submission if necessary.
         std::unique_lock lk{m_submission_lock};

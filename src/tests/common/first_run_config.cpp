@@ -99,7 +99,7 @@ void CheckFreshProfile() {
     CHECK(values.astc_recompression.GetValue() == Settings::AstcRecompression::Bc3);
     CHECK(values.use_disk_shader_cache.GetValue());
     CHECK(values.use_vulkan_driver_pipeline_cache.GetValue());
-    CHECK(values.renderer_force_max_clock.GetValue());
+    CHECK_FALSE(values.renderer_force_max_clock.GetValue());
     CHECK(values.gpu_accuracy.GetValue() == Settings::GpuAccuracy::Low);
     CHECK(values.nvdec_emulation.GetValue() == Settings::NvdecEmulation::Gpu);
     CHECK(values.async_presentation.GetValue());
@@ -152,7 +152,7 @@ void CheckUnchangedProfile() {
     CHECK(values.frame_pacing_mode.GetValue() == Settings::FramePacingMode::Target_Auto);
     CHECK(values.astc_recompression.GetValue() == Settings::AstcRecompression::Bc3);
     CHECK_FALSE(values.sync_memory_operations.GetValue());
-    CHECK(values.renderer_force_max_clock.GetValue());
+    CHECK_FALSE(values.renderer_force_max_clock.GetValue());
     CHECK(values.use_disk_shader_cache.GetValue());
     CHECK(values.use_vulkan_driver_pipeline_cache.GetValue());
     CHECK(values.use_video_framerate.GetValue());

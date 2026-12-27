@@ -33,8 +33,9 @@ void ForEachRecommendedSetting(Values& settings, Func&& func) {
     entry(settings.frame_pacing_mode, FramePacingMode::Target_Auto);
     entry(settings.astc_recompression, AstcRecompression::Bc3);
     entry(settings.sync_memory_operations, false);
-    // 2.9: keep the GPU at its clocks; the measured runs hitch when it downclocks between frames.
-    entry(settings.renderer_force_max_clock, true);
+    // Off, as in Lichii and Satsuma: the work that holds the clocks up heats a laptop whose CPU and
+    // graphics card share their cooling. Someone whose card still drops its clocks can turn it on.
+    entry(settings.renderer_force_max_clock, false);
     entry(settings.use_disk_shader_cache, true);
     entry(settings.use_vulkan_driver_pipeline_cache, true);
     entry(settings.native_async_draws, NativeAsyncDraws::Bounded);
