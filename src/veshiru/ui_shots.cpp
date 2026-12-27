@@ -35,6 +35,16 @@
 
 namespace {
 
+void PressKey(QWidget* widget, int key) {
+    if (widget == nullptr) {
+        return;
+    }
+    QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier);
+    QApplication::sendEvent(widget, &press);
+    QKeyEvent release(QEvent::KeyRelease, key, Qt::NoModifier);
+    QApplication::sendEvent(widget, &release);
+}
+
 struct Script {
     std::vector<std::pair<int, std::function<void()>>> steps;
     size_t next = 0;
@@ -71,13 +81,19 @@ struct Script {
                                                           QStringLiteral(".png"));
     }
 
-    void AddFrames(const QString& name, int count, std::function<QWidget*()> widget) {
+    void AddFrames(const QString& name, int count, std::function<QWidget*()> widget,
+                   std::vector<std::pair<int, int>> keys = {}) {
         Add(60, [this] {
             frames.clear();
             clock.start();
         });
         for (int i = 0; i < count; ++i) {
-            Add(16, [this, widget] {
+            Add(16, [this, widget, keys, i] {
+                for (const auto& [frame, key] : keys) {
+                    if (frame == i) {
+                        PressKey(widget(), key);
+                    }
+                }
                 if (QWidget* const target = widget()) {
                     const qint64 time = clock.elapsed();
                     frames.emplace_back(time, target->grab().toImage());
@@ -117,13 +133,7 @@ struct Script {
 };
 
 void Press(QWidget* widget, int key) {
-    if (widget == nullptr) {
-        return;
-    }
-    QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier);
-    QApplication::sendEvent(widget, &press);
-    QKeyEvent release(QEvent::KeyRelease, key, Qt::NoModifier);
-    QApplication::sendEvent(widget, &release);
+    PressKey(widget, key);
 }
 
 void CloseModal() {
@@ -171,6 +181,50 @@ void MainWindow::RunUiShots(const QString& directory) {
         s->Save(this, QStringLiteral("home_1"));
         s->SaveScreen(QStringLiteral("screen_home"));
     });
+    if (qEnvironmentVariableIsSet("VESHIRU_UI_SHOTS_HOME")) {
+        const bool clips = shot_width == 1280;
+        s->Add(300, [this] { LaunchSwitch2HomeMenu(); });
+        s->Add(900, [modal, shot_width, shot_height] {
+            if (auto* const d = modal()) {
+                d->move(0, 0);
+                d->resize(shot_width, shot_height);
+            }
+        });
+        s->Add(1500, [s, modal] { s->Save(modal(), QStringLiteral("sw_first")); });
+        if (clips) {
+            s->AddFrames(QStringLiteral("sw_ring"), 145, modal);
+            s->AddFrames(QStringLiteral("sw_tour"), 420, modal,
+                         {{20, Qt::Key_Left},   {45, Qt::Key_Right},  {75, Qt::Key_Right},
+                          {105, Qt::Key_Right}, {135, Qt::Key_Right}, {160, Qt::Key_Right},
+                          {200, Qt::Key_Down},  {235, Qt::Key_Right}, {260, Qt::Key_Right},
+                          {285, Qt::Key_Left},  {320, Qt::Key_Up},    {350, Qt::Key_Left},
+                          {375, Qt::Key_Left}});
+        }
+        s->Add(200, [modal] { Press(modal(), Qt::Key_Home); });
+        s->Add(200, [modal] { Press(modal(), Qt::Key_Right); });
+        s->Add(200, [modal] { Press(modal(), Qt::Key_Right); });
+        s->Add(1500, [s, modal] { s->Save(modal(), QStringLiteral("sw_third")); });
+        s->Add(200, [modal] { Press(modal(), Qt::Key_End); });
+        s->Add(1500, [s, modal] { s->Save(modal(), QStringLiteral("sw_end")); });
+        s->Add(200, [modal] { Press(modal(), Qt::Key_Left); });
+        s->Add(1500, [s, modal] { s->Save(modal(), QStringLiteral("sw_long")); });
+        s->Add(200, [modal] { Press(modal(), Qt::Key_X); });
+        s->Add(1000, [s, modal] { s->Save(modal(), QStringLiteral("sw_sheet")); });
+        s->Add(200, [modal] { Press(modal(), Qt::Key_X); });
+        s->Add(200, [modal] { Press(modal(), Qt::Key_Home); });
+        s->Add(1500, [modal] { Press(modal(), Qt::Key_Down); });
+        s->Add(900, [s, modal] { s->Save(modal(), QStringLiteral("sw_dock")); });
+        s->Add(200, [modal] { Press(modal(), Qt::Key_T); });
+        s->Add(900, [s, modal] { s->Save(modal(), QStringLiteral("sw_dark_dock")); });
+        s->Add(200, [modal] { Press(modal(), Qt::Key_Up); });
+        s->Add(900, [s, modal] { s->Save(modal(), QStringLiteral("sw_dark")); });
+        s->Add(200, [modal] { Press(modal(), Qt::Key_T); });
+        s->Add(500, [] { CloseModal(); });
+        s->Add(500, [] { qApp->quit(); });
+        s->Add(4000, [] { std::exit(0); });
+        Script::Run(script);
+        return;
+    }
     if (empty) {
         for (int i = 0; i < 2; ++i) {
             s->Add(700, [this] { Press(game_list->GetHomeView(), Qt::Key_Right); });

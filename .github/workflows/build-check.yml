@@ -218,12 +218,12 @@ jobs:
           perform_vulkan_check\default=false
           perform_vulkan_check=false
           "@
-          Shoot 'main' ($base -replace 'GAMES', "$root/shots-assets") $false
-          Shoot 'empty' ($base -replace 'GAMES', 'SDMC') $true
-          Shoot 'one' ($base -replace 'GAMES', "$root/shots-one") $true '1920x1040'
-          Shoot 'three' ($base -replace 'GAMES', "$root/shots-three") $true '1920x1040'
-          Shoot 'many1080' ($base -replace 'GAMES', "$root/shots-assets") $true '1920x1040'
-          Shoot 'small' ($base -replace 'GAMES', "$root/shots-assets") $true '960x600'
+          $env:VESHIRU_UI_SHOTS_HOME = '1'
+          $pad = $base + "`n[Controls]`nplayer_0_connected\default=false`nplayer_0_connected=true`nplayer_0_type\default=false`nplayer_0_type="
+          Shoot 'sw720' ($base -replace 'GAMES', "$root/shots-assets") $false '1280x720'
+          Shoot 'sw1080' (($pad + '0') -replace 'GAMES', "$root/shots-assets") $false '1920x1080'
+          Shoot 'sw3' (($pad + '1') -replace 'GAMES', "$root/shots-three") $false '1600x900'
+          Shoot 'swsmall' (($pad + '0') -replace 'GAMES', "$root/shots-assets") $false '900x620'
           exit 0
 
       - name: Publish pictures to a scratch branch
