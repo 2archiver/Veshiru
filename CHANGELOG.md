@@ -73,8 +73,11 @@ go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them into a version
 
 ### Verified
 
+- All 14 test programs pass on Windows (clang-cl) and on Linux. Tests that need a graphics card were skipped.
 - The PGO profile is 4.3.0's. A repaired one, with Lichii's Windows profile added, timed level with it
   (+0.1% over 488 tests on one Windows machine), so it stayed out.
+- A build for x86-64-v3 (AVX2) showed no clear gain over 337 tests, so releases stay on the older
+  instruction set and keep running on processors without it.
 - Checked without a game; nobody has compared frame rates with Lichii or Eglantine for this version.
 
 ## [4.3.0] - 2026-12-27

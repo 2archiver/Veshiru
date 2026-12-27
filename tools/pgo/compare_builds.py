@@ -24,7 +24,7 @@ GROUPS = ("[video_core]", "[shader]", "[a64]", "[jit]", "[core]", "[common]", "[
 
 def run(program, group):
     result = subprocess.run([program, group, "--reporter", "xml", "--durations", "yes"],
-                            cwd=os.path.dirname(os.path.abspath(program)), capture_output=True)
+                            cwd=os.path.dirname(program), capture_output=True)
     times = {}
     try:
         root = ElementTree.fromstring(result.stdout)
@@ -46,6 +46,7 @@ def main():
     parser.add_argument("--shortest-ms", type=float, default=3.0,
                         help="leave out tests too short to time")
     args = parser.parse_args()
+    args.old, args.new = os.path.abspath(args.old), os.path.abspath(args.new)
 
     lines = []
     logs = []
