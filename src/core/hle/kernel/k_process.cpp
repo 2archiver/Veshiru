@@ -3,11 +3,21 @@
 
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
+#include <atomic>
+#include <cstdlib>
+#include <filesystem>
 #include <random>
+#include <span>
+#include <thread>
+#include <fmt/format.h>
+#include <fmt/ranges.h>
+#include "common/fs/path_util.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
 #include "core/arm/dynarmic/arm_dynarmic.h"
 #include "core/arm/dynarmic/dynarmic_exclusive_monitor.h"
+#include "core/arm/dynarmic/jit_block_journal.h"
 #include "core/core.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/kernel/k_scoped_resource_reservation.h"
@@ -125,6 +135,20 @@ void GenerateRandom(std::span<u64> out_random) {
     std::uniform_int_distribution<u64> distribution;
     std::generate(out_random.begin(), out_random.end(), [&] { return distribution(rng); });
 }
+// EDEN_NX2_JIT_AHEAD=0: compile CPU code only when the game gets to it.
+bool CompileAheadEnabled() {
+    const char* const value = std::getenv("EDEN_NX2_JIT_AHEAD");
+    return value == nullptr || value[0] != '0';
+}
+
+std::filesystem::path JitJournalPath(u64 program_id, std::span<const u8> build_id) {
+    if (std::ranges::all_of(build_id, [](u8 byte) { return byte == 0; })) {
+        return {};
+    }
+    return Common::FS::GetEdenPath(Common::FS::EdenPath::CacheDir) / "jit_blocks" /
+           fmt::format("{:016x}.{:02x}.bin", program_id, fmt::join(build_id.first(16), ""));
+}
+
 
 } // namespace
 
@@ -182,6 +206,11 @@ void KProcess::Finalize(KernelCore& kernel) {
         ASSERT(used_memory_size >= m_memory_release_hint);
         m_resource_limit->Release(kernel, Svc::LimitableResource::PhysicalMemoryMax, used_memory_size, used_memory_size - m_memory_release_hint);
         m_resource_limit->Close(kernel);
+    }
+
+    m_compile_ahead_closed.store(true);
+    while (m_compile_ahead_users.load() != 0) {
+        std::this_thread::yield();
     }
 
     // Clear expensive resources, as the destructor is not called for guest objects.
@@ -1360,6 +1389,18 @@ void KProcess::ReleaseHypervisor() {
 }
 #endif
 
+bool KProcess::CompileAhead(size_t core_index) {
+    m_compile_ahead_users.fetch_add(1);
+    SCOPE_EXIT {
+        m_compile_ahead_users.fetch_sub(1);
+    };
+    if (m_compile_ahead_closed.load()) {
+        return false;
+    }
+    Core::ArmInterface* const interface = m_arm_interfaces[core_index].get();
+    return interface != nullptr && interface->CompileAhead();
+}
+
 void KProcess::InitializeInterfaces(KernelCore& kernel) {
     m_exclusive_monitor =
         Core::MakeExclusiveMonitor(this->GetMemory(), Core::Hardware::NUM_CPU_CORES);
@@ -1387,10 +1428,18 @@ void KProcess::InitializeInterfaces(KernelCore& kernel) {
             code_cache = Dynarmic::A64::MakeSharedCodeCache();
         }
 #endif
+        std::shared_ptr<Core::JitBlockJournal> journal;
+        if (code_cache && this->IsApplication() && CompileAheadEnabled()) {
+            journal = std::make_shared<Core::JitBlockJournal>(
+                GetInteger(m_code_address), m_code_size,
+                [&system = kernel.System(), program_id = m_program_id] {
+                    return JitJournalPath(program_id, system.GetApplicationProcessBuildID());
+                });
+        }
         for (size_t i = 0; i < Core::Hardware::NUM_CPU_CORES; i++) {
             m_arm_interfaces[i] = std::make_unique<Core::ArmDynarmic64>(
                 kernel.System(), kernel.IsMulticore(), this,
-                static_cast<Core::DynarmicExclusiveMonitor&>(*m_exclusive_monitor), i, code_cache);
+                static_cast<Core::DynarmicExclusiveMonitor&>(*m_exclusive_monitor), i, code_cache, journal);
         }
     } else {
         for (size_t i = 0; i < Core::Hardware::NUM_CPU_CORES; i++) {

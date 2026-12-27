@@ -480,6 +480,41 @@ public:
         return stats;
     }
 
+    bool CompileAhead(IR::LocationDescriptor descriptor) {
+        ASSERT(!is_executing);
+        if (cache->TryLookupLockFree(descriptor.Value())) {
+            return true;
+        }
+        {
+            std::shared_lock lock{cache->mutex};
+            auto& code = *cache->block_of_code;
+            if (code.SpaceRemaining() < code.GetTotalCodeSize() / 2) {
+                return false;
+            }
+            if (cache->emitter->GetBasicBlock(descriptor)) {
+                return true;
+            }
+        }
+        const u64 invalidations = cache->invalidations.load();
+        const auto get_code = [this](u64 vaddr) { return conf.callbacks->MemoryReadCode(vaddr); };
+        TranslateBlock(A64::LocationDescriptor{descriptor}, get_code);
+        Optimization::Optimize(ir_block, conf, cache->polyfill_options);
+
+        // Whatever changed meanwhile, the guest compiles this block itself if it still needs it.
+        std::unique_lock lock{cache->mutex};
+        constexpr size_t MINIMUM_REMAINING_CODESIZE = 1 * 1024 * 1024;
+        auto& code = *cache->block_of_code;
+        if (invalidations != cache->invalidations.load() || !cache->pending_ranges.empty() ||
+            cache->pending_clear.load() || code.SpaceRemaining() < MINIMUM_REMAINING_CODESIZE ||
+            cache->emitter->GetBasicBlock(descriptor)) {
+            return true;
+        }
+        code.EnsureMemoryCommitted(MINIMUM_REMAINING_CODESIZE);
+        const auto block = cache->emitter->Emit(ir_block);
+        cache->PublishLookupLocked(descriptor.Value(), block.entrypoint);
+        return true;
+    }
+
     StaticStats GetStaticStats(u64 base) const {
         std::shared_lock lock{cache->mutex};
         const auto* module = cache->FindModuleLocked(base);
@@ -792,6 +827,15 @@ private:
     }
 
     CodePtr GetBlock(IR::LocationDescriptor descriptor) {
+        bool compiled = false;
+        const CodePtr entrypoint = FindOrCompileBlock(descriptor, compiled);
+        if (compiled && !A64::LocationDescriptor{descriptor}.SingleStepping()) {
+            conf.callbacks->BlockCompiled(descriptor.Value());
+        }
+        return entrypoint;
+    }
+
+    CodePtr FindOrCompileBlock(IR::LocationDescriptor descriptor, bool& compiled) {
         if (const CodePtr ptr = cache->TryLookupLockFree(descriptor.Value())) {
             return ptr;
         }
@@ -867,6 +911,7 @@ private:
                         .count());
                 conf.counters->code_bytes = cache->block_of_code->CodeBytesUsed();
             }
+            compiled = true;
             return bdesc.entrypoint;
         }
     }
@@ -899,6 +944,10 @@ StaticStats Jit::CompileStatic(u64 base, std::span<const u32> text, size_t max_b
 
 StaticStats Jit::GetStaticStats(u64 base) const {
     return impl->GetStaticStats(base);
+}
+
+bool Jit::CompileAhead(u64 descriptor) {
+    return impl->CompileAhead(IR::LocationDescriptor{descriptor});
 }
 
 HaltReason Jit::Run() {

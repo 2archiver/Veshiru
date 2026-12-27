@@ -60,6 +60,12 @@ public:
     virtual void RegisterStaticModule(std::string_view, u64, size_t) {}
     virtual void CompileStaticModules() {}
 
+    /// Called by a core with nothing to run: compiles one block the game needed in an earlier
+    /// session. Returns false when there is nothing to compile (JitBlockJournal).
+    virtual bool CompileAhead() {
+        return false;
+    }
+
     // Runs the CPU until an event happens.
     virtual HaltReason RunThread(Kernel::KThread* thread) = 0;
 

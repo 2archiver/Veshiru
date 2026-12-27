@@ -72,6 +72,9 @@ private:
 
 private:
     std::array<std::unique_ptr<Core::ArmInterface>, Core::Hardware::NUM_CPU_CORES> m_arm_interfaces{};
+    // Idle cores use their interface outside of any guest thread (CompileAhead).
+    std::atomic<u32> m_compile_ahead_users{};
+    std::atomic<bool> m_compile_ahead_closed{};
     std::array<KThread*, Core::Hardware::NUM_CPU_CORES> m_running_threads{};
     std::array<u64, Core::Hardware::NUM_CPU_CORES> m_running_thread_idle_counts{};
     std::array<u64, Core::Hardware::NUM_CPU_CORES> m_running_thread_switch_counts{};
@@ -292,6 +295,9 @@ public:
     u64 GetRandomEntropy(size_t i) const {
         return m_entropy[i];
     }
+
+    /// Lets an idle core compile one block ahead of the game; false when there is none.
+    bool CompileAhead(size_t core_index);
 
     bool IsApplication() const {
         return m_is_application;

@@ -35,6 +35,7 @@ namespace Core {
 
 class ArmDynarmic64;
 class DynarmicExclusiveMonitor;
+class JitBlockJournal;
 class System;
 
 class DynarmicCallbacks64 : public Dynarmic::A64::UserCallbacks {
@@ -44,6 +45,7 @@ public:
     u64 MemoryRead(u64 vaddr, size_t size) override;
     Dynarmic::A64::Vector MemoryRead128(u64 vaddr) override;
     std::optional<u32> MemoryReadCode(u64 vaddr) override;
+    void BlockCompiled(u64 descriptor) override;
     void InstructionSynchronizationBarrierRaised() override {
         code_generation->fetch_add(1, std::memory_order_release);
     }
@@ -91,12 +93,14 @@ public:
     /// `shared_code_cache`: the process's cores share one JIT code cache, where supported.
     ArmDynarmic64(System& system, bool uses_wall_clock, Kernel::KProcess* process,
                   DynarmicExclusiveMonitor& exclusive_monitor, std::size_t core_index,
-                  std::shared_ptr<Dynarmic::A64::SharedCodeCache> shared_code_cache = {});
+                  std::shared_ptr<Dynarmic::A64::SharedCodeCache> shared_code_cache = {},
+                  std::shared_ptr<JitBlockJournal> journal = {});
     ~ArmDynarmic64() override;
 
 #ifdef ARCHITECTURE_x86_64
     void RegisterStaticModule(std::string_view name, u64 base, size_t size) override;
     void CompileStaticModules() override;
+    bool CompileAhead() override;
 #endif
 
     Architecture GetArchitecture() const override {
@@ -133,6 +137,7 @@ private:
     std::optional<DynarmicCallbacks64> m_cb{};
     std::size_t m_core_index{};
     std::shared_ptr<Dynarmic::A64::SharedCodeCache> m_shared_code_cache;
+    std::shared_ptr<JitBlockJournal> m_journal;
 
     std::optional<Dynarmic::A64::Jit> m_jit{};
 

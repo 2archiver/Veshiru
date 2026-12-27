@@ -280,6 +280,13 @@ void PhysicalCore::Idle(KernelCore& kernel) {
         spin_us = process != nullptr && process->IsSwitch2() ? 100 : 0;
 #endif
     }
+    // At the start of a session this core has something better to do: compile what the game needed
+    // the last time. One block takes about a tenth of a millisecond.
+    if (KProcess* const process = kernel.ApplicationProcess()) {
+        while (!m_is_interrupted.load(std::memory_order_acquire) &&
+               process->CompileAhead(m_core_index)) {
+        }
+    }
     // That poll is a hardware wait on the interrupt flag (Common::WaitForFlag) rather than a spin
     // of yields, and only as long as recent idle periods suggest it pays (Common::NextPollWindow):
     // a core that keeps idling past the limit polls less, and blocks sooner.

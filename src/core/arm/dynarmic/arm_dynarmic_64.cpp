@@ -13,6 +13,7 @@
 #include "core/arm/dynarmic/arm_dynarmic.h"
 #include "core/arm/dynarmic/arm_dynarmic_64.h"
 #include "core/arm/dynarmic/dynarmic_exclusive_monitor.h"
+#include "core/arm/dynarmic/jit_block_journal.h"
 #include "core/arm/dynarmic/window_trace.h"
 #include "core/core_timing.h"
 #include "core/hardware_properties.h"
@@ -601,7 +602,35 @@ void ArmDynarmic64::MakeJit(Common::PageTable* page_table, std::size_t address_s
     m_jit.emplace(config);
 }
 
+void DynarmicCallbacks64::BlockCompiled(u64 descriptor) {
+    if (auto* const journal = m_parent.m_journal.get()) {
+        if (const auto word = MemoryReadCode(descriptor & JitBlockJournal::AddressMask)) {
+            journal->Note(descriptor, *word);
+        }
+    }
+}
+
 #ifdef ARCHITECTURE_x86_64
+bool ArmDynarmic64::CompileAhead() {
+    if (!m_journal || !m_shared_code_cache) {
+        return false;
+    }
+    const auto block = m_journal->TakeNext();
+    if (!block) {
+        return false;
+    }
+    if (m_cb->MemoryReadCode(block->descriptor & JitBlockJournal::AddressMask) !=
+        block->first_word) {
+        return true;
+    }
+    if (!m_jit->CompileAhead(block->descriptor)) {
+        m_journal->StopTaking();
+        return false;
+    }
+    m_journal->CountCompiledAhead();
+    return true;
+}
+
 void ArmDynarmic64::RegisterStaticModule(std::string_view name, u64 base, size_t size) {
     if (m_shared_code_cache && Settings::values.static_cpu.GetValue() &&
         size >= sizeof(u32) && size <= 512_MiB && size % sizeof(u32) == 0) {
@@ -726,11 +755,12 @@ void ArmDynarmic64::RewindBreakpointInstruction() {
     this->SetContext(m_breakpoint_context);
 }
 
-ArmDynarmic64::ArmDynarmic64(System& system, bool uses_wall_clock, Kernel::KProcess* process, DynarmicExclusiveMonitor& exclusive_monitor, std::size_t core_index, std::shared_ptr<Dynarmic::A64::SharedCodeCache> shared_code_cache)
+ArmDynarmic64::ArmDynarmic64(System& system, bool uses_wall_clock, Kernel::KProcess* process, DynarmicExclusiveMonitor& exclusive_monitor, std::size_t core_index, std::shared_ptr<Dynarmic::A64::SharedCodeCache> shared_code_cache, std::shared_ptr<JitBlockJournal> journal)
     : ArmInterface{uses_wall_clock}, m_system{system}, m_exclusive_monitor{exclusive_monitor}
     , m_cb(std::in_place, *this, process)
     , m_core_index{core_index}
     , m_shared_code_cache{std::move(shared_code_cache)}
+    , m_journal{std::move(journal)}
 {
     auto& page_table = process->GetPageTable().GetBasePageTable();
     auto& page_table_impl = page_table.GetImpl();

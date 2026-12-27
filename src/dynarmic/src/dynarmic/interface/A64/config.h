@@ -125,6 +125,10 @@ struct UserCallbacks {
     virtual void InstructionCacheOperationRaised(InstructionCacheOperation /*op*/, VAddr /*value*/) {}
     virtual void InstructionSynchronizationBarrierRaised() {}
 
+    /// A block was compiled because this Jit had to run it (x64 only). `descriptor` is what
+    /// Jit::CompileAhead takes.
+    virtual void BlockCompiled(std::uint64_t /*descriptor*/) {}
+
     // Timing-related callbacks
     // ticks ticks have passed
     virtual void AddTicks(std::uint64_t ticks) = 0;

@@ -43,6 +43,12 @@ public:
     StaticStats CompileStatic(std::uint64_t base, std::span<const std::uint32_t> text,
                               std::size_t max_blocks);
     StaticStats GetStaticStats(std::uint64_t base) const;
+
+    /// Compiles the block at `descriptor` (UserCallbacks::BlockCompiled) into the shared code cache
+    /// without running it, unless it is there. The Jit must not be executing, and this must be the
+    /// thread that runs it; other Jits may run and compile meanwhile. Returns false when half of the
+    /// cache is in use: the rest is for what the guest turns out to need.
+    bool CompileAhead(std::uint64_t descriptor);
 #endif
 
     /**

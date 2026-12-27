@@ -505,6 +505,7 @@ if (TARGET dynarmic::dynarmic)
             core/host_cpu_features.cpp
             core/host_cpu_features.h
             core/jit_and_masks.cpp
+            core/jit_block_journal.cpp
             core/jit_block_links.cpp
             core/jit_codegen_test_env.h
             core/jit_fdiv_2s.cpp
