@@ -175,7 +175,7 @@ void MainWindow::RunUiShots(const QString& directory) {
         s->Add(900, [home] { Press(home(), Qt::Key_Right); });
     }
     s->Add(1200, [s, this] { s->Save(this, QStringLiteral("home_2")); });
-    s->AddFrames(QStringLiteral("home_ring"), 40, [this]() -> QWidget* { return this; });
+    s->AddFrames(QStringLiteral("home_ring"), 110, [this]() -> QWidget* { return this; });
     s->Add(200, [home] { Press(home(), Qt::Key_Right); });
     s->AddFrames(QStringLiteral("home_slide"), 25, [this]() -> QWidget* { return this; });
     s->Add(300, [home] { Press(home(), Qt::Key_Down); });
@@ -286,7 +286,7 @@ void MainWindow::RunUiShots(const QString& directory) {
         Press(modal(), Qt::Key_Right);
     });
     s->Add(1200, [] {});
-    s->AddFrames(QStringLiteral("switch_home_ring"), 90, modal);
+    s->AddFrames(QStringLiteral("switch_home_ring"), 145, modal);
     s->Add(400, [modal] { Press(modal(), Qt::Key_Down); });
     s->Add(900, [s, modal] { s->Save(modal(), QStringLiteral("switch_home_dock")); });
     s->Add(300, [] { CloseModal(); });
