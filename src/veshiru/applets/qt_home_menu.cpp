@@ -6,8 +6,8 @@
 #include <cmath>
 
 #include <QApplication>
-#include <QDateTime>
 #include <QConicalGradient>
+#include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
 #include <QFileInfo>
@@ -33,6 +33,9 @@
 #include "core/core.h"
 #include "core/hle/service/acc/profile_manager.h"
 #include "core/hle/service/ns/home_menu_alias.h"
+#include "core/launch_timestamp_cache.h"
+#include "hid_core/frontend/emulated_controller.h"
+#include "hid_core/hid_core.h"
 #include "qt_common/config/uisettings.h"
 #include "qt_common/game_list/game_list_p.h"
 #include "qt_common/game_list/model.h"
@@ -61,6 +64,8 @@ struct Switch2Theme {
     QColor badge_bg;
     QColor badge_fg;
     QColor modal_scrim;
+    /// Between a selected game and the ring around it.
+    QColor ring_gap;
 };
 
 Switch2Theme ThemeTokens(bool dark) {
@@ -83,31 +88,36 @@ Switch2Theme ThemeTokens(bool dark) {
             .badge_bg = QColor(232, 232, 235),
             .badge_fg = QColor(28, 28, 28),
             .modal_scrim = QColor(8, 10, 14, 196),
+            .ring_gap = QColor(28, 28, 28),
         };
     }
     return {
-        .bg = QColor(233, 233, 233),
-        .empty_tile = QColor(245, 245, 245),
+        .bg = QColor(235, 235, 235),
+        .empty_tile = QColor(246, 246, 246),
         .empty_tile_border = QColor(222, 224, 228),
-        .dock_bg = QColor(241, 241, 241),
+        .dock_bg = QColor(244, 244, 244),
         .dock_shadow = QColor(0, 0, 0, 22),
         .dock_focus_fill = QColor(255, 255, 255),
         .surface = QColor(248, 248, 250),
         .surface_alt = QColor(234, 236, 240),
         .border = QColor(206, 210, 218),
-        .text_primary = QColor(34, 36, 40),
+        .text_primary = QColor(18, 18, 18),
         .text_secondary = QColor(102, 107, 116),
-        .accent_text = QColor(50, 115, 197),
-        .grey_icon = QColor(112, 112, 112),
+        .accent_text = QColor(24, 102, 214),
+        .grey_icon = QColor(130, 130, 136),
         .profile_ring = QColor(255, 255, 255),
-        .badge_bg = QColor(38, 40, 44),
-        .badge_fg = QColor(238, 238, 240),
+        .badge_bg = QColor(18, 18, 18),
+        .badge_fg = QColor(244, 244, 244),
         .modal_scrim = QColor(24, 28, 34, 155),
+        .ring_gap = QColor(255, 255, 255),
     };
 }
 
 /// Milliseconds for the focus ring's colors to go around once.
 constexpr qint64 FocusRingPeriod = 2230;
+
+/// Milliseconds for the ring to knock against the end of a row and come back.
+constexpr qint64 BumpDuration = 170;
 
 /// The colors around whatever has the focus: a game, a dock icon or a button. They turn around
 /// its center with `phase`, in radians.
@@ -129,7 +139,8 @@ QColor CompatColorForProgram(u64 program_id) {
     if (!status) {
         return {};
     }
-    return QColor(QString::fromLatin1(status->color.data(), static_cast<int>(status->color.size())));
+    return QColor(
+        QString::fromLatin1(status->color.data(), static_cast<int>(status->color.size())));
 }
 
 QPixmap RoundedPixmap(const QPixmap& src, int w, int h, qreal radius, qreal dpr) {
@@ -166,210 +177,190 @@ QString ScreenshotsDirPath() {
         Common::FS::GetEdenPathString(Common::FS::EdenPath::ScreenshotsDir));
 }
 
+/// The dock's ten pictures, drawn here. `slot` is centered on the button; a picture is about half
+/// its width.
 void PaintSwitch2DockIcon(QPainter& p, const QRectF& slot, int index, const Switch2Theme& tok) {
     const QPointF c = slot.center();
     const qreal s = slot.width() * 0.52;
-    const qreal stroke = std::max<qreal>(1.6, slot.width() * 0.042);
+    const auto at = [&](qreal x, qreal y) { return QPointF(c.x() + x * s, c.y() + y * s); };
+    const auto pen = [&](const QColor& color) {
+        return QPen(color, std::max<qreal>(1.4, s * 0.088), Qt::SolidLine, Qt::RoundCap,
+                    Qt::RoundJoin);
+    };
 
     p.save();
+    p.setBrush(Qt::NoBrush);
     switch (index) {
     case 0: {
-        // Online Play: Veshiru-blue globe outline (original icon)
-        const QColor blue(46, 126, 255);
-        const qreal r = s * 0.50;
-        p.setPen(QPen(blue, stroke, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        // Online Play: a white globe on a red disc
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(226, 0, 26));
+        p.drawEllipse(c, s * 0.91, s * 0.91);
+        p.setPen(pen(Qt::white));
         p.setBrush(Qt::NoBrush);
+        const qreal r = s * 0.46;
         p.drawEllipse(c, r, r);
-        p.drawEllipse(c, r * 0.42, r);
-        p.drawLine(QPointF(c.x(), c.y() - r), QPointF(c.x(), c.y() + r));
-        p.drawLine(QPointF(c.x() - r, c.y()), QPointF(c.x() + r, c.y()));
-        const qreal lat = r * 0.5;
-        const qreal half = std::sqrt(r * r - lat * lat);
-        p.drawLine(QPointF(c.x() - half, c.y() - lat), QPointF(c.x() + half, c.y() - lat));
-        p.drawLine(QPointF(c.x() - half, c.y() + lat), QPointF(c.x() + half, c.y() + lat));
+        p.drawEllipse(c, r * 0.44, r);
+        p.drawLine(at(-0.46, 0), at(0.46, 0));
         break;
     }
     case 1: {
-        // Voice Chat: speech bubble with three dots (original icon)
-        const QColor orange(232, 134, 42);
-        const QRectF bubble(c.x() - s * 0.50, c.y() - s * 0.42, s * 1.0, s * 0.70);
-        QPainterPath path;
-        path.addRoundedRect(bubble, s * 0.20, s * 0.20);
-        QPainterPath tail;
-        tail.moveTo(bubble.left() + s * 0.22, bubble.bottom() - 1.0);
-        tail.lineTo(bubble.left() + s * 0.16, bubble.bottom() + s * 0.20);
-        tail.lineTo(bubble.left() + s * 0.42, bubble.bottom() - 1.0);
-        tail.closeSubpath();
-        path = path.united(tail);
-        p.setPen(QPen(orange, stroke, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-        p.setBrush(Qt::NoBrush);
-        p.drawPath(path);
-        p.setPen(Qt::NoPen);
-        p.setBrush(orange);
-        for (int d = -1; d <= 1; ++d) {
-            p.drawEllipse(QPointF(bubble.center().x() + d * s * 0.24, bubble.center().y()),
-                          stroke * 0.9, stroke * 0.9);
-        }
+        // Voice Chat: a square speech bubble with a C
+        const QColor orange(243, 145, 27);
+        p.setPen(pen(orange));
+        QPainterPath bubble;
+        bubble.moveTo(at(-0.50, -0.50));
+        bubble.lineTo(at(0.50, -0.50));
+        bubble.lineTo(at(0.50, 0.38));
+        bubble.lineTo(at(-0.14, 0.38));
+        bubble.lineTo(at(-0.34, 0.56));
+        bubble.lineTo(at(-0.34, 0.38));
+        bubble.lineTo(at(-0.50, 0.38));
+        bubble.closeSubpath();
+        p.drawPath(bubble);
+        const qreal r = s * 0.20;
+        const QPointF o = at(0.02, -0.06);
+        p.drawArc(QRectF(o.x() - r, o.y() - r, r * 2, r * 2), 50 * 16, 260 * 16);
         break;
     }
     case 2: {
-        // News: green newspaper / speech card with corner block + lines
-        const QColor green(56, 181, 74);
-        const QRectF card(c.x() - s * 0.46, c.y() - s * 0.46, s * 0.92, s * 0.92);
-        p.setPen(QPen(green, stroke, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-        p.setBrush(Qt::NoBrush);
-        p.drawRoundedRect(card, s * 0.15, s * 0.15);
-
-        p.setBrush(green);
-        p.setPen(Qt::NoPen);
-        const QRectF thumb(card.left() + s * 0.14, card.top() + s * 0.16, s * 0.24, s * 0.24);
-        p.drawRoundedRect(thumb, 1.5, 1.5);
-
-        p.setPen(QPen(green, stroke * 0.85, Qt::SolidLine, Qt::RoundCap));
-        p.drawLine(QPointF(thumb.right() + s * 0.10, thumb.top() + s * 0.06),
-                   QPointF(card.right() - s * 0.14, thumb.top() + s * 0.06));
-        p.drawLine(QPointF(thumb.right() + s * 0.10, thumb.bottom() - s * 0.06),
-                   QPointF(card.right() - s * 0.14, thumb.bottom() - s * 0.06));
-        p.drawLine(QPointF(card.left() + s * 0.14, card.top() + s * 0.56),
-                   QPointF(card.right() - s * 0.14, card.top() + s * 0.56));
-        p.drawLine(QPointF(card.left() + s * 0.14, card.top() + s * 0.74),
-                   QPointF(card.right() - s * 0.14, card.top() + s * 0.74));
+        // News: a folded newspaper
+        const QColor green(86, 181, 20);
+        p.setPen(pen(green));
+        QPainterPath paper;
+        paper.moveTo(at(-0.24, 0.50));
+        paper.lineTo(at(-0.24, -0.50));
+        paper.lineTo(at(0.52, -0.50));
+        paper.lineTo(at(0.52, 0.38));
+        paper.quadTo(at(0.52, 0.50), at(0.40, 0.50));
+        paper.lineTo(at(-0.38, 0.50));
+        paper.quadTo(at(-0.52, 0.50), at(-0.52, 0.36));
+        paper.lineTo(at(-0.52, -0.06));
+        paper.lineTo(at(-0.26, -0.06));
+        p.drawPath(paper);
+        for (const qreal y : {-0.22, 0.0, 0.22}) {
+            p.drawLine(at(-0.02, y), at(0.30, y));
+        }
         break;
     }
     case 3: {
-        // Nintendo eShop: coral-red shopping bag
-        const QColor coral(230, 69, 54);
-        p.setPen(QPen(coral, stroke, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-        p.setBrush(Qt::NoBrush);
-
+        // Store: a shopping bag
+        const QColor red(233, 62, 45);
+        p.setPen(pen(red));
         QPainterPath bag;
-        const qreal top_y = c.y() - s * 0.20;
-        const qreal bot_y = c.y() + s * 0.46;
-        const qreal tw = s * 0.40;
-        const qreal bw = s * 0.48;
-        bag.moveTo(c.x() - tw, top_y);
-        bag.lineTo(c.x() + tw, top_y);
-        bag.lineTo(c.x() + bw, bot_y - s * 0.08);
-        bag.quadTo(c.x() + bw, bot_y, c.x() + bw - s * 0.08, bot_y);
-        bag.lineTo(c.x() - bw + s * 0.08, bot_y);
-        bag.quadTo(c.x() - bw, bot_y, c.x() - bw, bot_y - s * 0.08);
+        bag.moveTo(at(-0.40, -0.22));
+        bag.lineTo(at(0.40, -0.22));
+        bag.lineTo(at(0.52, 0.48));
+        bag.lineTo(at(-0.52, 0.48));
         bag.closeSubpath();
         p.drawPath(bag);
-
         QPainterPath handle;
-        handle.moveTo(c.x() - s * 0.20, top_y);
-        handle.cubicTo(c.x() - s * 0.20, c.y() - s * 0.56, c.x() + s * 0.20, c.y() - s * 0.56,
-                       c.x() + s * 0.20, top_y);
+        handle.moveTo(at(-0.19, -0.06));
+        handle.lineTo(at(-0.19, -0.34));
+        handle.quadTo(at(-0.19, -0.52), at(0.0, -0.52));
+        handle.quadTo(at(0.19, -0.52), at(0.19, -0.34));
+        handle.lineTo(at(0.19, -0.06));
         p.drawPath(handle);
         break;
     }
     case 4: {
-        // Album (Gallery): blue rounded frame with mountain peaks & sun
-        const QColor blue(54, 125, 240);
-        const QRectF frame(c.x() - s * 0.50, c.y() - s * 0.40, s * 1.00, s * 0.80);
-        p.setPen(QPen(blue, stroke, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-        p.setBrush(Qt::NoBrush);
-        p.drawRoundedRect(frame, s * 0.14, s * 0.14);
-
-        QPainterPath peaks;
-        const qreal base_y = frame.bottom() - stroke * 0.4;
-        peaks.moveTo(frame.left() + s * 0.10, base_y);
-        peaks.lineTo(frame.left() + s * 0.34, frame.top() + s * 0.26);
-        peaks.lineTo(frame.left() + s * 0.54, base_y - s * 0.10);
-        peaks.lineTo(frame.left() + s * 0.72, frame.top() + s * 0.38);
-        peaks.lineTo(frame.right() - s * 0.10, base_y);
-        p.drawPath(peaks);
-
-        p.setBrush(blue);
-        p.setPen(Qt::NoPen);
-        p.drawEllipse(QPointF(frame.right() - s * 0.24, frame.top() + s * 0.22), s * 0.075,
-                      s * 0.075);
+        // Album: two hills in a frame
+        const QColor blue(58, 112, 229);
+        p.setPen(pen(blue));
+        p.drawRoundedRect(QRectF(at(-0.58, -0.42), at(0.58, 0.42)), s * 0.04, s * 0.04);
+        QPainterPath hills;
+        hills.moveTo(at(-0.36, 0.42));
+        hills.cubicTo(at(-0.30, -0.30), at(-0.02, -0.30), at(0.04, 0.16));
+        hills.cubicTo(at(0.12, -0.08), at(0.32, -0.02), at(0.36, 0.42));
+        p.drawPath(hills);
         break;
     }
     case 5: {
-        // GameShare: teal tray + two upward broadcast arcs
-        const QColor teal(34, 180, 206);
-        p.setPen(QPen(teal, stroke, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-        p.setBrush(Qt::NoBrush);
-
-        QPainterPath tray;
-        tray.moveTo(c.x() - s * 0.46, c.y() + s * 0.06);
-        tray.lineTo(c.x() - s * 0.46, c.y() + s * 0.38);
-        tray.lineTo(c.x() + s * 0.46, c.y() + s * 0.38);
-        tray.lineTo(c.x() + s * 0.46, c.y() + s * 0.06);
-        p.drawPath(tray);
-
-        QPainterPath wave1;
-        wave1.moveTo(c.x() - s * 0.32, c.y() - s * 0.18);
-        wave1.quadTo(c.x(), c.y() - s * 0.44, c.x() + s * 0.32, c.y() - s * 0.18);
-        p.drawPath(wave1);
-
-        QPainterPath wave2;
-        wave2.moveTo(c.x() - s * 0.22, c.y() + s * 0.02);
-        wave2.quadTo(c.x(), c.y() - s * 0.18, c.x() + s * 0.22, c.y() + s * 0.02);
-        p.drawPath(wave2);
-
-        p.drawLine(QPointF(c.x() - s * 0.18, c.y() + s * 0.20),
-                   QPointF(c.x() + s * 0.18, c.y() + s * 0.20));
+        // Local Share: waves over an open box
+        const QColor teal(41, 181, 196);
+        p.setPen(pen(teal));
+        QPainterPath box;
+        box.moveTo(at(-0.40, -0.26));
+        box.lineTo(at(-0.58, -0.26));
+        box.lineTo(at(-0.58, 0.46));
+        box.lineTo(at(0.58, 0.46));
+        box.lineTo(at(0.58, -0.26));
+        box.lineTo(at(0.40, -0.26));
+        p.drawPath(box);
+        const std::array<QPointF, 3> waves{{{0.22, -0.46}, {0.28, -0.24}, {0.34, -0.02}}};
+        for (const QPointF& wave : waves) {
+            QPainterPath arc;
+            arc.moveTo(at(-wave.x(), wave.y()));
+            arc.quadTo(at(0.0, wave.y() + 0.18), at(wave.x(), wave.y()));
+            p.drawPath(arc);
+        }
         break;
     }
     case 6: {
-        // Controllers: tilted Joy-Con outline
+        // Controllers: one half of a controller, tilted
         p.translate(c);
         p.rotate(42.0);
-        p.setPen(QPen(tok.grey_icon, stroke, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-        p.setBrush(Qt::NoBrush);
-        const QRectF body(-s * 0.24, -s * 0.56, s * 0.48, s * 1.12);
-        p.drawRoundedRect(body, s * 0.22, s * 0.22);
-
+        p.setPen(pen(tok.grey_icon));
+        const qreal w = s * 0.26;
+        const qreal h = s * 0.60;
+        const qreal r = s * 0.25;
+        const qreal k = s * 0.08;
+        QPainterPath body;
+        body.moveTo(-w + k, -h);
+        body.lineTo(w - r, -h);
+        body.quadTo(w, -h, w, -h + r);
+        body.lineTo(w, h - r);
+        body.quadTo(w, h, w - r, h);
+        body.lineTo(-w + k, h);
+        body.quadTo(-w, h, -w, h - k);
+        body.lineTo(-w, -h + k);
+        body.quadTo(-w, -h, -w + k, -h);
+        p.drawPath(body);
         p.setBrush(tok.grey_icon);
         p.setPen(Qt::NoPen);
-        p.drawEllipse(QPointF(0.0, -s * 0.24), s * 0.10, s * 0.10);
-        const qreal d = s * 0.12;
-        const qreal r = s * 0.045;
-        p.drawEllipse(QPointF(0.0, s * 0.14 - d), r, r);
-        p.drawEllipse(QPointF(0.0, s * 0.14 + d), r, r);
-        p.drawEllipse(QPointF(-d, s * 0.14), r, r);
-        p.drawEllipse(QPointF(d, s * 0.14), r, r);
+        p.drawEllipse(QPointF(0.0, s * 0.18), s * 0.10, s * 0.10);
+        const qreal d = s * 0.105;
+        const qreal dot = s * 0.052;
+        for (const QPointF& o : {QPointF(0, -d), QPointF(0, d), QPointF(-d, 0), QPointF(d, 0)}) {
+            p.drawEllipse(QPointF(o.x(), o.y() - s * 0.24), dot, dot);
+        }
         break;
     }
     case 7: {
-        // Virtual Game Cards: upright card outline with inner lower rectangle
-        p.setPen(QPen(tok.grey_icon, stroke, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-        p.setBrush(Qt::NoBrush);
-        const QRectF card(c.x() - s * 0.34, c.y() - s * 0.46, s * 0.68, s * 0.92);
-        p.drawRoundedRect(card, s * 0.08, s * 0.08);
-        const QRectF inner(card.left() + s * 0.13, card.top() + s * 0.14, s * 0.42, s * 0.48);
-        p.drawRoundedRect(inner, s * 0.03, s * 0.03);
-        p.setBrush(tok.grey_icon);
-        p.setPen(Qt::NoPen);
-        p.drawEllipse(QPointF(c.x(), card.bottom() - s * 0.13), s * 0.045, s * 0.045);
+        // Game Cards: a card with its arrow
+        p.setPen(pen(tok.grey_icon));
+        p.drawRoundedRect(QRectF(at(-0.40, -0.50), at(0.40, 0.50)), s * 0.05, s * 0.05);
+        QPainterPath arrow;
+        arrow.moveTo(at(-0.17, 0.22));
+        arrow.lineTo(at(0.17, 0.22));
+        arrow.lineTo(at(0.0, 0.37));
+        arrow.closeSubpath();
+        p.fillPath(arrow, tok.grey_icon);
         break;
     }
     case 8: {
-        // System Settings: sun / gear with 8 spokes
-        p.setPen(QPen(tok.grey_icon, stroke, Qt::SolidLine, Qt::RoundCap));
-        p.setBrush(Qt::NoBrush);
-        const qreal inner_r = s * 0.27;
-        const qreal spoke_in = s * 0.36;
-        const qreal spoke_out = s * 0.50;
-        p.drawEllipse(c, inner_r, inner_r);
+        // System Settings: a cog of eight teeth
+        QPen line = pen(tok.grey_icon);
+        p.setPen(line);
+        p.drawEllipse(c, s * 0.35, s * 0.35);
+        line.setCapStyle(Qt::FlatCap);
+        p.setPen(line);
         for (int k = 0; k < 8; ++k) {
             const double ang = k * (3.141592653589793 / 4.0);
-            const QPointF p1(c.x() + std::cos(ang) * spoke_in, c.y() + std::sin(ang) * spoke_in);
-            const QPointF p2(c.x() + std::cos(ang) * spoke_out, c.y() + std::sin(ang) * spoke_out);
-            p.drawLine(p1, p2);
+            p.drawLine(at(std::cos(ang) * 0.37, std::sin(ang) * 0.37),
+                       at(std::cos(ang) * 0.56, std::sin(ang) * 0.56));
         }
         break;
     }
     case 9: {
-        // Sleep Mode: power symbol
-        p.setPen(QPen(tok.grey_icon, stroke, Qt::SolidLine, Qt::RoundCap));
-        p.setBrush(Qt::NoBrush);
-        const qreal r = s * 0.40;
-        const QRectF arc_rect(c.x() - r, c.y() - r + s * 0.04, r * 2.0, r * 2.0);
-        p.drawArc(arc_rect, 128 * 16, 284 * 16);
-        p.drawLine(QPointF(c.x(), c.y() - r - s * 0.04), QPointF(c.x(), c.y() + s * 0.02));
+        // Sleep Mode: the power sign
+        QPen line = pen(tok.grey_icon);
+        line.setCapStyle(Qt::FlatCap);
+        p.setPen(line);
+        const qreal r = s * 0.43;
+        const QPointF o = at(0.0, 0.04);
+        p.drawArc(QRectF(o.x() - r, o.y() - r, r * 2.0, r * 2.0), 118 * 16, 304 * 16);
+        p.drawLine(at(0.0, -0.50), at(0.0, 0.02));
         break;
     }
     default:
@@ -378,30 +369,20 @@ void PaintSwitch2DockIcon(QPainter& p, const QRectF& slot, int index, const Swit
     p.restore();
 }
 
-void PaintGameCardBadge(QPainter& p, const QRectF& rect, const QColor& color) {
+/// The game card in front of the selected game's name.
+void PaintGameCardBadge(QPainter& p, const QRectF& rect, const QColor& color, const QColor& mark) {
     p.save();
     p.setPen(Qt::NoPen);
     p.setBrush(color);
-    QPainterPath card;
-    const qreal r = rect.width() * 0.16;
-    const qreal notch = rect.width() * 0.24;
-    card.moveTo(rect.left() + r, rect.top());
-    card.lineTo(rect.right() - notch, rect.top());
-    card.lineTo(rect.right(), rect.top() + notch);
-    card.lineTo(rect.right(), rect.bottom() - r);
-    card.quadTo(rect.right(), rect.bottom(), rect.right() - r, rect.bottom());
-    card.lineTo(rect.left() + r, rect.bottom());
-    card.quadTo(rect.left(), rect.bottom(), rect.left(), rect.bottom() - r);
-    card.lineTo(rect.left(), rect.top() + r);
-    card.quadTo(rect.left(), rect.top(), rect.left() + r, rect.top());
-    card.closeSubpath();
-    p.drawPath(card);
-
-    p.setBrush(QColor(0, 0, 0, 55));
-    p.drawRoundedRect(
-        QRectF(rect.left() + rect.width() * 0.24, rect.bottom() - rect.height() * 0.26,
-               rect.width() * 0.52, rect.height() * 0.12),
-        1.0, 1.0);
+    p.drawRoundedRect(rect, rect.width() * 0.09, rect.width() * 0.09);
+    const qreal cx = rect.center().x();
+    const qreal y = rect.top() + rect.height() * 0.70;
+    QPainterPath arrow;
+    arrow.moveTo(cx - rect.width() * 0.22, y);
+    arrow.lineTo(cx + rect.width() * 0.22, y);
+    arrow.lineTo(cx, y + rect.height() * 0.15);
+    arrow.closeSubpath();
+    p.fillPath(arrow, mark);
     p.restore();
 }
 
@@ -411,8 +392,17 @@ void PaintButtonPill(QPainter& p, const QPointF& center, qreal radius, const QSt
     p.setPen(Qt::NoPen);
     p.setBrush(tok.badge_bg);
     p.drawEllipse(center, radius, radius);
+    p.setBrush(tok.badge_fg);
+    if (glyph == QLatin1String("+")) {
+        const qreal arm = radius * 0.58;
+        const qreal half = radius * 0.14;
+        p.drawRect(QRectF(center.x() - arm, center.y() - half, arm * 2.0, half * 2.0));
+        p.drawRect(QRectF(center.x() - half, center.y() - arm, half * 2.0, arm * 2.0));
+        p.restore();
+        return;
+    }
     QFont bf = p.font();
-    bf.setPixelSize(std::max(10, static_cast<int>(radius * 1.25)));
+    bf.setPixelSize(std::max(9, static_cast<int>(radius * 1.35)));
     bf.setWeight(QFont::Bold);
     p.setFont(bf);
     p.setPen(tok.badge_fg);
@@ -439,7 +429,8 @@ QtHomeMenuDialog::QtHomeMenuDialog(Core::System& system_, GameListModel* model_,
         spec.format = SDL_AUDIO_F32;
         spec.channels = 1;
         spec.freq = 48000;
-        cue_stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
+        cue_stream =
+            SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
         if (cue_stream != nullptr) {
             SDL_ResumeAudioStreamDevice(cue_stream);
         }
@@ -498,9 +489,10 @@ void QtHomeMenuDialog::PlayCue(Cue cue) {
     if (cue_stream == nullptr) {
         return;
     }
-    // Original cues synthesized here: a soft wooden tick for moving, a rising two-note
-    // bell for confirming and a falling one for going back. Each note is a sine with a
-    // quieter octave partial, a 2 ms attack and an exponential decay, so nothing clicks.
+    // Original cues synthesized here: a soft wooden tick for moving, a low knock at the end of
+    // a row, a rising two-note bell for confirming and a falling one for going back. Each note is a
+    // sine with a quieter octave partial, a 2 ms attack and an exponential decay, so nothing
+    // clicks.
     constexpr int sample_rate = 48000;
     std::array<float, 19200> samples{};
     struct Note {
@@ -514,6 +506,9 @@ void QtHomeMenuDialog::PlayCue(Cue cue) {
     switch (cue) {
     case Cue::Move:
         notes[note_count++] = {0.0, 1567.98, 140.0, 0.055};
+        break;
+    case Cue::Edge:
+        notes[note_count++] = {0.0, 220.0, 70.0, 0.090};
         break;
     case Cue::Confirm:
         notes[note_count++] = {0.0, 1318.51, 38.0, 0.075};
@@ -536,14 +531,13 @@ void QtHomeMenuDialog::PlayCue(Cue cue) {
                 break;
             }
             const double w = 6.283185307 * note.freq * t;
-            samples[i] += static_cast<float>(note.gain * envelope *
-                                             (std::sin(w) + 0.28 * std::sin(2.0 * w)));
+            samples[i] +=
+                static_cast<float>(note.gain * envelope * (std::sin(w) + 0.28 * std::sin(2.0 * w)));
             used = std::max(used, i + 1);
         }
     }
     SDL_ClearAudioStream(cue_stream);
-    SDL_PutAudioStreamData(cue_stream, samples.data(),
-                           static_cast<int>(used * sizeof(float)));
+    SDL_PutAudioStreamData(cue_stream, samples.data(), static_cast<int>(used * sizeof(float)));
 }
 
 void QtHomeMenuDialog::RefreshProfileBadge() {
@@ -569,15 +563,15 @@ void QtHomeMenuDialog::RefreshProfileBadge() {
                     badge.name = QString::fromStdString(utf8);
                 }
             }
-            const auto avatar_path =
-                Common::FS::GetEdenPath(Common::FS::EdenPath::NANDDir) /
-                fmt::format("system/save/8000000000000010/su/avators/{}.jpg",
-                            uuid_opt->FormattedString());
+            const auto avatar_path = Common::FS::GetEdenPath(Common::FS::EdenPath::NANDDir) /
+                                     fmt::format("system/save/8000000000000010/su/avators/{}.jpg",
+                                                 uuid_opt->FormattedString());
             badge.avatar.load(QString::fromStdString(Common::FS::PathToUTF8String(avatar_path)));
         }
         if (badge.avatar.isNull()) {
-            badge.avatar.loadFromData(Core::Constants::ACCOUNT_BACKUP_JPEG.data(),
-                                      static_cast<u32>(Core::Constants::ACCOUNT_BACKUP_JPEG.size()));
+            badge.avatar.loadFromData(
+                Core::Constants::ACCOUNT_BACKUP_JPEG.data(),
+                static_cast<u32>(Core::Constants::ACCOUNT_BACKUP_JPEG.size()));
         }
         return badge;
     };
@@ -663,7 +657,13 @@ void QtHomeMenuDialog::ReloadEntries() {
     };
 
     collect_from(collect_from, model->invisibleRootItem());
+    // The last game played comes first.
     std::sort(all_entries.begin(), all_entries.end(), [](const GameEntry& a, const GameEntry& b) {
+        const s64 time_a = Core::LaunchTimestampCache::GetLaunchTimestamp(a.program_id);
+        const s64 time_b = Core::LaunchTimestampCache::GetLaunchTimestamp(b.program_id);
+        if (time_a != time_b) {
+            return time_a > time_b;
+        }
         if (a.is_favorite != b.is_favorite) {
             return a.is_favorite > b.is_favorite;
         }
@@ -722,16 +722,30 @@ void QtHomeMenuDialog::RebuildFilteredEntries(const QString& previous_path) {
     update();
 }
 
+double QtHomeMenuDialog::UiScale() const {
+    return std::min(width() / 1280.0, height() / 720.0);
+}
+
+QtHomeMenuDialog::RowMetrics QtHomeMenuDialog::Row() const {
+    // A tile is a fifth of the screen's width, with a gap of about a twentieth of a tile.
+    const double tile = std::clamp(std::min(width() * 0.2, height() * 0.3556), 112.0, 768.0);
+    const double gap = tile * 0.055;
+    return {
+        .tile = tile,
+        .step = tile + gap,
+        .left = width() * 0.0844,
+        .top = height() * 0.2771,
+        .radius = tile * 0.05,
+    };
+}
+
 double QtHomeMenuDialog::ComputeTargetScrollPx() const {
     if (filtered_indices.empty() || selected_idx <= 0) {
         return 0.0;
     }
-    const double tile_size = std::clamp(std::min(width() * 0.2016, height() * 0.3583), 116.0, 405.0);
-    const double gap = std::max(7.0, tile_size * 0.052);
-    const double step = tile_size + gap;
-    const double left_margin = width() * 0.0803;
-    const double center_left = width() * 0.5 - tile_size * 0.5;
-    return std::max(0.0, left_margin + selected_idx * step - center_left);
+    const RowMetrics m = Row();
+    const double center_left = width() * 0.5 - m.tile * 0.5;
+    return std::max(0.0, m.left + selected_idx * m.step - center_left);
 }
 
 void QtHomeMenuDialog::ClampSelection() {
@@ -746,13 +760,50 @@ void QtHomeMenuDialog::ClampSelection() {
     target_scroll_px = ComputeTargetScrollPx();
 }
 
-void QtHomeMenuDialog::MoveSelection(int delta_x, int delta_y) {
-    if (!notice_open) {
-        PlayCue(Cue::Move);
+int QtHomeMenuDialog::DockIndexBelowGame() const {
+    const RowMetrics m = Row();
+    const double x = m.left + selected_idx * m.step - target_scroll_px + m.tile * 0.5;
+    int nearest = 0;
+    for (int i = 1; i < HomeMenuNavigation::Switch2DockActionCount; ++i) {
+        if (std::abs(DockButtonCenter(i).x() - x) < std::abs(DockButtonCenter(nearest).x() - x)) {
+            nearest = i;
+        }
     }
+    return nearest;
+}
+
+void QtHomeMenuDialog::Bump(int delta_x, int delta_y) {
+    PlayCue(Cue::Edge);
+    bump = QPointF(delta_x, delta_y);
+    bump_clock.start();
+}
+
+QPointF QtHomeMenuDialog::BumpOffset() const {
+    if (!bump_clock.isValid() || bump_clock.elapsed() >= BumpDuration) {
+        return {};
+    }
+    const double t = static_cast<double>(bump_clock.elapsed()) / BumpDuration;
+    return bump * (std::sin(t * 3.14159265) * 7.0 * UiScale());
+}
+
+void QtHomeMenuDialog::MoveSelection(int delta_x, int delta_y) {
     if (notice_open) {
         return;
     }
+    if (!album_open && !sheet_open) {
+        // At the end of a row the ring knocks against the edge and stays where it was.
+        const int count = static_cast<int>(filtered_indices.size());
+        const bool in_dock = selected_dock_action >= 0;
+        const int position = in_dock ? selected_dock_action : selected_idx;
+        const int last = in_dock ? HomeMenuNavigation::Switch2DockActionCount - 1 : count - 1;
+        const bool at_edge = delta_y != 0 ? (delta_y > 0) == in_dock
+                                          : (delta_x < 0 ? position <= 0 : position >= last);
+        if (at_edge) {
+            Bump(delta_x, delta_y);
+            return;
+        }
+    }
+    PlayCue(Cue::Move);
     if (album_open) {
         if (screenshots.empty()) {
             return;
@@ -784,13 +835,11 @@ void QtHomeMenuDialog::MoveSelection(int delta_x, int delta_y) {
     }
 
     if (delta_y > 0) {
-        selected_dock_action = std::clamp(last_dock_action, 0,
-                                          HomeMenuNavigation::Switch2DockActionCount - 1);
+        selected_dock_action = DockIndexBelowGame();
         update();
         return;
     }
     if (delta_y < 0 && selected_dock_action >= 0) {
-        last_dock_action = selected_dock_action;
         selected_dock_action = -1;
         update();
         return;
@@ -798,7 +847,6 @@ void QtHomeMenuDialog::MoveSelection(int delta_x, int delta_y) {
     if (selected_dock_action >= 0) {
         selected_dock_action =
             HomeMenuNavigation::MoveSwitch2DockSelection(selected_dock_action, delta_x);
-        last_dock_action = selected_dock_action;
         update();
         return;
     }
@@ -836,8 +884,7 @@ void QtHomeMenuDialog::CycleUserProfile(int target_index) {
     }
     const s32 next = target_index >= 0
                          ? std::clamp<s32>(target_index, 0, static_cast<s32>(count - 1))
-                         : (Settings::values.current_user.GetValue() + 1) %
-                               static_cast<s32>(count);
+                         : (Settings::values.current_user.GetValue() + 1) % static_cast<s32>(count);
     Settings::values.current_user = next;
     RefreshProfileBadge();
     update();
@@ -891,8 +938,7 @@ void QtHomeMenuDialog::ActivateSwitch2DockAction(int index) {
         notice_open = true;
         notice_dock_idx = 0;
         notice_title = tr("Online Play");
-        notice_body =
-            tr("Online play services are unavailable in Veshiru's HOME Menu.");
+        notice_body = tr("Online play services are unavailable in Veshiru's HOME Menu.");
         update();
         break;
     case 1:
@@ -918,8 +964,7 @@ void QtHomeMenuDialog::ActivateSwitch2DockAction(int index) {
         notice_open = true;
         notice_dock_idx = 3;
         notice_title = tr("Store");
-        notice_body =
-            tr("The online store is not available in Veshiru's firmware-free HOME Menu.");
+        notice_body = tr("The online store is not available in Veshiru's firmware-free HOME Menu.");
         update();
         break;
     case 4:
@@ -1200,213 +1245,221 @@ void QtHomeMenuDialog::PaintSwitch2Home(QPainter& p) {
     PaintFooter(p);
 }
 
+void QtHomeMenuDialog::RefreshBattery() {
+    constexpr qint64 Interval = 10000;
+    if (battery_clock.isValid() && battery_clock.elapsed() < Interval) {
+        return;
+    }
+    battery_clock.start();
+    int percent = -1;
+    const SDL_PowerState state = SDL_GetPowerInfo(nullptr, &percent);
+    battery_charging = state == SDL_POWERSTATE_CHARGING || state == SDL_POWERSTATE_CHARGED;
+    battery_percent = battery_charging || state == SDL_POWERSTATE_ON_BATTERY ? percent : -1;
+}
+
 void QtHomeMenuDialog::PaintTopBar(QPainter& p) {
     const auto tok = ThemeTokens(dark_theme);
-    const qreal avatar_d = std::clamp(height() * 0.085, 40.0, 92.0);
-    const qreal top_y = height() * 0.0633;
-    const qreal left_x = width() * 0.0384;
+    const qreal s = UiScale();
+    const qreal center_y = height() * 0.1056;
+    const qreal avatar_d = 54.0 * s;
+    const qreal border = 3.0 * s;
     const qreal dpr = std::max<qreal>(1.0, devicePixelRatioF());
 
-    // Top-left user profile icon(s)
+    // Top left: the profiles
     for (int i = 0; i < static_cast<int>(profiles.size()); ++i) {
-        const qreal x = left_x + i * (avatar_d + avatar_d * 0.28);
-        const QRectF badge_rect(x, top_y, avatar_d, avatar_d);
-        const bool is_active = (i == active_profile_pos);
-
-        if (!dark_theme) {
-            p.setPen(Qt::NoPen);
-            p.setBrush(QColor(0, 0, 0, 22));
-            p.drawEllipse(badge_rect.translated(0, 1.5).adjusted(-2, -2, 2, 2));
-        }
-
-        p.setPen(QPen(is_active ? tok.profile_ring : tok.border, is_active ? 2.5 : 1.5));
-        p.setBrush(tok.surface);
-        p.drawEllipse(badge_rect.adjusted(-1.5, -1.5, 1.5, 1.5));
-
+        const QPointF center(width() * 0.0639 + i * 74.5 * s, center_y);
+        const QRectF badge(center.x() - avatar_d * 0.5, center.y() - avatar_d * 0.5, avatar_d,
+                           avatar_d);
+        const QRectF rim = badge.adjusted(-border, -border, border, border);
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(0, 0, 0, dark_theme ? 60 : 20));
+        p.drawEllipse(rim.translated(0, 1.5 * s));
+        p.setBrush(i == active_profile_pos ? tok.profile_ring : tok.border);
+        p.drawEllipse(rim);
         if (!profiles[i].avatar.isNull()) {
-            const auto avatar = RoundedPixmap(profiles[i].avatar, static_cast<int>(avatar_d),
-                                              static_cast<int>(avatar_d), avatar_d * 0.5, dpr);
-            p.drawPixmap(badge_rect, avatar, avatar.rect());
+            const int side = std::max(1, static_cast<int>(avatar_d + 0.5));
+            const auto avatar = RoundedPixmap(profiles[i].avatar, side, side, side * 0.5, dpr);
+            p.drawPixmap(badge, avatar, avatar.rect());
         }
-        ui_targets.push_back({badge_rect.adjusted(-4, -4, 4, 4), i, QStringLiteral("profile")});
+        ui_targets.push_back({rim, i, QStringLiteral("profile")});
     }
 
-    // Top-right status cluster: Clock + Wi-Fi + Battery
-    const qreal right_margin = width() * 0.042;
-    const qreal status_cy = top_y + avatar_d * 0.44;
-    const qreal bat_w = std::clamp(height() * 0.036, 26.0, 40.0);
-    const qreal bat_h = bat_w * 0.54;
-    const qreal bat_x = width() - right_margin - bat_w - 3.0;
-    const QRectF bat_rect(bat_x, status_cy - bat_h * 0.5, bat_w, bat_h);
+    // Top right, laid out from the right: battery, charge, Wi-Fi, clock
+    RefreshBattery();
+    const QColor ink = tok.text_primary;
+    QFont digits = font();
+    digits.setPixelSize(std::max(13, static_cast<int>(27.0 * s)));
+    digits.setLetterSpacing(QFont::AbsoluteSpacing, 1.2 * s);
+    QFont small_letters = font();
+    small_letters.setPixelSize(std::max(9, static_cast<int>(17.5 * s)));
+    const qreal baseline = center_y + QFontMetricsF(digits).capHeight() * 0.5;
 
-    // Battery outline + terminal nub + green charging fill + bolt
-    p.setPen(QPen(tok.text_primary, 1.6));
+    qreal right = width() * 0.9614;
+    const qreal bat_h = 19.0 * s;
+    const qreal bat_w = 29.0 * s;
+    const qreal nub = 3.5 * s;
+    const QRectF bat(right - nub - bat_w, center_y - bat_h * 0.5, bat_w, bat_h);
+    const qreal line = std::max(1.2, 2.2 * s);
+    p.setPen(QPen(ink, line));
     p.setBrush(Qt::NoBrush);
-    p.drawRoundedRect(bat_rect, 3.0, 3.0);
+    p.drawRoundedRect(bat.adjusted(line * 0.5, line * 0.5, -line * 0.5, -line * 0.5), 3.5 * s,
+                      3.5 * s);
     p.setPen(Qt::NoPen);
-    p.setBrush(tok.text_primary);
-    p.drawRoundedRect(QRectF(bat_rect.right() + 1.0, status_cy - bat_h * 0.22, 3.0, bat_h * 0.44),
-                      1.0, 1.0);
+    p.setBrush(ink);
+    p.drawRoundedRect(QRectF(bat.right(), center_y - bat_h * 0.19, nub, bat_h * 0.38), s, s);
+    // A PC without a battery runs from the wall: always full.
+    const int percent = battery_percent < 0 ? 100 : std::clamp(battery_percent, 0, 100);
+    QRectF level = bat.adjusted(4.2 * s, 4.2 * s, -4.2 * s, -4.2 * s);
+    level.setWidth(level.width() * std::max(6, percent) / 100.0);
+    p.setBrush(battery_charging                                ? QColor(48, 214, 62)
+               : battery_percent >= 0 && battery_percent <= 15 ? QColor(233, 62, 45)
+                                                               : ink);
+    p.drawRect(level);
+    if (battery_charging) {
+        const QPointF c = bat.center();
+        QPainterPath bolt;
+        bolt.moveTo(c.x() + bat_h * 0.10, c.y() - bat_h * 0.40);
+        bolt.lineTo(c.x() - bat_h * 0.30, c.y() + bat_h * 0.08);
+        bolt.lineTo(c.x() - bat_h * 0.02, c.y() + bat_h * 0.08);
+        bolt.lineTo(c.x() - bat_h * 0.10, c.y() + bat_h * 0.40);
+        bolt.lineTo(c.x() + bat_h * 0.30, c.y() - bat_h * 0.08);
+        bolt.lineTo(c.x() + bat_h * 0.02, c.y() - bat_h * 0.08);
+        bolt.closeSubpath();
+        p.setPen(QPen(tok.bg, 1.6 * s));
+        p.setBrush(ink);
+        p.drawPath(bolt);
+    }
+    right = bat.left() - 16.0 * s;
 
-    const QRectF bat_fill = bat_rect.adjusted(2.5, 2.5, -2.5, -2.5);
-    p.setBrush(QColor(44, 230, 75));
-    p.drawRoundedRect(bat_fill, 1.5, 1.5);
+    // A number with a smaller sign after it, on one baseline and ending at `right`.
+    const auto draw_status = [&](const QString& number, const QString& sign) {
+        const qreal sign_w = QFontMetricsF(small_letters).horizontalAdvance(sign);
+        const qreal number_w = QFontMetricsF(digits).horizontalAdvance(number);
+        p.setPen(ink);
+        p.setFont(small_letters);
+        p.drawText(QPointF(right - sign_w, baseline), sign);
+        p.setFont(digits);
+        p.drawText(QPointF(right - sign_w - number_w, baseline), number);
+        right -= sign_w + number_w;
+    };
+    if (battery_percent >= 0) {
+        draw_status(QString::number(percent), QStringLiteral("%"));
+        right -= 19.0 * s;
+    }
 
-    // Subtle lightning bolt inside battery
-    QPainterPath bolt;
-    const QPointF bc = bat_rect.center();
-    bolt.moveTo(bc.x() + bat_h * 0.06, bc.y() - bat_h * 0.28);
-    bolt.lineTo(bc.x() - bat_h * 0.14, bc.y() + bat_h * 0.02);
-    bolt.lineTo(bc.x() + bat_h * 0.02, bc.y() + bat_h * 0.02);
-    bolt.lineTo(bc.x() - bat_h * 0.06, bc.y() + bat_h * 0.28);
-    bolt.lineTo(bc.x() + bat_h * 0.16, bc.y() - bat_h * 0.02);
-    bolt.lineTo(bc.x() - bat_h * 0.01, bc.y() - bat_h * 0.02);
-    bolt.closeSubpath();
-    p.setBrush(dark_theme ? QColor(24, 24, 24) : QColor(255, 255, 255));
-    p.drawPath(bolt);
-
-    // Wi-Fi arcs
-    const qreal wifi_r = bat_h * 0.88;
-    const qreal wifi_cx = bat_x - wifi_r * 1.45;
-    const qreal wifi_by = status_cy + bat_h * 0.36;
-    p.setPen(QPen(tok.text_primary, std::max<qreal>(1.6, bat_h * 0.11), Qt::SolidLine,
-                  Qt::RoundCap));
+    const qreal wifi_w = 27.0 * s;
+    const QPointF foot(right - wifi_w * 0.5, center_y + 9.0 * s);
     p.setBrush(Qt::NoBrush);
-    for (int arc = 0; arc < 3; ++arc) {
-        const qreal r = wifi_r * (0.42 + arc * 0.28);
-        p.drawArc(QRectF(wifi_cx - r, wifi_by - r, r * 2.0, r * 2.0), 48 * 16, 84 * 16);
+    p.setPen(QPen(ink, std::max(1.4, 2.8 * s), Qt::SolidLine, Qt::FlatCap));
+    for (const qreal radius : {17.6 * s, 11.2 * s}) {
+        p.drawArc(QRectF(foot.x() - radius, foot.y() - radius, radius * 2, radius * 2), 45 * 16,
+                  90 * 16);
     }
     p.setPen(Qt::NoPen);
-    p.setBrush(tok.text_primary);
-    p.drawEllipse(QPointF(wifi_cx, wifi_by - 1.5), bat_h * 0.10, bat_h * 0.10);
+    p.setBrush(ink);
+    const qreal wedge = 6.4 * s;
+    p.drawPie(QRectF(foot.x() - wedge, foot.y() - wedge, wedge * 2, wedge * 2), 45 * 16, 90 * 16);
+    right -= wifi_w + 19.0 * s;
 
-    // Clock (respecting 12h AM/PM or 24h)
     const QTime now = QTime::currentTime();
-    const bool use_12h =
-        QLocale::system().timeFormat(QLocale::ShortFormat).contains(QStringLiteral("AP"),
-                                                                    Qt::CaseInsensitive);
-    const int clock_px = std::clamp(static_cast<int>(height() * 0.028), 16, 30);
-    QFont clock_font = font();
-    clock_font.setPixelSize(clock_px);
-    clock_font.setWeight(QFont::DemiBold);
-    p.setFont(clock_font);
-    p.setPen(tok.text_primary);
-
-    const qreal clock_right = wifi_cx - wifi_r * 1.35;
+    const bool use_12h = QLocale::system()
+                             .timeFormat(QLocale::ShortFormat)
+                             .contains(QStringLiteral("AP"), Qt::CaseInsensitive);
     if (use_12h) {
         // Qt only counts to 12 when the format itself holds AP.
-        const QString time_str =
-            now.toString(QStringLiteral("h:mm AP")).section(QLatin1Char(' '), 0, 0);
-        const QString ap_str = now.toString(QStringLiteral("AP"));
-        QFont ap_font = font();
-        ap_font.setPixelSize(std::max(10, static_cast<int>(clock_px * 0.56)));
-        ap_font.setWeight(QFont::Bold);
-
-        const int ap_w = QFontMetrics(ap_font).horizontalAdvance(ap_str);
-        const int time_w = QFontMetrics(clock_font).horizontalAdvance(time_str);
-        p.drawText(QRectF(clock_right - ap_w - 4 - time_w - 8, status_cy - clock_px * 0.65,
-                          time_w + 8, clock_px * 1.3),
-                   Qt::AlignRight | Qt::AlignVCenter, time_str);
-        p.setFont(ap_font);
-        p.drawText(QRectF(clock_right - ap_w, status_cy - clock_px * 0.42, ap_w + 2,
-                          clock_px * 1.0),
-                   Qt::AlignLeft | Qt::AlignVCenter, ap_str);
+        draw_status(now.toString(QStringLiteral("h:mm AP")).section(QLatin1Char(' '), 0, 0),
+                    now.toString(QStringLiteral("AP")));
     } else {
-        const QString time_str = now.toString(QStringLiteral("HH:mm"));
-        const int time_w = p.fontMetrics().horizontalAdvance(time_str);
-        p.drawText(QRectF(clock_right - time_w - 8, status_cy - clock_px * 0.65, time_w + 8,
-                          clock_px * 1.3),
-                   Qt::AlignRight | Qt::AlignVCenter, time_str);
+        draw_status(now.toString(QStringLiteral("HH:mm")), QString{});
     }
 }
 
 void QtHomeMenuDialog::PaintTileRow(QPainter& p) {
     const auto tok = ThemeTokens(dark_theme);
-    const double tile_size = std::clamp(std::min(width() * 0.2016, height() * 0.3583), 116.0, 405.0);
-    const double gap = std::max(7.0, tile_size * 0.052);
-    const double step = tile_size + gap;
-    const double row_y = height() * 0.2774;
-    const double left_margin = width() * 0.0803;
-    const double radius = std::clamp(tile_size * 0.078, 10.0, 30.0);
+    const qreal s = UiScale();
+    const RowMetrics m = Row();
 
     const int game_count = static_cast<int>(filtered_indices.size());
     const int min_slots =
-        std::max(6, static_cast<int>(std::ceil((width() - left_margin + scroll_px) / step)) + 1);
+        std::max(6, static_cast<int>(std::ceil((width() - m.left + scroll_px) / m.step)) + 1);
     const int slot_count = std::max(game_count, min_slots);
 
-    // Floating title above selected game tile
+    // The selected game's name, centered over its tile
     if (!filtered_indices.empty() && selected_dock_action < 0) {
         const auto& current = all_entries[filtered_indices[selected_idx]];
-        const double selected_left = left_margin + selected_idx * step - scroll_px;
-        const int title_px = std::clamp(static_cast<int>(height() * 0.026), 15, 28);
         QFont title_font = font();
-        title_font.setPixelSize(title_px);
-        title_font.setWeight(QFont::DemiBold);
+        title_font.setPixelSize(std::max(13, static_cast<int>(24.0 * s)));
         p.setFont(title_font);
+        const QFontMetricsF metrics(title_font);
 
-        const qreal icon_w = title_px * 0.60;
-        const qreal icon_h = title_px * 0.80;
-        const qreal title_y = row_y - title_px * 1.75;
-        const qreal max_w = std::max<qreal>(tile_size * 1.4, width() * 0.52);
-        const QString elided =
-            p.fontMetrics().elidedText(current.title, Qt::ElideRight, static_cast<int>(max_w));
-        const qreal text_w = p.fontMetrics().horizontalAdvance(elided);
-        const qreal total_w = icon_w + 8.0 + text_w;
-        const qreal title_x = std::clamp(selected_left, left_margin * 0.5,
-                                         std::max(left_margin * 0.5, width() - total_w - 24.0));
-
-        PaintGameCardBadge(p, QRectF(title_x, title_y + (title_px - icon_h) * 0.5, icon_w, icon_h),
-                           tok.accent_text);
+        const qreal badge_w = 19.0 * s;
+        const qreal badge_h = 23.5 * s;
+        const qreal space = 9.0 * s;
+        const qreal margin = 40.0 * s;
+        const QString name =
+            metrics.elidedText(current.title, Qt::ElideRight, width() * 0.62 - badge_w - space);
+        const qreal total = badge_w + space + metrics.horizontalAdvance(name);
+        const qreal tile_center = m.left + selected_idx * m.step - scroll_px + m.tile * 0.5;
+        const qreal x = std::clamp(tile_center - total * 0.5, margin,
+                                   std::max(margin, width() - total - margin));
+        const qreal center_y = height() * 0.2326;
+        PaintGameCardBadge(p, QRectF(x, center_y - badge_h * 0.5, badge_w, badge_h),
+                           tok.accent_text, tok.bg);
         p.setPen(tok.accent_text);
-        p.drawText(QRectF(title_x + icon_w + 8.0, title_y - 2.0, text_w + 6.0, title_px + 8.0),
-                   Qt::AlignLeft | Qt::AlignVCenter, elided);
+        p.drawText(QPointF(x + badge_w + space, center_y + metrics.capHeight() * 0.5), name);
     }
 
-    // Tiles & empty Switch 2 placeholder slots
+    // Games, then empty places to the edge of the screen
     for (int i = 0; i < slot_count; ++i) {
-        const double x = left_margin + i * step - scroll_px;
-        if (x + tile_size < -30.0 || x > width() + 30.0) {
+        const double x = m.left + i * m.step - scroll_px;
+        if (x + m.tile < -30.0 || x > width() + 30.0) {
             continue;
         }
-        const QRectF tile(x, row_y, tile_size, tile_size);
-
-        if (i < game_count) {
-            const bool is_selected = (i == selected_idx && selected_dock_action < 0);
-            const bool is_hovered = (i == hovered_tile_idx && !is_selected);
-            const auto art = GetArtForEntry(all_entries[filtered_indices[i]],
-                                            static_cast<int>(tile_size));
-            p.drawPixmap(tile, art, art.rect());
-
-            if (is_selected) {
-                const qreal ring_pad = std::max(3.5, tile_size * 0.015);
-                const QRectF ring_rect = tile.adjusted(-ring_pad, -ring_pad, ring_pad, ring_pad);
-                const QConicalGradient ring = MakeFocusRing(ring_rect, focus_phase);
-                p.save();
-                p.setOpacity(p.opacity() * (0.35 + 0.65 * select_lift));
-                p.setBrush(Qt::NoBrush);
-                p.setPen(QPen(QBrush(ring), std::max(3.0, tile_size * 0.016)));
-                p.drawRoundedRect(ring_rect, radius + ring_pad, radius + ring_pad);
-                p.restore();
-            } else if (is_hovered) {
-                p.setBrush(Qt::NoBrush);
-                p.setPen(QPen(tok.border, 2.0));
-                p.drawRoundedRect(tile.adjusted(-2, -2, 2, 2), radius + 2, radius + 2);
-            }
-
-            tile_targets.push_back({tile, i, QStringLiteral("tile")});
-        } else {
-            p.setPen(Qt::NoPen);
+        const QRectF tile(x, m.top, m.tile, m.tile);
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(0, 0, 0, dark_theme ? 60 : 24));
+        p.drawRoundedRect(tile.adjusted(0, 0, 0, 1.5 * s), m.radius, m.radius);
+        if (i >= game_count) {
             p.setBrush(tok.empty_tile);
-            p.drawRoundedRect(tile, radius, radius);
+            p.drawRoundedRect(tile, m.radius, m.radius);
+            continue;
         }
+
+        const bool is_selected = i == selected_idx && selected_dock_action < 0;
+        if (is_selected) {
+            // A turning ring with a clear gap around the game
+            const qreal gap = 4.3 * s;
+            const qreal line = 4.0 * s;
+            const QRectF outer = tile.adjusted(-gap, -gap, gap, gap).translated(BumpOffset());
+            const QRectF ring_rect =
+                outer.adjusted(-line * 0.5, -line * 0.5, line * 0.5, line * 0.5);
+            const qreal ring_radius = m.radius + gap + line * 0.5;
+            const QConicalGradient ring = MakeFocusRing(ring_rect, focus_phase);
+            p.save();
+            p.setOpacity(p.opacity() * (0.35 + 0.65 * select_lift));
+            p.setBrush(tok.ring_gap);
+            p.setPen(QPen(QBrush(ring), line));
+            p.drawRoundedRect(ring_rect, ring_radius, ring_radius);
+            p.restore();
+        } else if (i == hovered_tile_idx) {
+            p.setBrush(Qt::NoBrush);
+            p.setPen(QPen(tok.border, 2.0 * s));
+            p.drawRoundedRect(tile.adjusted(-2 * s, -2 * s, 2 * s, 2 * s), m.radius + 2 * s,
+                              m.radius + 2 * s);
+        }
+
+        const auto art =
+            GetArtForEntry(all_entries[filtered_indices[i]], static_cast<int>(m.tile + 0.5));
+        p.drawPixmap(tile, art, art.rect());
+        tile_targets.push_back({tile, i, QStringLiteral("tile")});
     }
 
     if (filtered_indices.empty()) {
         QFont empty_font = font();
-        empty_font.setPixelSize(std::clamp(static_cast<int>(height() * 0.022), 14, 22));
+        empty_font.setPixelSize(std::max(13, static_cast<int>(17.0 * s)));
         p.setFont(empty_font);
         p.setPen(tok.text_secondary);
-        p.drawText(QRectF(left_margin, row_y + tile_size + 14.0, width() - left_margin * 2.0, 28.0),
+        p.drawText(QRectF(m.left, m.top + m.tile + 12.0 * s, width() - m.left * 2.0, 28.0 * s),
                    Qt::AlignLeft | Qt::AlignVCenter,
                    category == FilterCategory::All
                        ? tr("No games found. Add a game directory in Veshiru to show titles here.")
@@ -1415,8 +1468,22 @@ void QtHomeMenuDialog::PaintTileRow(QPainter& p) {
     }
 }
 
+QRectF QtHomeMenuDialog::DockRect() const {
+    const double h = std::min(height() * 0.129, width() * 0.0727);
+    const double w = h * 8.975;
+    return {(width() - w) * 0.5, height() * 0.7114, w, h};
+}
+
+QPointF QtHomeMenuDialog::DockButtonCenter(int index) const {
+    // The first button is a disc of its own size, so it stands a little apart.
+    const QRectF dock = DockRect();
+    const double offset = index == 0 ? 0.0 : 0.985 + (index - 1) * 0.873;
+    return {dock.left() + dock.height() * (0.503 + offset), dock.center().y()};
+}
+
 void QtHomeMenuDialog::PaintSwitch2Dock(QPainter& p) {
     const auto tok = ThemeTokens(dark_theme);
+    const qreal s = UiScale();
 
     const std::array<QString, HomeMenuNavigation::Switch2DockActionCount> labels{{
         tr("Online Play"),
@@ -1431,121 +1498,186 @@ void QtHomeMenuDialog::PaintSwitch2Dock(QPainter& p) {
         tr("Sleep Mode"),
     }};
 
-    const double dock_h = std::clamp(height() * 0.1293, 58.0, 150.0);
-    const double icon_d = dock_h * 0.79;
-    const double spacing = dock_h * 0.087;
-    const double pad_x = dock_h * 0.10;
-    const double dock_w = labels.size() * icon_d + (labels.size() - 1) * spacing + pad_x * 2.0;
-    const double dock_y = height() * 0.7132;
-    const QRectF dock((width() - dock_w) * 0.5, dock_y, dock_w, dock_h);
-
+    const QRectF dock = DockRect();
     p.setPen(Qt::NoPen);
     p.setBrush(tok.dock_bg);
-    p.drawRoundedRect(dock, dock_h * 0.5, dock_h * 0.5);
+    p.drawRoundedRect(dock, dock.height() * 0.5, dock.height() * 0.5);
 
     const int focused_idx = selected_dock_action >= 0 ? selected_dock_action : hovered_dock_idx;
+    const qreal picture = dock.height() * 0.724;
     for (int i = 0; i < static_cast<int>(labels.size()); ++i) {
-        const QRectF button(dock.left() + pad_x + i * (icon_d + spacing),
-                            dock.top() + (dock_h - icon_d) * 0.5, icon_d, icon_d);
-        const bool is_focused = (focused_idx == i);
-
-        if (is_focused) {
-            p.setPen(Qt::NoPen);
-            p.setBrush(tok.dock_focus_fill);
-            p.drawEllipse(button.adjusted(-3, -3, 3, 3));
-
-            const QRectF ring_rect = button.adjusted(-3.5, -3.5, 3.5, 3.5);
+        const QPointF center = DockButtonCenter(i);
+        if (focused_idx == i) {
+            const qreal line = dock.height() * 0.045;
+            const qreal radius = dock.height() * 0.449 - line * 0.5;
+            const QPointF ring_center = selected_dock_action == i ? center + BumpOffset() : center;
+            const QRectF ring_rect(ring_center.x() - radius, ring_center.y() - radius, radius * 2,
+                                   radius * 2);
             const QConicalGradient ring = MakeFocusRing(ring_rect, focus_phase);
-            p.setBrush(Qt::NoBrush);
-            p.setPen(QPen(QBrush(ring), std::max<qreal>(2.5, dock_h * 0.038)));
+            p.setBrush(tok.dock_focus_fill);
+            p.setPen(QPen(QBrush(ring), line));
             p.drawEllipse(ring_rect);
         }
-
-        PaintSwitch2DockIcon(p, button, i, tok);
-        ui_targets.push_back({button.adjusted(-4, -4, 4, 4), i, QStringLiteral("switch2_dock")});
+        PaintSwitch2DockIcon(
+            p, QRectF(center.x() - picture * 0.5, center.y() - picture * 0.5, picture, picture), i,
+            tok);
+        const qreal reach = dock.height() * 0.43;
+        ui_targets.push_back({QRectF(center.x() - reach, center.y() - reach, reach * 2, reach * 2),
+                              i, QStringLiteral("switch2_dock")});
     }
 
     if (focused_idx >= 0 && focused_idx < static_cast<int>(labels.size())) {
-        const QRectF focused_btn(dock.left() + pad_x + focused_idx * (icon_d + spacing),
-                                 dock.top() + (dock_h - icon_d) * 0.5, icon_d, icon_d);
-        const int label_px = std::clamp(static_cast<int>(height() * 0.022), 13, 22);
-        QFont lf = font();
-        lf.setPixelSize(label_px);
-        lf.setWeight(QFont::DemiBold);
-        p.setFont(lf);
+        QFont label_font = font();
+        label_font.setPixelSize(std::max(12, static_cast<int>(23.0 * s)));
+        p.setFont(label_font);
         p.setPen(tok.accent_text);
-
+        const QFontMetricsF metrics(label_font);
         const QString& text = labels[focused_idx];
-        const qreal tw = p.fontMetrics().horizontalAdvance(text) + 16.0;
-        const qreal lx = std::clamp(focused_btn.center().x() - tw * 0.5, 24.0,
-                                    std::max(24.0, width() - tw - 24.0));
-        p.drawText(QRectF(lx, dock.bottom() + 8.0, tw, label_px + 10.0), Qt::AlignCenter, text);
+        const qreal text_w = metrics.horizontalAdvance(text);
+        const qreal center_y = height() * 0.870;
+        p.drawText(QPointF(DockButtonCenter(focused_idx).x() - text_w * 0.5,
+                           center_y + metrics.capHeight() * 0.5),
+                   text);
     }
+}
+
+void QtHomeMenuDialog::PaintControllerStatus(QPainter& p, const QPointF& bottom_left) {
+    // The controller player 1 holds, drawn as a silhouette: a pad, a pair, or the handheld itself.
+    const auto tok = ThemeTokens(dark_theme);
+    const qreal s = UiScale();
+    const auto& hid = system.HIDCore();
+    const auto* const player1 = hid.GetEmulatedController(Core::HID::NpadIdType::Player1);
+    const auto* const handheld = hid.GetEmulatedController(Core::HID::NpadIdType::Handheld);
+    const auto style = player1->GetNpadStyleIndex();
+    const bool pad =
+        style == Core::HID::NpadStyleIndex::Fullkey || style == Core::HID::NpadStyleIndex::GameCube;
+    const bool pair = style == Core::HID::NpadStyleIndex::JoyconDual ||
+                      style == Core::HID::NpadStyleIndex::JoyconLeft ||
+                      style == Core::HID::NpadStyleIndex::JoyconRight;
+
+    p.save();
+    p.translate(bottom_left);
+    p.scale(s, s);
+    p.setPen(Qt::NoPen);
+    const auto dot = [&](qreal x, qreal y, qreal r) { p.drawEllipse(QPointF(x, y), r, r); };
+    const auto lights = [&](qreal x, qreal y, qreal dx, qreal dy) {
+        for (int i = 0; i < 4; ++i) {
+            p.setBrush(i == 0 ? QColor(45, 208, 8) : QColor(168, 168, 168));
+            p.drawRect(QRectF(x + i * dx, y + i * dy, 7.5, 7.5));
+        }
+    };
+
+    if (handheld->IsConnected() || (!pad && !pair)) {
+        // 70 x 29: a screen between two dark grips
+        QPainterPath body;
+        body.addRoundedRect(QRectF(0, -29, 70, 29), 7, 7);
+        QPainterPath screen;
+        screen.addRect(QRectF(14, -26, 42, 23));
+        p.fillPath(body.subtracted(screen), tok.text_primary);
+        p.setBrush(tok.bg);
+        dot(7, -20.5, 2.6);
+        dot(63, -8.5, 2.6);
+        for (const QPointF& o : {QPointF(0, -3), QPointF(0, 3), QPointF(-3, 0), QPointF(3, 0)}) {
+            dot(7 + o.x(), -9.5 + o.y(), 1.3);
+            dot(63 + o.x(), -19.5 + o.y(), 1.3);
+        }
+    } else if (pad) {
+        // 45 x 32: a game pad with its lights above
+        lights(3, -46, 11, 0);
+        QPainterPath body;
+        body.moveTo(9, -31);
+        body.quadTo(22.5, -34, 36, -31);
+        body.quadTo(40, -30, 41.5, -24);
+        body.lineTo(45, -7);
+        body.quadTo(46, 0, 40.5, 0);
+        body.quadTo(37, 0, 35, -4.5);
+        body.quadTo(33, -9.5, 29, -9.5);
+        body.lineTo(16, -9.5);
+        body.quadTo(12, -9.5, 10, -4.5);
+        body.quadTo(8, 0, 4.5, 0);
+        body.quadTo(-1, 0, 0, -7);
+        body.lineTo(3.5, -24);
+        body.quadTo(5, -30, 9, -31);
+        p.fillPath(body, tok.text_primary);
+        p.setBrush(tok.bg);
+        dot(10.5, -22.5, 2.9);
+        dot(28.5, -15.5, 2.9);
+        p.drawRect(QRectF(13.5, -16.5, 7, 2.2));
+        p.drawRect(QRectF(15.9, -18.9, 2.2, 7));
+        for (const QPointF& o : {QPointF(0, -4), QPointF(0, 4), QPointF(-4, 0), QPointF(4, 0)}) {
+            dot(34.5 + o.x(), -22.5 + o.y(), 1.5);
+        }
+    } else {
+        // 58 x 44: the two halves, lights to their left
+        lights(0, -42, 0, 11);
+        for (const bool is_right : {false, true}) {
+            const qreal x = is_right ? 38 : 16;
+            const QRectF half(x, -44, 17, 44);
+            QPainterPath body;
+            const qreal r = 14;
+            if (is_right) {
+                body.moveTo(half.topLeft());
+                body.lineTo(half.right() - r, half.top());
+                body.quadTo(half.topRight(), QPointF(half.right(), half.top() + r));
+                body.lineTo(half.right(), half.bottom() - r);
+                body.quadTo(half.bottomRight(), QPointF(half.right() - r, half.bottom()));
+                body.lineTo(half.bottomLeft());
+            } else {
+                body.moveTo(half.topRight());
+                body.lineTo(half.left() + r, half.top());
+                body.quadTo(half.topLeft(), QPointF(half.left(), half.top() + r));
+                body.lineTo(half.left(), half.bottom() - r);
+                body.quadTo(half.bottomLeft(), QPointF(half.left() + r, half.bottom()));
+                body.lineTo(half.bottomRight());
+            }
+            body.closeSubpath();
+            p.fillPath(body, tok.text_primary);
+            p.setBrush(tok.bg);
+            const qreal cx = half.center().x();
+            dot(cx, is_right ? -17 : -31, 3.6);
+            for (const QPointF& o :
+                 {QPointF(0, -4.4), QPointF(0, 4.4), QPointF(-4.4, 0), QPointF(4.4, 0)}) {
+                dot(cx + o.x(), (is_right ? -31 : -17) + o.y(), 1.8);
+            }
+        }
+    }
+    p.restore();
 }
 
 void QtHomeMenuDialog::PaintFooter(QPainter& p) {
     const auto tok = ThemeTokens(dark_theme);
-    const qreal left_x = width() * 0.0384;
-    const qreal footer_y = height() * 0.922;
+    const qreal s = UiScale();
+    const qreal center_y = height() * 0.9425;
+    PaintControllerStatus(p, QPointF(width() * 0.0531, center_y + 19.0 * s));
 
-    // Bottom-left Switch 2 handheld/controller status icon + 4 player LED dots
-    const qreal led_size = std::clamp(height() * 0.0055, 3.5, 6.0);
-    const qreal led_gap = led_size * 0.65;
-    const qreal console_h = std::clamp(height() * 0.032, 20.0, 34.0);
-    const qreal console_w = console_h * 1.85;
-    const qreal led_x = left_x;
-    const qreal led_top = footer_y + (console_h - (4 * led_size + 3 * led_gap)) * 0.5;
-    for (int i = 0; i < 4; ++i) {
-        p.setPen(Qt::NoPen);
-        p.setBrush(i == 0 ? QColor(76, 217, 100) : tok.grey_icon);
-        p.drawRect(QRectF(led_x, led_top + i * (led_size + led_gap), led_size, led_size));
-    }
+    QFont hint_font = font();
+    hint_font.setPixelSize(std::max(12, static_cast<int>(24.0 * s)));
+    const QFontMetricsF metrics(hint_font);
+    const qreal disc = 12.0 * s;
+    qreal right = width() * 0.949;
 
-    const qreal cx = led_x + led_size + 8.0;
-    const QRectF body(cx, footer_y, console_w, console_h);
-    p.setPen(QPen(tok.text_primary, 1.6));
-    p.setBrush(Qt::NoBrush);
-    p.drawRoundedRect(body, console_h * 0.22, console_h * 0.22);
-    const qreal jc_w = console_w * 0.22;
-    p.drawLine(QPointF(body.left() + jc_w, body.top()),
-               QPointF(body.left() + jc_w, body.bottom()));
-    p.drawLine(QPointF(body.right() - jc_w, body.top()),
-               QPointF(body.right() - jc_w, body.bottom()));
-
-    // Bottom-right circular button badges matching Switch 2 HOME Menu
-    const int footer_px = std::clamp(static_cast<int>(height() * 0.021), 13, 21);
-    QFont ff = font();
-    ff.setPixelSize(footer_px);
-    ff.setWeight(QFont::Medium);
-    p.setFont(ff);
-
-    const qreal pill_r = footer_px * 0.62;
-    const qreal cy = footer_y + console_h * 0.5;
-    qreal cursor_right = width() * 0.958;
-
-    auto draw_footer_action = [&](const QString& btn_glyph, const QString& label,
-                                  const QString& action_name) {
-        const qreal label_w = p.fontMetrics().horizontalAdvance(label);
-        const qreal total_w = pill_r * 2.0 + 8.0 + label_w;
-        const qreal start_x = cursor_right - total_w;
-        PaintButtonPill(p, QPointF(start_x + pill_r, cy), pill_r, btn_glyph, tok);
+    const auto draw_hint = [&](const QString& button, const QString& label,
+                               const QString& action_name) {
+        const qreal label_w = metrics.horizontalAdvance(label);
+        const qreal left = right - label_w - 11.0 * s - disc * 2.0;
+        PaintButtonPill(p, QPointF(left + disc, center_y), disc, button, tok);
+        p.setFont(hint_font);
         p.setPen(tok.text_primary);
-        p.drawText(QRectF(start_x + pill_r * 2.0 + 8.0, cy - footer_px * 0.75, label_w + 4.0,
-                          footer_px * 1.5),
-                   Qt::AlignLeft | Qt::AlignVCenter, label);
-        ui_targets.push_back({QRectF(start_x - 6, cy - pill_r - 6, total_w + 12, pill_r * 2 + 12),
-                              -1, action_name});
-        cursor_right = start_x - 28.0;
+        p.drawText(QPointF(right - label_w, center_y + metrics.capHeight() * 0.5), label);
+        ui_targets.push_back(
+            {QRectF(left - 6, center_y - disc - 6, right - left + 12, disc * 2.0 + 12), -1,
+             action_name});
+        right = left - 30.0 * s;
     };
 
     if (selected_dock_action >= 0) {
-        draw_footer_action(QStringLiteral("A"), tr("OK"), QStringLiteral("footer_ok"));
-        draw_footer_action(QStringLiteral("+"), tr("Options"), QStringLiteral("sheet"));
+        draw_hint(QStringLiteral("A"), tr("OK"), QStringLiteral("footer_ok"));
+        draw_hint(QStringLiteral("+"), tr("Options"), QStringLiteral("sheet"));
     } else if (!filtered_indices.empty()) {
-        draw_footer_action(QStringLiteral("A"), tr("OK"), QStringLiteral("start"));
-        draw_footer_action(QStringLiteral("+"), tr("Options"), QStringLiteral("sheet"));
+        draw_hint(QStringLiteral("A"), tr("OK"), QStringLiteral("start"));
+        draw_hint(QStringLiteral("+"), tr("Options"), QStringLiteral("sheet"));
     } else {
-        draw_footer_action(QStringLiteral("B"), tr("Close"), QStringLiteral("exit"));
+        draw_hint(QStringLiteral("B"), tr("Close"), QStringLiteral("exit"));
     }
 }
 
@@ -1674,9 +1806,8 @@ void QtHomeMenuDialog::PaintScreenshotsAlbum(QPainter& p) {
     subf.setPixelSize(14);
     p.setFont(subf);
     p.setPen(tok.text_secondary);
-    const QString count_text = screenshots.empty()
-                                   ? tr("No screenshots")
-                                   : tr("%1 screenshot(s)").arg(screenshots.size());
+    const QString count_text =
+        screenshots.empty() ? tr("No screenshots") : tr("%1 screenshot(s)").arg(screenshots.size());
     p.drawText(QRectF(header_rect.left() + 145, header_rect.top() + 2, 260, 46),
                Qt::AlignLeft | Qt::AlignVCenter, count_text);
 
@@ -1727,8 +1858,7 @@ void QtHomeMenuDialog::PaintScreenshotsAlbum(QPainter& p) {
         const QPixmap full = GetScreenshotFull(shot.file_path);
         const QRectF img_box = body_rect.adjusted(36, 8, -36, -54);
         if (!full.isNull()) {
-            const QSizeF scaled =
-                QSizeF(full.size()).scaled(img_box.size(), Qt::KeepAspectRatio);
+            const QSizeF scaled = QSizeF(full.size()).scaled(img_box.size(), Qt::KeepAspectRatio);
             const QRectF dst(img_box.center().x() - scaled.width() * 0.5,
                              img_box.center().y() - scaled.height() * 0.5, scaled.width(),
                              scaled.height());
@@ -1858,8 +1988,8 @@ void QtHomeMenuDialog::PaintNoticeOverlay(QPainter& p) {
     p.drawRoundedRect(card, 18, 18);
 
     if (notice_dock_idx >= 0) {
-        PaintSwitch2DockIcon(p, QRectF(card.left() + 24, card.top() + 22, 42, 42),
-                             notice_dock_idx, tok);
+        PaintSwitch2DockIcon(p, QRectF(card.left() + 24, card.top() + 22, 42, 42), notice_dock_idx,
+                             tok);
     }
 
     QFont tf = font();
@@ -2085,7 +2215,6 @@ void QtHomeMenuDialog::mousePressEvent(QMouseEvent* event) {
         if (act == QStringLiteral("switch2_dock") && it->index >= 0 &&
             it->index < HomeMenuNavigation::Switch2DockActionCount) {
             selected_dock_action = it->index;
-            last_dock_action = it->index;
             ActivateSwitch2DockAction(it->index);
             return;
         }
@@ -2247,7 +2376,8 @@ void QtHomeMenuDialog::wheelEvent(QWheelEvent* event) {
     if (sheet_open || notice_open) {
         return;
     }
-    const int delta = event->angleDelta().y() != 0 ? event->angleDelta().y() : event->angleDelta().x();
+    const int delta =
+        event->angleDelta().y() != 0 ? event->angleDelta().y() : event->angleDelta().x();
     if (delta == 0) {
         return;
     }

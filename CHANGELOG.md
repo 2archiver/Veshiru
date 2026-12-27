@@ -55,6 +55,13 @@ go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them into a version
   included, is its own square icon, uncropped, with its name below it. The wide card of 4.3.0 is
   gone: the selected icon is a little larger and keeps the turning outline, and its play time,
   compatibility, Play, Options and Favorite sit under its name.
+- **HOME Menu closer to the Switch 2.** Sizes and spacing now follow a screen capture of the
+  console: the selected game's name is centered over its tile, the ring has a clear gap around the
+  game, and the tiles, dock, labels, clock and button hints have the console's sizes. The battery
+  shows this PC's own charge, the controller at the bottom left is the kind player 1 uses, and the
+  last game played comes first. Down goes to the closest dock button, and the ring knocks at the end
+  of a row, with a sound of its own. The icons and sounds are still drawn and synthesized in
+  Veshiru, and the buttons do what they did before.
 
 ### Removed
 
