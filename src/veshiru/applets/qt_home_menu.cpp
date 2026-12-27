@@ -301,8 +301,8 @@ void PaintSwitch2DockIcon(QPainter& p, const QRectF& slot, int index, const Swit
         p.translate(c);
         p.rotate(42.0);
         p.setPen(pen(tok.grey_icon));
-        const qreal w = s * 0.27;
-        const qreal h = s * 0.66;
+        const qreal w = s * 0.26;
+        const qreal h = s * 0.60;
         const qreal r = s * 0.25;
         const qreal k = s * 0.08;
         QPainterPath body;
@@ -342,13 +342,13 @@ void PaintSwitch2DockIcon(QPainter& p, const QRectF& slot, int index, const Swit
         // System Settings: a cog of eight teeth
         QPen line = pen(tok.grey_icon);
         p.setPen(line);
-        p.drawEllipse(c, s * 0.31, s * 0.31);
+        p.drawEllipse(c, s * 0.35, s * 0.35);
         line.setCapStyle(Qt::FlatCap);
         p.setPen(line);
         for (int k = 0; k < 8; ++k) {
             const double ang = k * (3.141592653589793 / 4.0);
-            p.drawLine(at(std::cos(ang) * 0.33, std::sin(ang) * 0.33),
-                       at(std::cos(ang) * 0.55, std::sin(ang) * 0.55));
+            p.drawLine(at(std::cos(ang) * 0.37, std::sin(ang) * 0.37),
+                       at(std::cos(ang) * 0.56, std::sin(ang) * 0.56));
         }
         break;
     }
@@ -392,6 +392,15 @@ void PaintButtonPill(QPainter& p, const QPointF& center, qreal radius, const QSt
     p.setPen(Qt::NoPen);
     p.setBrush(tok.badge_bg);
     p.drawEllipse(center, radius, radius);
+    p.setBrush(tok.badge_fg);
+    if (glyph == QLatin1String("+")) {
+        const qreal arm = radius * 0.58;
+        const qreal half = radius * 0.14;
+        p.drawRect(QRectF(center.x() - arm, center.y() - half, arm * 2.0, half * 2.0));
+        p.drawRect(QRectF(center.x() - half, center.y() - arm, half * 2.0, arm * 2.0));
+        p.restore();
+        return;
+    }
     QFont bf = p.font();
     bf.setPixelSize(std::max(9, static_cast<int>(radius * 1.35)));
     bf.setWeight(QFont::Bold);
