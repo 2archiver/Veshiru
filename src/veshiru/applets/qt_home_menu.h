@@ -11,6 +11,7 @@
 #include <QElapsedTimer>
 #include <QHash>
 #include <QPixmap>
+#include <QPointF>
 #include <QRectF>
 #include <QString>
 
@@ -68,7 +69,8 @@ public:
         QString date_text;
     };
 
-    explicit QtHomeMenuDialog(Core::System& system, GameListModel* model, QWidget* parent = nullptr);
+    explicit QtHomeMenuDialog(Core::System& system, GameListModel* model,
+                              QWidget* parent = nullptr);
     ~QtHomeMenuDialog() override;
 
 signals:
@@ -101,7 +103,7 @@ private:
     };
 
     /// Interface sounds. All are synthesized in code (original, no sampled audio).
-    enum class Cue { Move, Confirm, Back };
+    enum class Cue { Move, Edge, Confirm, Back };
     void PlayCue(Cue cue);
     void ReloadEntries();
     QString SelectedPath() const;
@@ -125,12 +127,37 @@ private:
     QPixmap GetScreenshotFull(const QString& file_path);
     double ComputeTargetScrollPx() const;
 
+    /// The row of games, in window coordinates before scrolling.
+    struct RowMetrics {
+        double tile;
+        double step;
+        double left;
+        double top;
+        double radius;
+    };
+    RowMetrics Row() const;
+    /// 1 at 1280x720, the size the text and icon sizes are written for.
+    double UiScale() const;
+
+    QRectF DockRect() const;
+    QPointF DockButtonCenter(int index) const;
+    /// The dock button closest to the selected game, where Down goes.
+    int DockIndexBelowGame() const;
+
+    /// Knocks the focus ring against the end of a row.
+    void Bump(int delta_x, int delta_y);
+    QPointF BumpOffset() const;
+
+    /// Charge and power state, read again every few seconds.
+    void RefreshBattery();
+
     void UpdateAnimations();
     void PaintSwitch2Home(QPainter& p);
     void PaintTopBar(QPainter& p);
     void PaintTileRow(QPainter& p);
     void PaintSwitch2Dock(QPainter& p);
     void PaintFooter(QPainter& p);
+    void PaintControllerStatus(QPainter& p, const QPointF& bottom_left);
     void PaintGameSheet(QPainter& p);
     void PaintScreenshotsAlbum(QPainter& p);
     void PaintNoticeOverlay(QPainter& p);
@@ -156,7 +183,6 @@ private:
     int selected_idx = 0;
     int selected_sheet_action = 0;
     int selected_dock_action = -1;
-    int last_dock_action = 4;
     int hovered_tile_idx = -1;
     int hovered_dock_idx = -1;
     QString hovered_action;
@@ -180,6 +206,14 @@ private:
     QElapsedTimer focus_clock;
     /// 0 -> 1: the ring fading in around a newly focused tile.
     double select_lift = 1.0;
+    QPointF bump;
+    QElapsedTimer bump_clock;
+
+    /// 0 to 100, or -1 when this PC has no battery.
+    int battery_percent = -1;
+    bool battery_charging = false;
+    QElapsedTimer battery_clock;
+
     int lift_idx = -1;
     int lift_dock = -1;
     double sheet_anim = 0.0;
